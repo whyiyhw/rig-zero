@@ -9,3 +9,4 @@ test-results/
 playwright-report/
 out/
 packages/assets/raw/
+.wrangler/
