@@ -10,7 +10,7 @@ id = "38e9e3a91e7d4f2f8159facdd0853495"
 
 # No [vars] on purpose, so mode switches need no release. Code defaults:
 #   GHOSTS_MODE unset = on; JEV_MODE unset = OFF (Jev must be enabled explicitly);
-#   JEV_MODEL = anthropic/claude-haiku-5.5; JEV_TIMEOUT_MS = 320 (clamped 100..800).
+#   JEV_MODEL = minimax/minimax-m3.1-flash; JEV_BG_TIMEOUT_MS = 5000 (clamped 1000..8000, background only).
 # Set / flip at runtime (stored as encrypted Pages env, read as env.X):
 #   wrangler pages secret put JEV_API_KEY --project-name rig-zero
 #   wrangler pages secret put JEV_MODE    --project-name rig-zero   # on | matchmaker_only | off

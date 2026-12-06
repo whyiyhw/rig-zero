@@ -3,7 +3,7 @@
  * OpenAI-compatible chat/completions.
  *
  * Contract:
- * - one outbound request per feed answer, at most four pre-filtered legal
+ * - runs in the background (waitUntil), one outbound request per cache miss, at most four pre-filtered legal
  *   candidates, the model only picks one and names an intent;
  * - the pick must pass `isLegalBuildForRound`, otherwise it is discarded;
  * - every failure resolves to `null` plus a redacted reason enum. Nothing
@@ -23,7 +23,7 @@ export interface JevEnv {
   readonly JEV_MODE?: string;
   readonly JEV_API_URL?: string;
   readonly JEV_MODEL?: string;
-  readonly JEV_TIMEOUT_MS?: string;
+  readonly JEV_BG_TIMEOUT_MS?: string;
 }
 
 /** Redacted, settled-rounds-only summary of the player's run. Never the current build. */
@@ -42,18 +42,19 @@ export interface JevPick {
 }
 
 export const JEV_DEFAULT_URL = 'https://openrouter.ai/api/v1/chat/completions';
-export const JEV_DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
-export const JEV_DEFAULT_TIMEOUT_MS = 320;
-export const JEV_MIN_TIMEOUT_MS = 100;
-export const JEV_MAX_TIMEOUT_MS = 800;
+export const JEV_DEFAULT_MODEL = 'minimax/minimax-m3.1-flash';
+export const JEV_DEFAULT_BG_TIMEOUT_MS = 5000;
+export const JEV_MIN_BG_TIMEOUT_MS = 1000;
+export const JEV_MAX_BG_TIMEOUT_MS = 8000;
 export const JEV_MAX_CANDIDATES = 4;
 const JEV_REFERER = 'https://rig-zero.pages.dev';
 const JEV_TITLE = 'RIG-0';
 
-export function jevTimeoutMs(env: JevEnv): number {
-  const raw = Number(env.JEV_TIMEOUT_MS);
-  const base = env.JEV_TIMEOUT_MS !== undefined && env.JEV_TIMEOUT_MS !== '' && Number.isFinite(raw) ? raw : JEV_DEFAULT_TIMEOUT_MS;
-  return Math.min(JEV_MAX_TIMEOUT_MS, Math.max(JEV_MIN_TIMEOUT_MS, Math.round(base)));
+/** Background (waitUntil) upstream budget; never sits on the player's critical path. */
+export function jevBgTimeoutMs(env: JevEnv): number {
+  const raw = Number(env.JEV_BG_TIMEOUT_MS);
+  const base = env.JEV_BG_TIMEOUT_MS !== undefined && env.JEV_BG_TIMEOUT_MS !== '' && Number.isFinite(raw) ? raw : JEV_DEFAULT_BG_TIMEOUT_MS;
+  return Math.min(JEV_MAX_BG_TIMEOUT_MS, Math.max(JEV_MIN_BG_TIMEOUT_MS, Math.round(base)));
 }
 
 /** Which Jev mode applies to this round, or null when it must stay off. */
@@ -124,7 +125,7 @@ export async function pickWithJev(
   const body = {
     model: env.JEV_MODEL || JEV_DEFAULT_MODEL,
     temperature: 0.2,
-    max_tokens: 60,
+    max_tokens: 120,
     response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
@@ -141,7 +142,7 @@ export async function pickWithJev(
     ],
   };
 
-  const ms = jevTimeoutMs(env);
+  const ms = jevBgTimeoutMs(env);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => resolve('timeout'), ms);
@@ -178,6 +179,10 @@ export async function pickWithJev(
       return null;
     }
     text = first;
+    if (text.trim() === '') {
+      onFallback('http_error');
+      return null;
+    }
   } catch (err) {
     onFallback(isTimeoutError(err) ? 'timeout' : 'http_error');
     return null;
@@ -186,6 +191,10 @@ export async function pickWithJev(
   }
 
   const parsed = extractJsonObject(text) as { choice?: unknown; intentKey?: unknown } | null;
+  if (!parsed || typeof parsed !== 'object') {
+    onFallback('http_error');
+    return null;
+  }
   const index = typeof parsed?.choice === 'string' ? ids.indexOf(parsed.choice) : -1;
   const intent = parsed?.intentKey;
   const intentKey = (AI_INTENT_KEYS as readonly unknown[]).includes(intent) ? (intent as AiIntentKey) : null;
