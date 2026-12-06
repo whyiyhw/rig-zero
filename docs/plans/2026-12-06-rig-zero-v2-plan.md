@@ -223,7 +223,7 @@
 
 ### ④ 文档同步与边界清理
 - [ ] Batch 3 清理前已打保护 tag 并添加 `public/_redirects`，`manifest.json` 无旧 v1 ID 残留（已在 Batch 1 替换），源码与 `index.html` 零旧符号悬挂。
-- [x] `rig-zero/AGENTS.md` 目录契约与硬红线 #1 口令已按第 8 章授权同步更新（另有 `packages/ui`、`functions/` 与测试契约补充项待呈请用户确认）。
+- [x] `rig-zero/AGENTS.md` 目录契约与硬红线口令已按第 8 章及补充授权全量同步更新。
 
 ### ⑤ 归档条
 - [ ] 本 plan 状态字段改 `done`（须八关进度表第 5、6、8 关均已有实际验证记录后勾选）。

@@ -6,8 +6,9 @@
 - `packages/core/`：纯 TS 确定性 2.5D 单轨物理、道具/羁绊、`?vs=CODE`、契约定义与 `i18n` 词典。**禁止** import `three`、DOM 或 WebWorker API。
 - `packages/scene/`：Three.js 渲染、Toon+Outline 着色、LED `CanvasTexture`、发车/超频操纵台、Pointer Events 拖拽吸附。
 - `packages/audio/`：纯 Web Audio API 工业合成器音效（零大音频文件，首次用户手势解锁）。
-- `packages/assets/`：`manifest.json`、Tripo GLB、`optimize.mjs` 与缺省程序化占位体工厂。
-- `packages/ui/`：极薄原生 DOM HUD（纯图标质检单、肉鸽三选一、重开、徽章架）。
+- `packages/assets/`：`manifest.json`、Tripo GLB、`scripts/optimize.mjs`、`src/loader.ts` 与潮玩程序化部件工厂（`proceduralParts.ts`）。
+- `packages/ui/`：极薄原生 DOM HUD（双语切换、6 轮与完整性状态、折叠悬赏卡、`UNIT CODEX`、《出厂/报废证》、异步幽灵客户端）。
+- `functions/`：Cloudflare Pages Functions + KV 异步幽灵接口（独立 `functions/tsconfig.json`，仅相对导入 `packages/core/`、禁止 DOM）。
 - `src/`：极薄装配入口（仅骨架卡与汇流卡修改；并行卡不得触碰 `src/main.ts`）。
 
 ## 依赖与合并闸
@@ -17,7 +18,7 @@
 
 ## 硬红线
 1. **去博彩合规**：运行态代码与前端资源（`src/`、`packages/`、`index.html`、`public/`、`functions/`）严禁出现博彩相关术语、货币/筹码/赔率/内购元素；高风险超频统一使用工业超临界过载与越级悬赏口径。
-2. **包体预算**：首屏 JS ≤ 500KB（gzip），`preload: true` 首屏 GLB ≤ 1.5MB，总 GLB ≤ 3MB。
-3. **测试契约**：Web 端保留 `?test=1&seed=<int>` 确定性模式并仅在该模式挂载只读 `window.__RIG0_TEST__.getScreenPoints()`，Playwright 必须走真实 Pointer 拖拽，禁止绕过渲染层直调 `core`。
+2. **包体预算**：构建产物全量 JS chunks 合计 ≤ 500KB（gzip），`preload: true` 首屏 GLB ≤ 1.5MB，总 GLB ≤ 3MB。
+3. **测试契约**：Web 端保留 `?test=1&seed=<int>` 确定性模式并仅在该模式挂载只读 `window.__RIG0_TEST__`（`getScreenPoints()` 与 `getStatus()`），Playwright 必须走真实 Pointer 拖拽，禁止绕过渲染层直调 `core`。
 4. **交互底线**：固定机位，禁止 `OrbitControls`；拖拽统一使用 Pointer Events + `setPointerCapture` + `touch-action: none`。
 5. **多语言（i18n）支持**：所有游戏页面默认支持中/英双语（`zh` / `en`，默认中文 `zh`），界面显眼位置常驻实时语言切换按钮，支持 `?lang=zh|en` 与 `localStorage` 记忆；所有 HUD、弹窗、3D 铭牌/标签、证书与图鉴文案统一走独立 `i18n` 词典，严禁在 UI 或场景逻辑里硬编码单一语言文本。
