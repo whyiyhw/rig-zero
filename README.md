@@ -52,8 +52,8 @@ KV 绑定 `RIG0_GHOSTS` 与非密钥变量写在仓库根 `wrangler.toml`；`wra
 | `JEV_API_KEY` | Secret | OpenRouter Key。未配置时 Jev 完全关闭，零报错退回 KV / 本地种子 |
 | `JEV_MODE` | `on` / `matchmaker_only` / `off`（默认 `off`） | `on` = 匹配导演 + 宿敌（R4/R6）；`matchmaker_only` 只做匹配 |
 | `JEV_API_URL` | 默认 `https://openrouter.ai/api/v1/chat/completions` | OpenAI 兼容 chat/completions 地址 |
-| `JEV_MODEL` | 默认 `anthropic/claude-haiku-5.5` | 模型名 |
-| `JEV_TIMEOUT_MS` | 默认 `320`，夹在 `[100, 800]` | 服务端超时；前端总超时 900ms，超时静默退回 KV |
+| `JEV_MODEL` | 默认 `minimax/minimax-m3.1-flash` | 模型名（anthropic/*、google/* 在 OpenRouter 有地区 403） |
+| `JEV_BG_TIMEOUT_MS` | 默认 `5000`，夹在 `[1000, 8000]` | 后台（`waitUntil`）调用超时。GET 不再同步等 Jev：未命中先返回 KV/空，后台结果按 `jev:{round}:{mode}:{summaryBucket}` 缓存约 600s，下一次同分桶请求命中后返回 `source=jev`；同分桶有在途调用时不重复发 |
 
 日志只记脱敏枚举 `timeout | http_error | illegal_build | disabled`。`?test=1` 与 R6 `?vs=CODE` 不走此接口。
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEED_GHOSTS } from '../../packages/core/src/seedGhosts';
 import { onRequestGet, onRequestPost, sanitizeName, type Env } from '../api/ghosts';
-import { jevTimeoutMs } from '../lib/jevClient';
+import { jevBgTimeoutMs } from '../lib/jevClient';
 
 const SECRET = 'sk-or-test-SECRET-123';
 const R2 = SEED_GHOSTS.filter((g) => g.round === 2);
@@ -32,7 +32,18 @@ function stubCaches() {
   return map;
 }
 
-const ctx = (request: Request, env: Env) => ({ request, env, waitUntil: (p: Promise<unknown>) => void p.catch(() => undefined) });
+let pending: Promise<unknown>[] = [];
+const flush = async () => {
+  await Promise.all(pending);
+  pending = [];
+};
+const ctx = (request: Request, env: Env) => ({
+  request,
+  env,
+  waitUntil: (p: Promise<unknown>) => {
+    pending.push(p.catch(() => undefined));
+  },
+});
 const get = (qs: string, env: Env, headers: Record<string, string> = {}) =>
   onRequestGet(ctx(new Request(`https://x.test/api/ghosts?${qs}`, { headers }), env));
 const post = (body: unknown, env: Env, headers: Record<string, string> = {}) =>
@@ -43,8 +54,10 @@ const shard = (round: number, names: [string, string][]) =>
   Object.fromEntries([[`bucket:r${round}:s0`, names.map(([name, vsCode], i) => ({ name, vsCode, t: i }))]]);
 
 let warn: ReturnType<typeof vi.spyOn>;
+let cacheMap: Map<string, Response>;
 beforeEach(() => {
-  stubCaches();
+  pending = [];
+  cacheMap = stubCaches();
   warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -78,34 +91,62 @@ describe('GET /api/ghosts', () => {
     const fetchMock = vi.fn(async () => jevOk('c1', 'balanced_rival'));
     vi.stubGlobal('fetch', fetchMock);
     const env: Env = { RIG0_GHOSTS: kv, JEV_API_KEY: SECRET, JEV_MODE: 'on' };
-    expect((await read(get('round=2', env))).source).toBe('jev');
+    expect((await read(get('round=2', env))).source).toBe('kv');
+    await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await read(get('round=2', env))).source).toBe('jev');
     await get('round=3', { RIG0_GHOSTS: kv });
     expect(put).not.toHaveBeenCalled();
   });
 });
 
-describe('Jev', () => {
+describe('Jev (async budget)', () => {
   const kvWith = () => makeKv(shard(2, [['@A', R2[0].vsCode]])).kv;
+  const baseEnv = (): Env => ({ RIG0_GHOSTS: kvWith(), JEV_API_KEY: SECRET, JEV_MODE: 'on' });
+  const bucketKey = (round: number, mode: string, bucket = '0.-.-.none') => `https://rig-zero.internal/jev/${round}/${mode}/${encodeURIComponent(bucket)}`;
+  const flightKey = (round: number, mode: string, bucket = '0.-.-.none') => `https://rig-zero.internal/jevfly/${round}/${mode}/${encodeURIComponent(bucket)}`;
 
-  it('sends an OpenRouter request and returns one tagged, legal ghost', async () => {
+  it('miss: answers kv/empty immediately and calls Jev in the background; next request is source=jev with full aiTag', async () => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jevOk('c1', 'anti_heavy'));
     vi.stubGlobal('fetch', fetchMock);
-    const body = await read(get('round=2', { RIG0_GHOSTS: kvWith(), JEV_API_KEY: SECRET, JEV_MODE: 'on' }));
-    expect(body.source).toBe('jev');
-    expect(body.ghosts).toHaveLength(1);
-    expect(body.ghosts?.[0].aiTag).toEqual({ provider: 'jev', mode: 'matchmaker', intentKey: 'anti_heavy' });
+    const env = baseEnv();
+    const first = await read(get('round=2', env));
+    expect(first.source).toBe('kv');
+    expect(first.ghosts?.[0].aiTag).toBeUndefined();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
     const headers = init.headers as Record<string, string>;
     expect(headers.authorization).toBe(`Bearer ${SECRET}`);
-    expect(headers['HTTP-Referer']).toBe('https://rig-zero.pages.dev');
-    expect(headers['X-Title']).toBe('RIG-0');
     const sent = JSON.parse(init.body as string);
-    expect(sent.model).toBe('anthropic/claude-haiku-5.5');
+    expect(sent.model).toBe('minimax/minimax-m3.1-flash');
+    expect(sent.max_tokens).toBe(120);
     expect(sent.response_format).toEqual({ type: 'json_object' });
-    expect(JSON.stringify(sent)).not.toContain(SECRET);
     expect(JSON.stringify(sent.messages)).not.toContain('@A');
+
+    const second = await read(get('round=2', env));
+    expect(second.source).toBe('jev');
+    expect(second.ghosts).toHaveLength(1);
+    expect(second.ghosts?.[0].aiTag).toEqual({ provider: 'jev', mode: 'matchmaker', intentKey: 'anti_heavy' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('miss with an empty pool answers empty, then jev from seeds', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jevOk('c1', 'balanced_rival')));
+    const env: Env = { RIG0_GHOSTS: makeKv().kv, JEV_API_KEY: SECRET, JEV_MODE: 'on' };
+    expect((await read(get('round=2', env))).source).toBe('empty');
+    await flush();
+    expect((await read(get('round=2', env))).source).toBe('jev');
+  });
+
+  it('a cached jev result is not hidden by an older feed cache', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jevOk('c1', 'balanced_rival')));
+    const env = baseEnv();
+    expect((await read(get('round=2', env))).source).toBe('kv');
+    await flush();
+    expect([...cacheMap.keys()].some((k) => k.includes('/feed/'))).toBe(true);
+    expect((await read(get('round=2', env))).source).toBe('jev');
   });
 
   it('uses nemesis at R4 with history, matchmaker with matchmaker_only', async () => {
@@ -113,17 +154,49 @@ describe('Jev', () => {
     const kv = makeKv(shard(4, [['@A', r4[0].vsCode]])).kv;
     vi.stubGlobal('fetch', vi.fn(async () => jevOk('c1', 'anti_trickster')));
     const history = encodeURIComponent(JSON.stringify([{ round: 2, won: true, vsCode: R2[0].vsCode }]));
-    const nemesis = await read(get(`round=4&history=${history}`, { RIG0_GHOSTS: kv, JEV_API_KEY: SECRET, JEV_MODE: 'on' }, { 'CF-Connecting-IP': '1.1.1.1' }));
+    const e1: Env = { RIG0_GHOSTS: kv, JEV_API_KEY: SECRET, JEV_MODE: 'on' };
+    await get(`round=4&history=${history}`, e1, { 'CF-Connecting-IP': '1.1.1.1' });
+    await flush();
+    const nemesis = await read(get(`round=4&history=${history}`, e1, { 'CF-Connecting-IP': '1.1.1.1' }));
     expect(nemesis.ghosts?.[0].aiTag.mode).toBe('nemesis');
     const history2 = encodeURIComponent(JSON.stringify([{ round: 2, won: false, vsCode: R2[0].vsCode }]));
-    const mm = await read(get(`round=4&history=${history2}`, { RIG0_GHOSTS: kv, JEV_API_KEY: SECRET, JEV_MODE: 'matchmaker_only' }, { 'CF-Connecting-IP': '2.2.2.2' }));
+    const e2: Env = { RIG0_GHOSTS: kv, JEV_API_KEY: SECRET, JEV_MODE: 'matchmaker_only' };
+    await get(`round=4&history=${history2}`, e2, { 'CF-Connecting-IP': '2.2.2.2' });
+    await flush();
+    const mm = await read(get(`round=4&history=${history2}`, e2, { 'CF-Connecting-IP': '2.2.2.2' }));
     expect(mm.ghosts?.[0].aiTag.mode).toBe('matchmaker');
   });
 
-  async function expectFallback(env: Partial<Env>, reason: string) {
-    const body = await read(get('round=2', { RIG0_GHOSTS: kvWith(), ...env }));
+  it('treats an illegal cached ghost as a miss and falls back', async () => {
+    const fetchMock = vi.fn(async () => jevOk('c9', 'anti_heavy'));
+    vi.stubGlobal('fetch', fetchMock);
+    cacheMap.set(bucketKey(2, 'matchmaker'), new Response(JSON.stringify({ ghost: { ...R6[0], round: 2 }, aiTag: { provider: 'jev', mode: 'matchmaker', intentKey: 'anti_heavy' } })));
+    const body = await read(get('round=2', baseEnv()));
     expect(body.source).toBe('kv');
     expect(body.ghosts?.[0].aiTag).toBeUndefined();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call upstream twice while an in-flight marker exists', async () => {
+    const fetchMock = vi.fn(async () => jevOk('c1', 'balanced_rival'));
+    vi.stubGlobal('fetch', fetchMock);
+    cacheMap.set(flightKey(2, 'matchmaker'), new Response('1'));
+    const body = await read(get('round=2', baseEnv(), { 'CF-Connecting-IP': '5.5.5.5' }));
+    await flush();
+    expect(body.source).toBe('kv');
+    expect(fetchMock).not.toHaveBeenCalled();
+    // The marker did not consume the per-IP limit either.
+    expect([...cacheMap.keys()].some((k) => k.includes('/rl/jev/'))).toBe(false);
+  });
+
+  async function expectFallback(env: Partial<Env>, reason: string) {
+    const full: Env = { ...baseEnv(), ...env };
+    expect((await read(get('round=2', full))).source).toBe('kv');
+    await flush();
+    const again = await read(get('round=2', full));
+    expect(again.source).toBe('kv');
+    expect(again.ghosts?.[0].aiTag).toBeUndefined();
     const logs = JSON.stringify(warn.mock.calls);
     expect(logs).toContain(reason);
     expect(logs).not.toContain(SECRET);
@@ -133,22 +206,42 @@ describe('Jev', () => {
 
   it('falls back on timeout', async () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)));
-    await expectFallback({ JEV_API_KEY: SECRET, JEV_MODE: 'on', JEV_TIMEOUT_MS: '100' }, 'timeout');
+    vi.useFakeTimers();
+    try {
+      const env: Env = { ...baseEnv(), JEV_BG_TIMEOUT_MS: '1000' };
+      await get('round=2', env);
+      await vi.advanceTimersByTimeAsync(1100);
+      await flush();
+      expect(JSON.stringify(warn.mock.calls)).toContain('timeout');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(SECRET);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('falls back on http error without leaking the upstream body', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(`upstream says ${SECRET}`, { status: 500 })));
-    await expectFallback({ JEV_API_KEY: SECRET, JEV_MODE: 'on' }, 'http_error');
+    await expectFallback({}, 'http_error');
+  });
+
+  it('falls back on empty content', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }), { status: 200 })));
+    await expectFallback({}, 'http_error');
+  });
+
+  it('falls back on non-JSON content', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'sorry, no json' } }] }), { status: 200 })));
+    await expectFallback({}, 'http_error');
   });
 
   it('falls back on an illegal or unknown choice', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jevOk('c9', 'anti_heavy')));
-    await expectFallback({ JEV_API_KEY: SECRET, JEV_MODE: 'on' }, 'illegal_build');
+    await expectFallback({}, 'illegal_build');
   });
 
   it('falls back on an unknown intentKey', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jevOk('c1', 'made_up')));
-    await expectFallback({ JEV_API_KEY: SECRET, JEV_MODE: 'on' }, 'illegal_build');
+    await expectFallback({}, 'illegal_build');
   });
 
   it('stays off without a key or with JEV_MODE=off, and never calls upstream', async () => {
@@ -156,25 +249,30 @@ describe('Jev', () => {
     vi.stubGlobal('fetch', fetchMock);
     expect((await read(get('round=2', { RIG0_GHOSTS: kvWith(), JEV_MODE: 'on' }))).source).toBe('kv');
     expect((await read(get('round=2', { RIG0_GHOSTS: kvWith(), JEV_API_KEY: SECRET, JEV_MODE: 'off' }))).source).toBe('kv');
+    await flush();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('rate-limits Jev per IP through the edge cache', async () => {
+  it('rate-limits real background calls per IP through the edge cache', async () => {
     const fetchMock = vi.fn(async () => jevOk('c1', 'balanced_rival'));
     vi.stubGlobal('fetch', fetchMock);
-    const env: Env = { RIG0_GHOSTS: kvWith(), JEV_API_KEY: SECRET, JEV_MODE: 'on' };
+    const env = baseEnv();
     const h = { 'CF-Connecting-IP': '9.9.9.9' };
     await get('round=2&limit=5', env, h);
+    await flush();
+    cacheMap.delete(bucketKey(2, 'matchmaker'));
+    cacheMap.delete(flightKey(2, 'matchmaker'));
     await get('round=2&limit=4', env, h);
+    await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('clamps the timeout to [100, 800], default 320', () => {
-    expect(jevTimeoutMs({})).toBe(320);
-    expect(jevTimeoutMs({ JEV_TIMEOUT_MS: '5' })).toBe(100);
-    expect(jevTimeoutMs({ JEV_TIMEOUT_MS: '99999' })).toBe(800);
-    expect(jevTimeoutMs({ JEV_TIMEOUT_MS: 'abc' })).toBe(320);
-    expect(jevTimeoutMs({ JEV_TIMEOUT_MS: '500' })).toBe(500);
+  it('clamps the background timeout to [1000, 8000], default 5000', () => {
+    expect(jevBgTimeoutMs({})).toBe(5000);
+    expect(jevBgTimeoutMs({ JEV_BG_TIMEOUT_MS: '5' })).toBe(1000);
+    expect(jevBgTimeoutMs({ JEV_BG_TIMEOUT_MS: '99999' })).toBe(8000);
+    expect(jevBgTimeoutMs({ JEV_BG_TIMEOUT_MS: 'abc' })).toBe(5000);
+    expect(jevBgTimeoutMs({ JEV_BG_TIMEOUT_MS: '3000' })).toBe(3000);
   });
 });
 

@@ -8,12 +8,12 @@
  * `caches.default` rate limit (zero KV cost, no in-memory IP map).
  */
 
-import type { AiTag, ChassisId, GhostSource } from '../../packages/core/src/clashTypes';
+import { AI_INTENT_KEYS, type AiTag, type ChassisId, type GhostSource } from '../../packages/core/src/clashTypes';
 import { PART_SPECS } from '../../packages/core/src/parts';
 import { decodeVsCode, isLegalBuildForRound, type VsCode } from '../../packages/core/src/codec';
 import type { GhostRecord } from '../../packages/core/src/contracts';
 import { SEED_GHOSTS } from '../../packages/core/src/seedGhosts';
-import { jevModeFor, logFallback, pickWithJev, type JevEnv, type JevSummary } from '../lib/jevClient';
+import { jevBgTimeoutMs, jevModeFor, logFallback, pickWithJev, type JevEnv, type JevMode, type JevSummary } from '../lib/jevClient';
 
 export interface Env extends JevEnv {
   RIG0_GHOSTS?: KVNamespace;
@@ -33,6 +33,7 @@ export const MAX_POST_BYTES = 1024;
 export const POST_LIMIT_SECONDS = 15;
 export const JEV_LIMIT_SECONDS = 10;
 export const FEED_CACHE_SECONDS = 30;
+export const JEV_CACHE_SECONDS = 600;
 const CACHE_ORIGIN = 'https://rig-zero.internal';
 const NAME_MAX = 16;
 
@@ -199,6 +200,64 @@ async function limited(kind: string, request: Request, seconds: number): Promise
 }
 
 // ---------------------------------------------------------------------------
+// Jev async budget: bucketed result cache + in-flight marker (caches.default only)
+// ---------------------------------------------------------------------------
+
+const jevCacheKey = (round: number, mode: JevMode, bucket: string): Request =>
+  new Request(`${CACHE_ORIGIN}/jev/${round}/${mode}/${encodeURIComponent(bucket)}`);
+const jevFlightKey = (round: number, mode: JevMode, bucket: string): Request =>
+  new Request(`${CACHE_ORIGIN}/jevfly/${round}/${mode}/${encodeURIComponent(bucket)}`);
+
+/** Cached pick, re-validated on every read; anything off is treated as a miss. */
+async function readJevCache(round: number, mode: JevMode, bucket: string): Promise<(GhostRecord & { aiTag: AiTag }) | null> {
+  try {
+    const hit = await caches.default.match(jevCacheKey(round, mode, bucket));
+    if (!hit) return null;
+    const stored = JSON.parse(await hit.text()) as { ghost?: GhostRecord; aiTag?: AiTag } | null;
+    const ghost = stored?.ghost;
+    const tag = stored?.aiTag;
+    if (!ghost || typeof ghost.vsCode !== 'string' || !tag) return null;
+    if (tag.provider !== 'jev' || tag.mode !== mode || !(AI_INTENT_KEYS as readonly unknown[]).includes(tag.intentKey)) return null;
+    const decoded = decodeVsCode(ghost.vsCode);
+    if (!decoded || !isLegalBuildForRound(decoded, round)) return null;
+    return { ...ghost, aiTag: { provider: 'jev', mode, intentKey: tag.intentKey } };
+  } catch {
+    return null;
+  }
+}
+
+async function startJevInBackground(
+  env: Env,
+  request: Request,
+  round: number,
+  mode: JevMode,
+  bucket: string,
+  candidates: readonly GhostRecord[],
+  summary: JevSummary,
+): Promise<void> {
+  try {
+    const flight = jevFlightKey(round, mode, bucket);
+    if (await caches.default.match(flight)) return;
+    // Rate limit only applies to a call that would really go out.
+    if (await limited('jev', request, JEV_LIMIT_SECONDS)) {
+      logFallback('disabled');
+      return;
+    }
+    const flightSeconds = Math.ceil(jevBgTimeoutMs(env) / 1000) + 2;
+    await caches.default.put(flight, new Response('1', { headers: { 'cache-control': `max-age=${flightSeconds}` } }));
+    const pick = await pickWithJev(env, round, mode, candidates, summary);
+    if (!pick) return;
+    const aiTag: AiTag = { provider: 'jev', mode: pick.mode, intentKey: pick.intentKey };
+    await caches.default.put(
+      jevCacheKey(round, mode, bucket),
+      new Response(JSON.stringify({ ghost: pick.ghost, aiTag }), { headers: { 'cache-control': `public, max-age=${JEV_CACHE_SECONDS}` } }),
+    );
+  } catch {
+    logFallback('http_error');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // GET
 // ---------------------------------------------------------------------------
 
@@ -217,37 +276,38 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const history = parseHistory(url.searchParams.get('history'));
   const summary = summarize(history, round);
-  const cacheKey = new Request(`${CACHE_ORIGIN}/feed/${round}/${limit}/${summaryBucket(summary)}`);
+  const bucket = summaryBucket(summary);
+  const mode = jevModeFor(env, round, history.length > 0);
+  const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+
+  // 1) Jev cache first, so a finished background pick is never hidden by an older kv/empty feed answer.
+  if (mode) {
+    const cached = await readJevCache(round, mode, bucket);
+    if (cached) return new Response(JSON.stringify({ source: 'jev', round, ghosts: [cached] }), { headers: jsonHeaders });
+  }
+
+  // 2) Feed cache (kv answers only).
+  const cacheKey = new Request(`${CACHE_ORIGIN}/feed/${round}/${limit}/${bucket}`);
   try {
     const hit = await caches.default.match(cacheKey);
-    if (hit) return new Response(await hit.text(), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    if (hit) return new Response(await hit.text(), { headers: jsonHeaders });
   } catch {
     // Cache miss path below.
   }
 
   const pool = await readPool(kv, round);
-  let source: GhostSource = pool.length > 0 ? 'kv' : 'empty';
-  let ghosts: GhostRecord[] = shuffle(pool).slice(0, limit);
+  const source: GhostSource = pool.length > 0 ? 'kv' : 'empty';
+  const ghosts: GhostRecord[] = shuffle(pool).slice(0, limit);
 
-  const mode = jevModeFor(env, round, history.length > 0);
+  // 3) Jev miss: answer now, ask Jev in the background for the next request.
   if (mode) {
-    if (await limited('jev', request, JEV_LIMIT_SECONDS)) {
-      logFallback('disabled');
-    } else {
-      const seeds = SEED_GHOSTS.filter((g) => g.round === round);
-      const candidates = shuffle([...pool, ...seeds]).slice(0, 4);
-      const pick = await pickWithJev(env, round, mode, candidates, summary);
-      if (pick) {
-        const aiTag: AiTag = { provider: 'jev', mode: pick.mode, intentKey: pick.intentKey };
-        // Exactly one ghost: the client picks from this list, and it must be the Jev one.
-        ghosts = [{ ...pick.ghost, aiTag }];
-        source = 'jev';
-      }
-    }
+    const seeds = SEED_GHOSTS.filter((g) => g.round === round);
+    const candidates = shuffle([...pool, ...seeds]).slice(0, 4);
+    context.waitUntil(startJevInBackground(env, request, round, mode, bucket, candidates, summary));
   }
 
   const body = JSON.stringify({ source, round, ghosts });
-  if (source === 'kv' || source === 'jev') {
+  if (source === 'kv') {
     try {
       context.waitUntil(
         caches.default.put(
@@ -259,7 +319,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       // Caching is best effort.
     }
   }
-  return new Response(body, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  return new Response(body, { headers: jsonHeaders });
 };
 
 // ---------------------------------------------------------------------------
