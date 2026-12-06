@@ -19,6 +19,7 @@ const YELLOW = 0xffd000;
 const LIME = 0xa8f000;
 const ORANGE = 0xff6b1a;
 const DEEP_ORANGE = 0xe05510;
+const PEACH = 0xffb347;
 const CYAN = 0x19b8ff;
 const MAGENTA = 0xff3fa4;
 const VIOLET = 0x7b5cff;
@@ -150,24 +151,33 @@ function windUpDuck(r: number): THREE.Group {
       ink: 2,
     }),
   );
-  // Tail wedge and an upright head leave a readable neck notch in silhouette.
-  g.add(part(new THREE.BoxGeometry(r * 0.42, r * 0.16, r * 0.3, 1), body, { pos: [-r * 0.7, r * 0.06, 0], rot: [0, 0, 0.75], ink: 1.4 }));
+  // Tail wedge: a four-sided taper entering the body along its surface normal, so only the tip breaks
+  // out (a grazing box shows up as a flat panel on the flank when the duck spins) and perks up-left.
+  g.add(
+    part(new THREE.CylinderGeometry(r * 0.09, r * 0.21, r * 0.46, 4, 1, false, Math.PI / 4), body, {
+      pos: [-r * 0.8, -r * 0.1, 0],
+      rot: [0, 0, Math.PI / 2 + 0.4],
+      scale: [0.38, 1, 0.714],
+      ink: 1.4,
+    }),
+  );
   g.add(part(new THREE.SphereGeometry(r * 0.42, 24, 18), body, { pos: [r * 0.4, r * 0.5, 0], ink: 2 }));
-  g.add(part(new THREE.BoxGeometry(r * 0.4, r * 0.18, r * 0.3), surface(YELLOW), { pos: [r * 0.8, r * 0.46, 0], ink: 1.4 }));
-  const eye = new THREE.SphereGeometry(r * 0.13, 12, 10);
+  g.add(part(new THREE.BoxGeometry(r * 0.36, r * 0.18, r * 0.3), surface(YELLOW), { pos: [r * 0.78, r * 0.46, 0], ink: 1.4 }));
+  const eye = new THREE.SphereGeometry(r * 0.14, 14, 12);
   const pupil = new THREE.SphereGeometry(r * 0.065, 8, 8);
   const wing = new THREE.SphereGeometry(r * 0.36, 16, 12);
   for (const sz of [1, -1]) {
-    g.add(part(eye, surface(OFFWHITE, { roughness: 0.2 }), { pos: [r * 0.52, r * 0.66, sz * r * 0.27] }));
-    g.add(part(pupil, surface(INK, { roughness: 0.2 }), { pos: [r * 0.56, r * 0.67, sz * r * 0.36] }));
-    g.add(part(wing, surface(DEEP_ORANGE), { pos: [-r * 0.18, -r * 0.22, sz * r * 0.5], scale: [1, 0.62, 0.22], rot: [0, 0, 0.25] }));
+    // Eyes sit low and forward: a spinning duck then never shows the far eye peeking over the crown.
+    g.add(part(eye, surface(OFFWHITE, { roughness: 0.2 }), { pos: [r * 0.56, r * 0.54, sz * r * 0.26] }));
+    g.add(part(pupil, surface(INK, { roughness: 0.2 }), { pos: [r * 0.62, r * 0.55, sz * r * 0.355] }));
+    g.add(part(wing, surface(DEEP_ORANGE), { pos: [-r * 0.18, -r * 0.22, sz * r * 0.62], scale: [1, 0.62, 0.22], rot: [0, 0, 0.25] }));
   }
-  g.add(part(new THREE.SphereGeometry(r * 0.5, 18, 12), surface(0xffb347), { pos: [r * 0.08, -r * 0.42, r * 0.36], scale: [1, 0.7, 0.3] }));
-  // Wind-up key: stem plus the classic double-loop bow, facing the player.
-  g.add(part(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.34, 10), metal(STEEL), { pos: [-r * 0.42, r * 0.6, 0] }));
+  g.add(part(new THREE.SphereGeometry(r * 0.5, 18, 12), surface(PEACH), { pos: [r * 0.08, -r * 0.42, r * 0.54], scale: [1, 0.7, 0.3] }));
+  // Wind-up key rooted in the back: stem plus the classic double-loop bow, facing the player.
+  g.add(part(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.4, 10), metal(STEEL), { pos: [-r * 0.42, r * 0.44, 0] }));
   const bow = new THREE.TorusGeometry(r * 0.11, r * 0.04, 8, 20);
   for (const sx of [-1, 1]) {
-    g.add(part(bow, metal(STEEL), { pos: [-r * 0.42 + sx * r * 0.1, r * 0.84, 0] }));
+    g.add(part(bow, metal(STEEL), { pos: [-r * 0.42 + sx * r * 0.1, r * 0.68, 0] }));
   }
   return g;
 }
@@ -285,8 +295,8 @@ function scrapBlock(r: number): THREE.Group {
   g.add(part(new THREE.TetrahedronGeometry(r * 0.52, 0), cast(0xb5602f), { pos: [r * 0.3, r * 0.45, r * 0.4], rot: [0.4, 0.2, 0.8] }));
   g.add(part(new THREE.BoxGeometry(r * 0.5, r * 0.34, r * 0.06), cast(0x8b949c), { pos: [-r * 0.25, -r * 0.35, r * 0.8], rot: [0, 0, 0.4] }));
   g.add(part(new THREE.BoxGeometry(r * 0.3, r * 0.07, r * 0.02), surface(YELLOW), { pos: [-r * 0.25, -r * 0.33, r * 0.85], rot: [0, 0, 0.4] }));
-  g.add(part(new THREE.CylinderGeometry(r * 0.03, r * 0.03, r * 0.4, 6), metal(STEEL), { pos: [-r * 0.4, r * 0.75, r * 0.1], rot: [0, 0, 0.7] }));
-  g.add(part(new THREE.CylinderGeometry(r * 0.07, r * 0.07, r * 0.03, 8), metal(STEEL), { pos: [-r * 0.53, r * 0.92, r * 0.1], rot: [0, 0, 0.7] }));
+  g.add(part(new THREE.CylinderGeometry(r * 0.03, r * 0.03, r * 0.4, 6), metal(STEEL), { pos: [-r * 0.36, r * 0.7, r * 0.1], rot: [0, 0, 0.7] }));
+  g.add(part(new THREE.CylinderGeometry(r * 0.07, r * 0.07, r * 0.03, 8), metal(STEEL), { pos: [-r * 0.489, r * 0.853, r * 0.1], rot: [0, 0, 0.7] }));
   g.add(part(new THREE.CylinderGeometry(r * 0.11, r * 0.11, r * 0.08, 6), surface(ORANGE), { pos: [r * 0.25, -r * 0.2, r * 0.85], rot: [Z_AXIS, 0, 0] }));
   g.add(part(new THREE.SphereGeometry(r * 0.075, 10, 8), glow(RED, 1.3), { pos: [r * 0.3, r * 0.75, r * 0.3] }));
   return g;
