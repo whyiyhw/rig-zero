@@ -1,0 +1,189 @@
+/**
+ * Factory Release / Scrap Certificate. Rendered from structured
+ * `CertificateParams` so a locale switch redraws the open card in place.
+ */
+
+import { challengeLink } from '@core/codec';
+import { installedParts } from '@core/parts';
+import type { CertificateParams } from '@core/contracts';
+import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
+import { actionOf, ensureStyles, esc, safeImageSrc, type HostElement } from './uiKit';
+
+export interface CertificateView {
+  readonly title: string;
+  readonly modelName: string;
+  readonly verdict: string;
+  readonly highlights: readonly string[];
+  readonly link: string;
+  readonly photo: string;
+}
+
+/** Localised model name: chassis plus the heaviest-hitting installed parts. */
+export function certificateModelName(p: CertificateParams): string {
+  const M = MESSAGES[p.locale];
+  const names = installedParts(p).map((x) => M.parts[x.id].name);
+  const tail = names.length > 0 ? names.join(' + ') : M.ghost.wall;
+  return `${M.chassis[p.chassis].name} · ${tail}`;
+}
+
+/** `p.link` when the entry supplied one, otherwise `<origin><path>?vs=<code>` from the page. */
+export function certificateLink(p: CertificateParams): string {
+  if (p.link) return p.link;
+  try {
+    return challengeLink(location.origin, location.pathname, p.vsCode);
+  } catch {
+    return `?vs=${p.vsCode}`;
+  }
+}
+
+export function buildCertificateView(p: CertificateParams): CertificateView {
+  const M = MESSAGES[p.locale];
+  const highlights: string[] = [];
+  const stars3 = installedParts(p).filter((x) => x.star === 3).map((x) => `${M.parts[x.id].name} ${M.star[2]}`);
+  highlights.push(...stars3);
+  const verdict = p.passed
+    ? M.banner.factory
+    : p.defeatReason
+      ? `${M.certificate.defeatReason}: ${M.certificate.reasons[p.defeatReason]}`
+      : M.banner.scrap;
+  return {
+    title: p.passed ? M.certificate.factoryTitle : M.certificate.scrapTitle,
+    modelName: certificateModelName(p),
+    verdict,
+    highlights,
+    link: certificateLink(p),
+    photo: safeImageSrc(p.photo),
+  };
+}
+
+export type CopyState = 'idle' | 'copied' | 'failed';
+
+export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'idle'): string {
+  const M = MESSAGES[p.locale];
+  const C = M.certificate;
+  const v = buildCertificateView(p);
+  const roundDots = p.roundStatus
+    .map((s, i) => `<span class="pb-dot pb-dot--${s}" title="${esc(M.rounds[i] ?? '')}: ${esc(M.roundStatus[s])}"></span>`)
+    .join('');
+  const copyLabel = copy === 'copied' ? C.copied : copy === 'failed' ? C.copyFailed : C.copyLink;
+  return (
+    `<div class="pb-modal__card" role="dialog" aria-modal="true" aria-label="${esc(v.title)}">` +
+    `<div class="pb-modal__head"><span class="pb-cert__stamp${p.passed ? '' : ' pb-cert__stamp--scrap'}">${esc(v.title)}</span>` +
+    `<span class="pb-modal__sub">${esc(C.serial)} ${esc(p.serial)}</span></div>` +
+    (v.photo ? `<img class="pb-cert__photo" src="${esc(v.photo)}" alt="${esc(C.photoAlt)}" />` : `<div class="pb-cert__photo" role="img" aria-label="${esc(C.photoAlt)}"></div>`) +
+    `<div class="pb-cert__name">${esc(C.model)}: ${esc(v.modelName)}</div>` +
+    `<div class="pb-note">${esc(v.verdict)}${p.scrappedBy ? ` · ${esc(C.scrappedBy)}: ${esc(p.scrappedBy)}` : ''}</div>` +
+    (v.highlights.length > 0 ? `<div class="pb-note">${v.highlights.map(esc).join(' · ')}</div>` : '') +
+    `<dl class="pb-cert__stats">` +
+    `<div><dt>${esc(C.chassis)}</dt><dd>${esc(M.chassis[p.chassis].name)}</dd></div>` +
+    `<div><dt>${esc(C.overclock)}</dt><dd>${p.overclock.toFixed(2)}x</dd></div>` +
+    `<div><dt>${esc(C.maxJoules)}</dt><dd>${Math.round(p.maxJoules)} ${esc(M.units.joules)}</dd></div>` +
+    `<div><dt>${esc(C.totalJoules)}</dt><dd>${Math.round(p.totalJoules)} ${esc(M.units.joules)}</dd></div>` +
+    `<div><dt>${esc(C.integrity)}</dt><dd>${esc(formatMessage('{n}', { n: p.integrityLeft }))}</dd></div>` +
+    `</dl>` +
+    `<div class="pb-dots" aria-label="${esc(C.rounds)}">${roundDots}</div>` +
+    `<div class="pb-note">${esc(C.challengeCode)}: ${esc(p.vsCode)}</div>` +
+    `<div class="pb-cert__link"><input readonly value="${esc(v.link)}" aria-label="${esc(C.challengeCode)}" />` +
+    `<button class="pb-btn" type="button" data-act="copy">${esc(copyLabel)}</button></div>` +
+    `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="restart">${esc(C.restart)}</button></div>` +
+    `</div>`
+  );
+}
+
+export interface CertificateModal {
+  show(params: CertificateParams): void;
+  hide(): void;
+  isOpen(): boolean;
+  setLocale(locale: Locale): void;
+  getParams(): CertificateParams | null;
+  readonly element: HostElement;
+}
+
+export interface CertificateOptions {
+  readonly onRestart?: () => void;
+  /** Defaults to `navigator.clipboard.writeText`. Resolve false / reject = failure. */
+  readonly copy?: (text: string) => Promise<boolean | void>;
+  readonly resetCopyMs?: number;
+}
+
+async function defaultCopy(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through */
+  }
+  return false;
+}
+
+export function createCertificateModal(parent: HostElement, options: CertificateOptions = {}): CertificateModal {
+  ensureStyles(parent);
+  const el = parent.ownerDocument.createElement('div');
+  el.setAttribute('data-role', 'certificate');
+  let params: CertificateParams | null = null;
+  let copy: CopyState = 'idle';
+  let lastHtml = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const paint = (): void => {
+    el.className = `pb-modal${params ? ' pb-modal--open' : ''}`;
+    if (!params) {
+      lastHtml = '';
+      return;
+    }
+    const html = renderCertificateHtml(params, copy);
+    if (html !== lastHtml) {
+      lastHtml = html;
+      el.innerHTML = html;
+    }
+  };
+
+  el.addEventListener('click', (ev: Event) => {
+    const a = actionOf(ev);
+    if (!a || !params) return;
+    ev.stopPropagation?.();
+    if (a.act === 'restart') options.onRestart?.();
+    if (a.act === 'copy') {
+      const link = certificateLink(params);
+      void (options.copy ?? defaultCopy)(link)
+        .then((ok) => {
+          copy = ok === false ? 'failed' : 'copied';
+        })
+        .catch(() => {
+          copy = 'failed';
+        })
+        .then(() => {
+          paint();
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            copy = 'idle';
+            paint();
+          }, options.resetCopyMs ?? 1600);
+        });
+    }
+  });
+  parent.appendChild(el);
+  paint();
+
+  return {
+    show(next) {
+      params = next;
+      paint();
+    },
+    hide() {
+      params = null;
+      copy = 'idle';
+      clearTimeout(timer);
+      paint();
+    },
+    isOpen: () => params !== null,
+    setLocale(locale) {
+      if (params && params.locale !== locale) params = { ...params, locale };
+      paint();
+    },
+    getParams: () => params,
+    element: el,
+  };
+}
