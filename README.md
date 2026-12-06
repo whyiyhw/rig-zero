@@ -42,6 +42,21 @@ bash scripts/deploy-cf.sh
 
 构建并发布到 Cloudflare Pages（`rig-zero`）。`public/_redirects` 将旧原型地址 `/proto-a`、`/proto-b` 301 到首页；旧版本与原型保存在 git 标签 `archive/v1-and-protos`。
 
+### Cloudflare Pages 可选环境变量（`/api/ghosts`）
+
+KV 绑定 `RIG0_GHOSTS` 与非密钥变量写在仓库根 `wrangler.toml`；`wrangler pages deploy` 在仓库根执行时会自动带上 `functions/`。密钥只用 `wrangler pages secret put` 注入，绝不进仓库或前端。
+
+| 变量 | 取值 | 说明 |
+| --- | --- | --- |
+| `GHOSTS_MODE` | `on`（默认）/ `readonly` / `off` | 异步幽灵池熔断：`readonly` 只读不收新记录，`off` 直接回 `disabled` |
+| `JEV_API_KEY` | Secret | OpenRouter Key。未配置时 Jev 完全关闭，零报错退回 KV / 本地种子 |
+| `JEV_MODE` | `on` / `matchmaker_only` / `off`（默认 `off`） | `on` = 匹配导演 + 宿敌（R4/R6）；`matchmaker_only` 只做匹配 |
+| `JEV_API_URL` | 默认 `https://openrouter.ai/api/v1/chat/completions` | OpenAI 兼容 chat/completions 地址 |
+| `JEV_MODEL` | 默认 `anthropic/claude-haiku-5.5` | 模型名 |
+| `JEV_TIMEOUT_MS` | 默认 `320`，夹在 `[100, 800]` | 服务端超时；前端总超时 900ms，超时静默退回 KV |
+
+日志只记脱敏枚举 `timeout | http_error | illegal_build | disabled`。`?test=1` 与 R6 `?vs=CODE` 不走此接口。
+
 ## 目录
 
 - `packages/core`：纯 TS 确定性物理、道具 / 羁绊、挑战码、`i18n` 词典与契约

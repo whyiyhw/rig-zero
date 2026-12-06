@@ -1,0 +1,14 @@
+# Cloudflare Pages config. Secrets (JEV_API_KEY) are never stored here:
+# set them with `wrangler pages secret put JEV_API_KEY --project-name rig-zero`.
+name = "rig-zero"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-06"
+
+[[kv_namespaces]]
+binding = "RIG0_GHOSTS"
+id = "38e9e3a91e7d4f2f8159facdd0853495"
+
+[vars]
+GHOSTS_MODE = "on"
+JEV_MODE = "on"
+JEV_MODEL = "anthropic/claude-haiku-5.5"

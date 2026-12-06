@@ -29,8 +29,10 @@ import {
 import { CHASSIS_SPECS, PART_SPECS, PICK_BUDGET_BY_ROUND, ROUND_COUNT, makeBuild, pickCost, snapOverclock, suggestSlot } from './parts';
 import { intelOf } from './synergy';
 import { CLASH_TICK_HZ, SETTLE_TICKS, createClashRng } from './clash';
-import { encodeVsCode, isLegalBuildForRound } from './codec';
-import type { GhostRecord } from './contracts';
+import { isLegalBuildForRound } from './codec';
+import { SEED_GHOSTS } from './seedGhosts';
+
+export { SEED_GHOSTS };
 
 // ---------------------------------------------------------------------------
 // Schedule
@@ -166,124 +168,6 @@ export function targetForRound(round: number, bounty: boolean, vs?: MachineBuild
   return { kind: 'ghost', name: g.name, build: g.build };
 }
 
-// ---------------------------------------------------------------------------
-// Local seed ghosts (offline fallback pool, twenty humorous regulars)
-// ---------------------------------------------------------------------------
-
-type SeedGhostRow = readonly [
-  name: string,
-  round: number,
-  chassis: ChassisId,
-  parts: readonly (readonly [SlotId, PartId])[],
-  stars: readonly (readonly [SlotId, StarLevel])[],
-  overclock: number,
-];
-
-const SEED_GHOST_ROWS: readonly SeedGhostRow[] = [
-  ['@DUCK_LORD', 2, 'standard', [['back', 'rocket'], ['top', 'duck_head']], [], 1],
-  ['@SPRINGY_BOI', 2, 'standard', [['back', 'rocket'], ['front', 'spring']], [], 1.1],
-  ['@RUST_ROCKET', 2, 'standard', [['back', 'firework'], ['core', 'bomb']], [], 1.25],
-  ['@NOODLE_ARM', 2, 'standard', [['back', 'rocket'], ['top', 'inflatable_hammer']], [], 1],
-  ['@TOAST_TITAN', 3, 'feather', [['back', 'rocket'], ['top', 'toaster_eject'], ['front', 'spring']], [], 1.3],
-  ['@OIL_CAN_SAM', 3, 'standard', [['back', 'rocket'], ['front', 'oil_sprayer'], ['core', 'bomb']], [], 1.2],
-  ['@WELD_HOG', 3, 'crawler', [['back', 'rocket'], ['front', 'anvil'], ['top', 'mini_welder']], [], 1.15],
-  ['@QUACKEN', 3, 'standard', [['back', 'rocket'], ['top', 'duck_head'], ['ext_rear', 'firework']], [], 1.4],
-  ['@MAG_BARON', 4, 'crawler', [['back', 'rocket'], ['core', 'magnet'], ['front', 'anvil'], ['top', 'duck_head']], [], 1.25],
-  [
-    '@WEDGE_WEDNESDAY',
-    4,
-    'feather',
-    [['back', 'warp_thruster'], ['front', 'wedge'], ['top', 'scream_chicken'], ['core', 'mag_thief']],
-    [],
-    1.6,
-  ],
-  ['@TURBO_GRANDMA', 4, 'crawler', [['back', 'rocket'], ['ext_rear', 'twin_turbo'], ['front', 'anvil'], ['top', 'mini_welder']], [], 1.3],
-  [
-    '@SCREAM_BEAN',
-    4,
-    'standard',
-    [['back', 'rocket'], ['top', 'scream_chicken'], ['front', 'spring'], ['core', 'chrono_watch']],
-    [],
-    1.45,
-  ],
-  ['@PICKLE_MECH', 4, 'standard', [['back', 'gas_canister'], ['ext_rear', 'rocket'], ['front', 'buzzsaw'], ['top', 'duck_head']], [], 1.5],
-  [
-    '@BUCKET_O_BOLTS',
-    5,
-    'crawler',
-    [['back', 'rocket'], ['front', 'anvil'], ['top', 'duck_head'], ['core', 'magnet']],
-    [['back', 2], ['front', 2]],
-    1.35,
-  ],
-  [
-    '@WAVE_DAD',
-    5,
-    'standard',
-    [['back', 'rocket'], ['core', 'microwave_core'], ['front', 'wedge'], ['top', 'toaster_eject'], ['ext_rear', 'nitro_brake']],
-    [],
-    2.05,
-  ],
-  [
-    '@CROWN_JULEP',
-    5,
-    'feather',
-    [['back', 'warp_thruster'], ['top', 'crown_beacon'], ['front', 'suction_grapple'], ['core', 'reflect_mirror']],
-    [],
-    1.7,
-  ],
-  [
-    '@SIR_CLANKS',
-    5,
-    'crawler',
-    [['back', 'twin_turbo'], ['ext_rear', 'rocket'], ['front', 'buzzsaw'], ['core', 'magnet'], ['top', 'mini_welder']],
-    [['core', 2]],
-    1.3,
-  ],
-  [
-    '@POCKET_THUNDER',
-    6,
-    'crawler',
-    [['back', 'gas_canister'], ['ext_rear', 'rocket'], ['front', 'anvil'], ['top', 'duck_head'], ['core', 'bomb']],
-    [['back', 2], ['front', 2], ['top', 2]],
-    2.1,
-  ],
-  [
-    '@MIRROR_MINT',
-    6,
-    'feather',
-    [['back', 'warp_thruster'], ['front', 'wedge'], ['top', 'scream_chicken'], ['core', 'reflect_mirror']],
-    [['back', 2], ['front', 2], ['core', 2]],
-    2.2,
-  ],
-  [
-    '@LUNCHBOX_PRIME',
-    6,
-    'standard',
-    [['back', 'rocket'], ['front', 'spring'], ['top', 'toaster_eject'], ['core', 'mag_thief'], ['ext_rear', 'firework']],
-    [['back', 3], ['front', 2]],
-    1.9,
-  ],
-];
-
-function seedGhostOf(row: SeedGhostRow): GhostRecord {
-  const loadout: Loadout = {};
-  for (const [slot, part] of row[3]) loadout[slot] = part;
-  const stars: Partial<Record<SlotId, StarLevel>> = {};
-  for (const [slot, star] of row[4]) stars[slot] = star;
-  const build = makeBuild(loadout, { chassis: row[2], stars, overclock: row[5] });
-  return {
-    name: row[0],
-    vsCode: encodeVsCode(build),
-    round: row[1],
-    chassis: build.chassis,
-    loadout: build.loadout,
-    stars: build.stars,
-    overclock: build.overclock,
-  };
-}
-
-/** Twenty local opponents the client falls back to when the feed is unavailable. */
-export const SEED_GHOSTS: readonly GhostRecord[] = SEED_GHOST_ROWS.map(seedGhostOf);
 
 // ---------------------------------------------------------------------------
 // Conveyor

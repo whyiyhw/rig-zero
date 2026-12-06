@@ -56,6 +56,13 @@ if [[ ${#WRANGLER_CMD[@]} -eq 0 ]]; then
   WRANGLER_CMD=(npx --yes wrangler@^4)
 fi
 
+# Compile-check Pages Functions (functions/ at repo root is bundled by `pages deploy`; no writes, no network).
+FN_OUT="$(mktemp -t rig0-functions.XXXXXX)"
+trap 'rm -f "${FN_OUT}"' EXIT
+env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+  CI=true WRANGLER_SEND_METRICS=false \
+  "${WRANGLER_CMD[@]}" pages functions build functions --outfile "${FN_OUT}" >/dev/null
+
 echo "[deploy-cf] Deploying dist/ -> Cloudflare Pages (${PROJECT_NAME}, branch=${BRANCH_NAME})"
 env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
   CI=true WRANGLER_SEND_METRICS=false \
@@ -63,3 +70,27 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u al
   --project-name="${PROJECT_NAME}" \
   --branch="${BRANCH_NAME}" \
   --commit-dirty=true
+
+# Post-deploy probe: the ghost endpoint must be live and KV-bound (source != unbound).
+# Proxies are stripped explicitly and curl is told not to use one.
+if [[ -n "${CF_PROBE_URL:-}" ]]; then
+  PROBE_BASE="${CF_PROBE_URL}"
+elif [[ "${BRANCH_NAME}" == "main" ]]; then
+  PROBE_BASE="https://${PROJECT_NAME}.pages.dev"
+else
+  PROBE_BASE="https://${BRANCH_NAME//\//-}.${PROJECT_NAME}.pages.dev"
+fi
+PROBE_URL="${PROBE_BASE}/api/ghosts?round=2"
+probe_source=""
+for attempt in 1 2 3 4 5; do
+  body="$(env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+    curl -sS --noproxy '*' --max-time 10 -H 'accept: application/json' "${PROBE_URL}" 2>/dev/null || true)"
+  probe_source="$(printf '%s' "${body}" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(d).source||""))}catch{}})')"
+  if [[ -n "${probe_source}" ]]; then break; fi
+  sleep 3
+done
+echo "[deploy-cf] Probe ${PROBE_URL} -> source=${probe_source:-<none>}"
+if [[ -z "${probe_source}" || "${probe_source}" == "unbound" ]]; then
+  echo "[deploy-cf] ERROR: /api/ghosts is not live or RIG0_GHOSTS is not bound (source=${probe_source:-none})" >&2
+  exit 1
+fi
