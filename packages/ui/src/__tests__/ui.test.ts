@@ -614,7 +614,7 @@ describe('review fixes', () => {
 describe('ui source hygiene', () => {
   const raw = import.meta.glob<string>('../*.ts', { query: '?raw', import: 'default', eager: true });
   const sources = Object.entries(raw).map(([p, src]) => [p.split('/').pop() as string, src] as const);
-  const files = sources.map(([f]) => f).filter((f) => f !== 'hud.ts');
+  const files = sources.map(([f]) => f);
   const read = (f: string): string => sources.find(([n]) => n === f)?.[1] ?? '';
   const GAMBLING = /\b(bets?|betting|jackpots?|casinos?|gambl\w*|wager\w*|payouts?|poker\s*chips?)\b|赌博?|筹码|赔率|金币|钞票/i;
   const CDN = /https?:\/\/(cdn\.|unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|fonts\.googleapis\.com)/i;
@@ -627,7 +627,7 @@ describe('ui source hygiene', () => {
     expect(src).not.toMatch(GAMBLING);
     expect(src).not.toMatch(CDN);
   });
-  it('the legacy hud.ts stays untouched', () => {
-    expect(read('hud.ts')).toContain('export interface HudActions');
+  it('the v1 hud.ts is gone (Batch 3 cleanup)', () => {
+    expect(files).not.toContain('hud.ts');
   });
 });

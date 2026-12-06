@@ -18,8 +18,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(import.meta.dirname, 'index.html'),
-        'proto-a': path.resolve(import.meta.dirname, 'proto-a.html'),
-        'proto-b': path.resolve(import.meta.dirname, 'proto-b.html'),
       },
     },
   },
