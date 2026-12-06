@@ -111,20 +111,23 @@ function hazardTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function labelTexture(): THREE.CanvasTexture {
-  return canvasTexture(640, 96, (ctx) => {
-    ctx.fillStyle = '#1e1f22';
-    ctx.fillRect(0, 0, 640, 96);
-    ctx.fillStyle = '#ff5a1f';
-    ctx.fillRect(0, 0, 18, 96);
-    ctx.font = '900 54px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#22e568';
-    ctx.fillText('RIG-0', 40, 50);
-    ctx.fillStyle = '#ededeb';
-    ctx.font = '700 27px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText('SYNTHESIS REACTOR', 238, 52);
-  });
+function drawLabelCanvas(ctx: CanvasRenderingContext2D, subtitle: string): void {
+  ctx.fillStyle = '#1e1f22';
+  ctx.fillRect(0, 0, 640, 96);
+  ctx.fillStyle = '#ff5a1f';
+  ctx.fillRect(0, 0, 18, 96);
+  ctx.font = "900 54px ui-monospace, SFMono-Regular, Menlo, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#22e568';
+  ctx.fillText('RIG-0', 40, 50);
+  ctx.fillStyle = '#ededeb';
+  const subSize = subtitle.length <= 8 ? 34 : 27;
+  ctx.font = `700 ${subSize}px ui-monospace, SFMono-Regular, Menlo, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`;
+  ctx.fillText(subtitle, 238, 52);
+}
+
+function labelTexture(subtitle: string): THREE.CanvasTexture {
+  return canvasTexture(640, 96, (ctx) => drawLabelCanvas(ctx, subtitle));
 }
 
 export interface MachineRig {
@@ -149,6 +152,7 @@ export interface MachineRig {
   readonly ledStrip: THREE.MeshBasicMaterial;
   readonly line: THREE.MeshBasicMaterial;
   readonly mountAnchors: Readonly<Record<BlueprintId, THREE.Group>>;
+  setHeaderSubtitle(subtitle: string): void;
 }
 
 export function buildMachine(): MachineRig {
@@ -262,7 +266,8 @@ export function buildMachine(): MachineRig {
       root.add(screw);
     }
   }
-  const label = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.465), new THREE.MeshBasicMaterial({ map: labelTexture() }));
+  const labelTex = labelTexture('合成反应堆');
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.465), new THREE.MeshBasicMaterial({ map: labelTex }));
   label.position.set(2.55, (ROOF_TOP + ROOF_Y) / 2, WING_FRONT_Z + 0.012);
   root.add(label);
 
@@ -443,6 +448,14 @@ export function buildMachine(): MachineRig {
     ledStrip,
     line,
     mountAnchors,
+    setHeaderSubtitle(subtitle: string): void {
+      const canvas = labelTex.image as HTMLCanvasElement | undefined;
+      const ctx = canvas?.getContext('2d');
+      if (ctx) {
+        drawLabelCanvas(ctx, subtitle);
+        labelTex.needsUpdate = true;
+      }
+    },
   };
 }
 

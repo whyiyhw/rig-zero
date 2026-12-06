@@ -9,6 +9,7 @@ import {
   type ReactorEvent,
 } from './core';
 import { createHud, type Hud, type Pt, type ReportData } from './hud';
+import { LOCALE_STORAGE_KEY, MESSAGES, resolveInitialLocale, type Locale } from './i18n';
 import { createReactorScene, type ReactorScene, type SceneDeps } from './scene';
 
 /**
@@ -18,6 +19,7 @@ import { createReactorScene, type ReactorScene, type SceneDeps } from './scene';
  */
 
 interface TestStatus {
+  readonly locale: Locale;
   readonly phase: string;
   readonly score: number;
   readonly heat: number;
@@ -67,6 +69,22 @@ function parseQuery(): { testMode: boolean; seed: number } {
   return { testMode: params.get('test') === '1', seed };
 }
 
+function safeGetStoredLocale(): string | null {
+  try {
+    return window.localStorage.getItem(LOCALE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function safeSaveLocale(locale: Locale): void {
+  try {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+  } catch {
+    // Ignore storage restriction inside strict iframes / private browsing.
+  }
+}
+
 const css = (hex: number): string => `#${hex.toString(16).padStart(6, '0')}`;
 
 function bootstrap(): void {
@@ -75,6 +93,7 @@ function bootstrap(): void {
   if (!canvas || !hudRoot) throw new Error('Missing #rig-canvas or #hud-root');
 
   const { testMode, seed } = parseQuery();
+  let locale: Locale = resolveInitialLocale(window.location.search, safeGetStoredLocale());
   const audio = new ReactorAudio();
   let muted = false;
   let reactor: Reactor = createReactor(seed);
@@ -83,9 +102,44 @@ function bootstrap(): void {
   let burstIndex = 0;
   let heatAlarmed = false;
 
+  const applyPageLocale = (): void => {
+    const m = MESSAGES[locale];
+    document.title = m.pageTitle;
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+    scene?.setHeaderSubtitle(m.machineSubtitle);
+  };
+
+  const renderHudNow = (): void => {
+    const snap = reactor.getSnapshot();
+    const anchors = scene.getAnchors();
+    hud.setAnchor('lever', anchors.lever);
+    hud.setAnchor('plate', anchors.plate);
+    hud.render({
+      locale,
+      score: snap.score,
+      heat: snap.heat,
+      chainIdx: snap.chainIdx,
+      discovered: snap.discovered,
+      blueprints: snap.blueprints,
+      guideDropsLeft: snap.guideDropsLeft,
+      phase: snap.phase,
+      ghost: snap.ghost,
+      muted,
+      intro: snap.drops === 0,
+    });
+  };
+
   const toggleMute = (): void => {
     muted = !muted;
     audio.setMuted(muted);
+    renderHudNow();
+  };
+
+  const toggleLocale = (): void => {
+    locale = locale === 'zh' ? 'en' : 'zh';
+    safeSaveLocale(locale);
+    applyPageLocale();
+    renderHudNow();
   };
 
   const restart = (): void => {
@@ -97,17 +151,19 @@ function bootstrap(): void {
     scene.setReactor(reactor);
     hud.hideBlueprints();
     hud.hideReport();
-    hud.showMeltdown(null);
+    hud.showMeltdown(null, locale);
   };
 
   hud = createHud(hudRoot, {
     onPick: (id) => reactor.chooseBlueprint(id),
     onRestart: restart,
     onToggleMute: toggleMute,
+    onToggleLocale: toggleLocale,
   });
 
   /** Everything the HUD / synth need to react to; the scene replays its own juice. */
   const handleEvents = (events: readonly ReactorEvent[]): void => {
+    const m = MESSAGES[locale];
     for (const e of events) {
       switch (e.type) {
         case 'drop':
@@ -118,14 +174,14 @@ function bootstrap(): void {
           break;
         case 'merge': {
           audio.playMerge(e.tier, e.chain, e.isNew);
-          hud.showNameplate(e.tier, e.chain, e.isNew);
-          const tag = e.chain > 1 ? `x${e.chain}` : e.overclock ? 'OC x2' : '';
+          hud.showNameplate(e.tier, e.chain, e.isNew, locale);
+          const tag = e.chain > 1 ? `x${e.chain}` : e.overclock ? m.floatOverclock : '';
           hud.floatText(scene.projectCore(e.x, e.y), `+${e.score}`, tag, css(TIER_COLOR[e.tier]));
           break;
         }
         case 'scrap_shatter':
           audio.playShatter();
-          hud.floatText(scene.projectCore(e.x, e.y), `+${e.score}`, 'SCRAP', css(SCRAP_COLOR));
+          hud.floatText(scene.projectCore(e.x, e.y), `+${e.score}`, m.floatScrap, css(SCRAP_COLOR));
           break;
         case 'ghost_warning':
           audio.playScrapWarning();
@@ -135,7 +191,7 @@ function bootstrap(): void {
           break;
         case 'blueprint_offer':
           audio.playBlueprintOffer();
-          hud.showBlueprints(e.options);
+          hud.showBlueprints(e.options, locale);
           break;
         case 'blueprint_pick':
           audio.playBlueprintPick();
@@ -144,7 +200,7 @@ function bootstrap(): void {
         case 'meltdown':
           audio.playMeltdown();
           hud.hideBlueprints();
-          hud.showMeltdown(e.reason);
+          hud.showMeltdown(e.reason, locale);
           break;
         case 'burst':
           if (e.kind === 'unit') {
@@ -156,7 +212,7 @@ function bootstrap(): void {
           break;
         case 'report': {
           audio.playReport();
-          hud.showMeltdown(null);
+          hud.showMeltdown(null, locale);
           const snap = reactor.getSnapshot();
           const report: ReportData = {
             score: snap.score,
@@ -169,7 +225,7 @@ function bootstrap(): void {
             merges: snap.merges,
             scrapCleared: snap.scrapCleared,
           };
-          hud.showReport(report);
+          hud.showReport(report, locale);
           break;
         }
         default:
@@ -194,25 +250,12 @@ function bootstrap(): void {
       } else if (snap.heat < 60) {
         heatAlarmed = false;
       }
-      const anchors = scene.getAnchors();
-      hud.setAnchor('lever', anchors.lever);
-      hud.setAnchor('plate', anchors.plate);
-      hud.render({
-        score: snap.score,
-        heat: snap.heat,
-        chainIdx: snap.chainIdx,
-        discovered: snap.discovered,
-        blueprints: snap.blueprints,
-        guideDropsLeft: snap.guideDropsLeft,
-        phase: snap.phase,
-        ghost: snap.ghost,
-        muted,
-        intro: snap.drops === 0,
-      });
+      renderHudNow();
     },
   };
 
   scene = createReactorScene(canvas, reactor, deps);
+  applyPageLocale();
 
   window.addEventListener('keydown', (ev) => {
     if (ev.code === 'KeyM' && !ev.repeat) toggleMute();
@@ -224,6 +267,7 @@ function bootstrap(): void {
       getStatus: () => {
         const snap = reactor.getSnapshot();
         return Object.freeze({
+          locale,
           phase: snap.phase,
           score: snap.score,
           heat: snap.heat,
@@ -261,7 +305,8 @@ try {
 } catch (error) {
   const hudRoot = document.getElementById('hud-root');
   if (hudRoot) {
-    hudRoot.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;padding:16px;font-family:ui-monospace,Menlo,monospace;font-weight:800">RIG-0 // PROTO-A failed to start: ${String(error instanceof Error ? error.message : error)}</div>`;
+    const locale = resolveInitialLocale(window.location.search, safeGetStoredLocale());
+    hudRoot.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;padding:16px;font-family:ui-monospace,Menlo,monospace;font-weight:800">${MESSAGES[locale].startError}${String(error instanceof Error ? error.message : error)}</div>`;
   }
   throw error;
 }

@@ -74,6 +74,7 @@ export interface SceneDeps {
 export interface ReactorScene {
   /** Swaps in a fresh reactor (restart) and rebuilds every visual from its state. */
   setReactor(next: Reactor): void;
+  setHeaderSubtitle(subtitle: string): void;
   getScreenPoints(): ProtoAScreenPoints;
   /** Chamber (core) coordinates → client pixels. */
   projectCore(x: number, y: number): Pt;
@@ -648,6 +649,9 @@ export function createReactorScene(canvas: HTMLCanvasElement, initial: Reactor, 
 
   return {
     setReactor,
+    setHeaderSubtitle(subtitle) {
+      rig.setHeaderSubtitle(subtitle);
+    },
     getScreenPoints: screenPoints,
     projectCore,
     getAnchors() {
