@@ -156,7 +156,7 @@ function windUpDuck(r: number): THREE.Group {
   g.add(
     part(new THREE.CylinderGeometry(r * 0.09, r * 0.21, r * 0.46, 4, 1, false, Math.PI / 4), body, {
       pos: [-r * 0.8, -r * 0.1, 0],
-      rot: [0, 0, Math.PI / 2 + 0.4],
+      rot: [0, 0, Math.PI / 2 - 0.4],
       scale: [0.38, 1, 0.714],
       ink: 1.4,
     }),
