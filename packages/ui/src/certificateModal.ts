@@ -85,7 +85,7 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
     `<div class="pb-note">${esc(C.challengeCode)}: ${esc(p.vsCode)}</div>` +
     `<div class="pb-cert__link"><input readonly value="${esc(v.link)}" aria-label="${esc(C.challengeCode)}" />` +
     `<button class="pb-btn" type="button" data-act="copy">${esc(copyLabel)}</button></div>` +
-    `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="restart">${esc(C.restart)}</button></div>` +
+    `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="restart">${esc(p.archived ? M.garage.close : C.restart)}</button></div>` +
     `</div>`
   );
 }
@@ -101,6 +101,8 @@ export interface CertificateModal {
 
 export interface CertificateOptions {
   readonly onRestart?: () => void;
+  /** The Close button of a garage re-view (`archived`); never restarts the run. */
+  readonly onClose?: () => void;
   /** Defaults to `navigator.clipboard.writeText`. Resolve false / reject = failure. */
   readonly copy?: (text: string) => Promise<boolean | void>;
   readonly resetCopyMs?: number;
@@ -146,7 +148,7 @@ export function createCertificateModal(parent: HostElement, options: Certificate
     const a = actionOf(ev);
     if (!a || !params) return;
     ev.stopPropagation?.();
-    if (a.act === 'restart') options.onRestart?.();
+    if (a.act === 'restart') (params.archived ? options.onClose : options.onRestart)?.();
     if (a.act === 'copy') {
       const link = certificateLink(params);
       const mine = generation;

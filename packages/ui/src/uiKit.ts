@@ -118,6 +118,22 @@ export const BRAWLER_CSS = `
 .pb-cert__stats dd { font-size: 18px; font-weight: 900; }
 .pb-cert__link { display: flex; gap: 8px; }
 .pb-cert__link input { flex: 1; min-width: 0; font: 700 12px ui-monospace, Menlo, monospace; border: 2px solid #141416; border-radius: 6px; padding: 8px; background: #fff; color: #1e1f22; }
+.pb-entry--unlogged { background: #e2e2de; color: #43454b; border-style: dashed; }
+.pb-entry--gold { border-color: #b88700; box-shadow: inset 0 0 0 3px #ffd000; }
+.pb-origin--gold { background: #ffd000; }
+.pb-origin--unlogged { background: #cfcfca; }
+.pb-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.pb-tab { cursor: pointer; font: 800 12px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; border: 2.5px solid #141416; border-radius: 6px; padding: 6px 12px; background: #d8d8d4; color: #141416; }
+.pb-tab--on { background: #1e1f22; color: #ededeb; }
+.pb-garage-card { cursor: pointer; text-align: left; font-family: inherit; color: inherit; }
+.pb-empty { border: 2px dashed #141416; border-radius: 8px; padding: 14px; font-size: 12px; font-weight: 700; line-height: 1.6; background: #fff; overflow-wrap: anywhere; }
+.pb-cert__photo--empty { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; font-weight: 800; color: #3a3d43; padding: 8px; }
+.pb-badge-card--on { background: #fff6c8; border-color: #b88700; }
+.pb-badge-card--off { background: #e6e6e2; color: #43454b; }
+.pb-toasts { position: fixed; top: 58px; right: 10px; z-index: 120; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(300px, calc(100vw - 20px)); pointer-events: none; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+.pb-toast { pointer-events: none; display: flex; flex-direction: column; gap: 2px; background: #1e1f22; color: #ededeb; border: 2.5px solid #ffd000; border-radius: 8px; padding: 6px 10px; box-shadow: 3px 3px 0 #141416; font-weight: 800; font-size: 12px; overflow-wrap: anywhere; }
+.pb-toast__tag { color: #ffd000; font-size: 10px; letter-spacing: 0.08em; }
+.pb-toast__name { font-size: 14px; font-weight: 900; }
 .pb-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .pb-row .pb-btn { flex: 1; text-align: center; white-space: normal; }
 @media (max-width: 480px) {
