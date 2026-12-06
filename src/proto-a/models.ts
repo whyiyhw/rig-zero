@@ -452,8 +452,6 @@ function buildTemplate(kind: BodyKind, tier: number): THREE.Group {
   }
 }
 
-
-
 export interface UnitVisual {
   /** Position / rotate this root (chamber coordinates). */
   readonly root: THREE.Group;

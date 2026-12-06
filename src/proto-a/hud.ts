@@ -146,6 +146,8 @@ const STYLE = `
 .pa-flash.go { animation: pa-flash .7s ease-out forwards; }
 .pa-modal { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(14,16,20,.66); pointer-events: auto; }
 .pa-modal.on { display: flex; }
+/* The SHIFT REPORT backdrop still dims the stage but lets presses through, so pulling the lever restarts too. */
+.pa-modal[data-role="report-modal"] { pointer-events: none; }
 .pa-modal-box { max-width: 780px; width: 100%; }
 .pa-modal-head { display: flex; align-items: center; gap: 10px; background: #1e1f22; color: #ededeb; border: 3px solid #141416; border-bottom: 0; border-radius: 12px 12px 0 0; padding: 10px 14px; font-size: 13px; font-weight: 800; letter-spacing: .16em; }
 .pa-modal-head b { margin-left: auto; color: #ffd000; }
@@ -155,7 +157,7 @@ const STYLE = `
 .pa-bp-card svg { width: 46px; height: 46px; fill: none; stroke: #bfe6ff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .pa-bp-name { display: block; margin-top: 8px; font-size: 15px; font-weight: 900; letter-spacing: .1em; color: #fff; }
 .pa-bp-effect { display: block; margin-top: 3px; font-size: 12px; font-weight: 700; line-height: 1.35; color: #bfe6ff; }
-.pa-report { background: #f4f3ee; border: 3px solid #141416; border-radius: 12px; box-shadow: 6px 6px 0 #141416; padding: 0 0 16px; max-width: 420px; width: 100%; position: relative; }
+.pa-report { background: #f4f3ee; border: 3px solid #141416; border-radius: 12px; box-shadow: 6px 6px 0 #141416; padding: 0 0 16px; max-width: 420px; width: 100%; position: relative; pointer-events: auto; }
 .pa-report h2 { margin: 0; background: #1e1f22; color: #ededeb; border-bottom: 3px solid #141416; border-radius: 9px 9px 0 0; padding: 12px 16px; font-size: 15px; font-weight: 900; letter-spacing: .2em; }
 .pa-report-body { padding: 14px 16px 0; display: flex; flex-direction: column; gap: 9px; }
 .pa-kv { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; font-weight: 800; letter-spacing: .1em; border-bottom: 2px dashed #c2c2bc; padding-bottom: 5px; }
@@ -163,7 +165,8 @@ const STYLE = `
 .pa-kv output.led { background: #141518; color: #22e568; text-shadow: 0 0 8px rgba(34,229,104,.8); padding: 0 8px; border-radius: 5px; font-size: 25px; }
 .pa-codex-lg { display: flex; gap: 6px; align-items: center; }
 .pa-codex-lg b { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #141416; background: #d2d2cc; }
-.pa-stamp { position: absolute; top: 46px; right: 14px; transform: rotate(9deg); border: 3px solid #ff2e2e; border-radius: 6px; color: #ff2e2e; font-size: 13px; font-weight: 900; letter-spacing: .2em; padding: 2px 8px; opacity: .9; }
+/* Inspection stamp sits beside the action buttons, clear of the CAUSE readout. */
+.pa-stamp { position: absolute; right: 16px; bottom: 22px; transform: rotate(9deg); border: 3px solid #ff2e2e; border-radius: 6px; color: #ff2e2e; font-size: 13px; font-weight: 900; letter-spacing: .2em; padding: 2px 8px; opacity: .9; pointer-events: none; }
 .pa-report-actions { display: flex; gap: 10px; margin-top: 4px; }
 .pa-report-actions .pa-btn { text-decoration: none; display: inline-flex; align-items: center; }
 @keyframes pa-bump { 0% { transform: scale(1); } 40% { transform: scale(1.09); } 100% { transform: scale(1); } }

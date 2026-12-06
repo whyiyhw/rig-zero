@@ -25,6 +25,7 @@ interface TestStatus {
   readonly maxChain: number;
   readonly merges: number;
   readonly drops: number;
+  readonly overclockDrops: number;
   readonly guideDropsLeft: number;
   readonly nextTier: number;
   readonly highestTier: number;
@@ -224,6 +225,7 @@ function bootstrap(): void {
           maxChain: snap.maxChain,
           merges: snap.merges,
           drops: snap.drops,
+          overclockDrops: snap.overclockDrops,
           guideDropsLeft: snap.guideDropsLeft,
           nextTier: snap.nextTier,
           highestTier: snap.highestTier,
