@@ -1,137 +1,459 @@
 {
-  "version": 1,
+  "version": 2,
   "budgets": {
     "preloadMaxBytes": 1572864,
     "totalMaxBytes": 3145728,
-    "maxTrisPerModel": 2500
+    "maxTrisPerModel": 2500,
+    "maxBytesPerModel": 97280
   },
   "assets": [
     {
-      "id": "machine_shell_pack",
-      "role": "hero_shell",
-      "path": "glb/machine_shell_pack.glb",
+      "id": "rocket",
+      "role": "part",
+      "path": "glb/rocket.glb",
       "preload": true,
       "status": "placeholder",
-      "targetExtent": [5.4, 2.7, 2.3],
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.76,
+        0.42,
+        0.42
+      ],
+      "attachOrigin": "back_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "firework",
+      "role": "part",
+      "path": "glb/firework.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.58,
+        0.46,
+        0.42
+      ],
+      "attachOrigin": "back_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "twin_turbo",
+      "role": "part",
+      "path": "glb/twin_turbo.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.68,
+        0.46,
+        0.54
+      ],
+      "attachOrigin": "back_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "nitro_brake",
+      "role": "part",
+      "path": "glb/nitro_brake.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.62,
+        0.42,
+        0.44
+      ],
+      "attachOrigin": "back_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "gas_canister",
+      "role": "part",
+      "path": "glb/gas_canister.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.64,
+        0.48,
+        0.4
+      ],
+      "attachOrigin": "back_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "warp_thruster",
+      "role": "part",
+      "path": "glb/warp_thruster.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.7,
+        0.44,
+        0.44
+      ],
+      "attachOrigin": "back_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "anvil",
+      "role": "part",
+      "path": "glb/anvil.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.66,
+        0.48,
+        0.46
+      ],
       "attachOrigin": "bottom_center",
-      "namedNodes": ["body_shell", "lever_handle"]
+      "tripoMeta": null,
+      "sizeBytes": null
     },
     {
-      "id": "wedge_yellow",
-      "role": "module",
-      "path": "glb/wedge_yellow.glb",
+      "id": "spring",
+      "role": "part",
+      "path": "glb/spring.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.68,
+        0.42,
+        0.42
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "wedge",
+      "role": "part",
+      "path": "glb/wedge.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.74,
+        0.38,
+        0.56
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "oil_sprayer",
+      "role": "part",
+      "path": "glb/oil_sprayer.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.6,
+        0.44,
+        0.44
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "buzzsaw",
+      "role": "part",
+      "path": "glb/buzzsaw.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.7,
+        0.64,
+        0.28
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "suction_grapple",
+      "role": "part",
+      "path": "glb/suction_grapple.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.68,
+        0.4,
+        0.4
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "bomb",
+      "role": "part",
+      "path": "glb/bomb.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.5,
+        0.52,
+        0.5
+      ],
+      "attachOrigin": "center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "magnet",
+      "role": "part",
+      "path": "glb/magnet.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.56,
+        0.54,
+        0.46
+      ],
+      "attachOrigin": "center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "reflect_mirror",
+      "role": "part",
+      "path": "glb/reflect_mirror.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.46,
+        0.58,
+        0.52
+      ],
+      "attachOrigin": "center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "mag_thief",
+      "role": "part",
+      "path": "glb/mag_thief.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.52,
+        0.56,
+        0.52
+      ],
+      "attachOrigin": "center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "microwave_core",
+      "role": "part",
+      "path": "glb/microwave_core.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.58,
+        0.46,
+        0.48
+      ],
+      "attachOrigin": "center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "chrono_watch",
+      "role": "part",
+      "path": "glb/chrono_watch.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.46,
+        0.54,
+        0.3
+      ],
+      "attachOrigin": "center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "duck_head",
+      "role": "part",
+      "path": "glb/duck_head.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.54,
+        0.54,
+        0.48
+      ],
+      "attachOrigin": "top_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "scream_chicken",
+      "role": "part",
+      "path": "glb/scream_chicken.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.42,
+        0.64,
+        0.38
+      ],
+      "attachOrigin": "top_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "toaster_eject",
+      "role": "part",
+      "path": "glb/toaster_eject.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.54,
+        0.5,
+        0.46
+      ],
+      "attachOrigin": "top_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "inflatable_hammer",
+      "role": "part",
+      "path": "glb/inflatable_hammer.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.62,
+        0.58,
+        0.42
+      ],
+      "attachOrigin": "top_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "mini_welder",
+      "role": "part",
+      "path": "glb/mini_welder.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.56,
+        0.54,
+        0.44
+      ],
+      "attachOrigin": "top_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "crown_beacon",
+      "role": "part",
+      "path": "glb/crown_beacon.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "attachOrigin": "top_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "chassis_standard",
+      "role": "chassis",
+      "path": "glb/chassis_standard.glb",
       "preload": true,
       "status": "placeholder",
-      "targetExtent": [0.75, 0.38, 0.72],
-      "attachOrigin": "bottom_center"
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        2.2,
+        0.72,
+        1.05
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
     },
     {
-      "id": "magnet_orange",
-      "role": "module",
-      "path": "glb/magnet_orange.glb",
+      "id": "chassis_feather",
+      "role": "chassis",
+      "path": "glb/chassis_feather.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        2.15,
+        0.64,
+        0.96
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "chassis_crawler",
+      "role": "chassis",
+      "path": "glb/chassis_crawler.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        2.38,
+        0.84,
+        1.18
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "junk_wall_block",
+      "role": "junk",
+      "path": "glb/junk_wall_block.glb",
       "preload": true,
       "status": "placeholder",
-      "targetExtent": [0.42, 0.92, 0.78],
-      "attachOrigin": "side_mount"
-    },
-    {
-      "id": "pin_dual",
-      "role": "module",
-      "path": "glb/pin_dual.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.95, 0.36, 0.36],
-      "attachOrigin": "bottom_center"
-    },
-    {
-      "id": "clamp_overdrive",
-      "role": "module",
-      "path": "glb/clamp_overdrive.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.8, 0.55, 0.75],
-      "attachOrigin": "bottom_center"
-    },
-    {
-      "id": "coil_bipolar",
-      "role": "module",
-      "path": "glb/coil_bipolar.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [1.0, 0.52, 0.52],
-      "attachOrigin": "bottom_center"
-    },
-    {
-      "id": "repulsor_block",
-      "role": "module",
-      "path": "glb/repulsor_block.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.42, 0.76, 0.68],
-      "attachOrigin": "side_mount"
-    },
-    {
-      "id": "weight_matte",
-      "role": "module",
-      "path": "glb/weight_matte.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.42, 0.72, 0.42],
-      "attachOrigin": "bottom_center"
-    },
-    {
-      "id": "gear_2to1",
-      "role": "module",
-      "path": "glb/gear_2to1.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.76, 0.76, 0.22],
-      "attachOrigin": "center"
-    },
-    {
-      "id": "cam_eccentric",
-      "role": "module",
-      "path": "glb/cam_eccentric.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.72, 0.72, 0.24],
-      "attachOrigin": "center"
-    },
-    {
-      "id": "switch_overload",
-      "role": "module",
-      "path": "glb/switch_overload.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.36, 0.52, 0.36],
-      "attachOrigin": "back_mount"
-    },
-    {
-      "id": "trophy_unit_01",
-      "role": "trophy",
-      "path": "glb/trophy_unit_01.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.8, 0.9, 0.8],
-      "attachOrigin": "bottom_center"
-    },
-    {
-      "id": "trophy_unit_03",
-      "role": "trophy",
-      "path": "glb/trophy_unit_03.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.85, 0.95, 0.85],
-      "attachOrigin": "bottom_center"
-    },
-    {
-      "id": "trophy_unit_00",
-      "role": "trophy",
-      "path": "glb/trophy_unit_00.glb",
-      "preload": false,
-      "status": "placeholder",
-      "targetExtent": [0.95, 1.1, 0.95],
-      "attachOrigin": "bottom_center"
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.6,
+        0.42,
+        0.54
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
     }
   ]
 }

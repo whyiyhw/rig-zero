@@ -1,0 +1,335 @@
+/**
+ * RIG-0 v2 cross-package contracts. FROZEN at Batch 1.
+ *
+ * Batch 2A (assets / scene / audio), Batch 2B (UI), Batch 3 (main entry) and
+ * Batch 4 (cloud endpoint) all implement or consume these shapes in parallel,
+ * so a change here is a change to four work streams at once: extend, never
+ * rename or re-type an existing member.
+ *
+ * This file declares types only. Values that need behaviour (dictionaries,
+ * solver results, manifest data) are produced elsewhere and passed in.
+ */
+
+import type {
+  ChassisId,
+  Clash,
+  ClashEvent,
+  ClashResult,
+  ClashSnapshot,
+  ClashTarget,
+  EnemyIntel,
+  GhostSource,
+  Loadout,
+  PartId,
+  Rarity,
+  RoundStatus,
+  Side,
+  SlotId,
+  StarMap,
+  SynergyId,
+  WinReason,
+} from './clashTypes';
+import type { Locale } from './i18n';
+
+// ---------------------------------------------------------------------------
+// Assets
+// ---------------------------------------------------------------------------
+
+export type AssetRole = 'part' | 'chassis' | 'junk';
+export type AssetStatus = 'placeholder' | 'ready';
+/** `procedural` = built by code, `tripo` = a real generated GLB sits on disk. */
+export type AssetOrigin = 'procedural' | 'tripo';
+export type AttachOrigin = 'bottom_center' | 'top_mount' | 'back_mount' | 'center';
+
+/**
+ * Generation record for a real Tripo model. Written only for entries whose
+ * `assetOrigin` is `tripo`; every procedural entry keeps `null` so the UNIT
+ * CODEX never shows metadata that was invented.
+ */
+export interface TripoMeta {
+  readonly prompt: string;
+  readonly modelVersion: string;
+  /** Triangle count after simplification, as measured by the optimize script. */
+  readonly tris: number;
+  /** Wall-clock generation time in seconds. */
+  readonly genSeconds: number;
+}
+
+export interface AssetEntry {
+  /** A PartId, `chassis_<ChassisId>`, or a junk id. */
+  readonly id: string;
+  readonly role: AssetRole;
+  /** Path under `packages/assets/`. */
+  readonly path: string;
+  readonly preload: boolean;
+  readonly status: AssetStatus;
+  readonly assetOrigin: AssetOrigin;
+  /** Bounding size in metres after normalisation. */
+  readonly targetExtent: readonly [number, number, number];
+  readonly attachOrigin: AttachOrigin;
+  readonly tripoMeta: TripoMeta | null;
+  /** Bytes on disk once optimized. */
+  readonly sizeBytes: number | null;
+}
+
+export interface ManifestV2 {
+  readonly version: 2;
+  readonly budgets: {
+    readonly preloadMaxBytes: number;
+    readonly totalMaxBytes: number;
+    readonly maxTrisPerModel: number;
+    readonly maxBytesPerModel: number;
+  };
+  readonly assets: readonly AssetEntry[];
+}
+
+/** Live readiness summary behind `__RIG0_TEST__.getStatus().assets`. */
+export interface AssetLoadReport {
+  /** Entries with `status: 'ready'` that the loader expects to find. */
+  readonly readyExpected: number;
+  readonly readyLoaded: number;
+  readonly failedIds: readonly string[];
+}
+
+// ---------------------------------------------------------------------------
+// Locale
+// ---------------------------------------------------------------------------
+
+export interface PortraitParams {
+  readonly loadout: Loadout;
+  readonly chassis: ChassisId;
+  readonly stars: StarMap;
+  readonly locale: Locale;
+}
+
+// ---------------------------------------------------------------------------
+// Scene
+// ---------------------------------------------------------------------------
+
+export interface ScreenPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** One item on the 3-pick-1 conveyor. */
+export interface ConveyorOfferView {
+  readonly uid: string;
+  readonly part: PartId;
+  readonly rarity: Rarity;
+  /** Set on the bounty reward conveyor. */
+  readonly bonus: boolean;
+}
+
+/** Everything the stage needs to draw the assembly phase. */
+export interface BuildView {
+  readonly round: number;
+  readonly chassis: ChassisId;
+  readonly loadout: Loadout;
+  readonly stars: StarMap;
+  /** Slots the player may currently install into. */
+  readonly unlockedSlots: readonly SlotId[];
+  readonly target: ClashTarget;
+  readonly conveyor: readonly ConveyorOfferView[];
+  /** Round-1 tutorial: this item bounces and glows under the spotlight */
+  readonly guidedUid: string | null;
+  readonly overclock: number;
+  readonly knobVisible: boolean;
+  readonly leverLocked: boolean;
+  /** Unlocked but not yet pulled: the red lever wiggles to say "pull me" */
+  readonly leverWiggle: boolean;
+  /** Part name labels under the conveyor items (kept off during the wordless intro) */
+  readonly labelsVisible: boolean;
+  /** Dim the stage and light only the guided item + the player's sockets */
+  readonly spotlight: boolean;
+  /** True while the player is re-arranging after a lost round (parts may move, lever dark). */
+  readonly repair: boolean;
+  readonly locale: Locale;
+}
+
+/** Sound cues the stage can ask the synth for. */
+export type ClashCue =
+  | 'unlock'
+  | 'snap'
+  | 'lever'
+  | 'locked'
+  | 'knob'
+  | 'offer'
+  | 'ignition'
+  | 'hit'
+  | 'wall'
+  | 'break'
+  | 'magnet'
+  | 'spring'
+  | 'slam'
+  | 'bomb'
+  | 'quack'
+  | 'out'
+  | 'destroyed'
+  | 'win'
+  | 'lose'
+  | 'saw'
+  | 'oil'
+  | 'thief'
+  | 'mirror'
+  | 'watch'
+  | 'toast'
+  | 'weld'
+  | 'hammer'
+  | 'chicken'
+  | 'shrapnel'
+  | 'missile'
+  | 'grapple';
+
+export interface SceneCallbacks {
+  getBuild(): BuildView;
+  /** `slot` null = tap-to-install (star-up first) into the suggested slot */
+  onInstall(uid: string, slot: SlotId | null): void;
+  onLeverPull(): void;
+  onOverclockChange(next: number): void;
+  onUserGesture(): void;
+  onAudio(cue: ClashCue, intensity?: number, step?: number): void;
+  /** Sustained rocket roar: level 0..1 (0 = silence), pitch 0..1 */
+  onRoar(level: number, pitch: number): void;
+  onClashEvent(ev: ClashEvent, side: Side, screen: ScreenPoint): void;
+  onClashFrame(snapshot: ClashSnapshot): void;
+  onClashDone(result: ClashResult, snapshot: ClashSnapshot): void;
+}
+
+export interface ClashScreenPoints {
+  readonly lever: ScreenPoint;
+  readonly knob: ScreenPoint | null;
+  /** Conveyor items by uid */
+  readonly parts: Record<string, ScreenPoint>;
+  /** Player chassis sockets, all six, keyed by slot id */
+  readonly slots: Record<SlotId, ScreenPoint>;
+}
+
+export interface ClashSceneHandle {
+  refreshBuild(): void;
+  /** Target reading for the LED "predicted impact" board */
+  setPrediction(joules: number, danger?: boolean): void;
+  playClash(clash: Clash): void;
+  /** Brief amber blink on every socket: "no free slot, drag onto one to replace" */
+  flashSlots(): void;
+  /** Camera kick (0..1) for the magnetic snap-in */
+  kick(strength: number): void;
+  getScreenPoints(): ClashScreenPoints;
+  getConsoleHeight(): number;
+  isPortrait(): boolean;
+  /** Live switch of every 3D nameplate, conveyor label and floating text prefix. */
+  setLocale(locale: Locale): void;
+  /**
+   * Live readiness summary. Implement as a getter so a handle captured before
+   * the assets finish loading still reports the truth.
+   */
+  readonly readyAssets: AssetLoadReport;
+  /** 4:3 studio photo of the given machine, as a data URL. Never a stale white model. */
+  capturePortrait(params: PortraitParams): string;
+  dispose(): void;
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+
+export type Phase = 'build' | 'clash' | 'roundEnd' | 'repair' | 'certificate';
+export type PopupKind = 'joule' | 'crit' | 'word';
+export type BannerKind = 'clear' | 'scrap' | 'repair';
+
+/**
+ * Structured certificate input. The modal renders from this on every locale
+ * change, so the card can be redrawn bilingually while it stays open.
+ */
+export interface CertificateParams {
+  /** true = factory certificate (all six rounds cleared), false = scrap certificate. */
+  readonly passed: boolean;
+  readonly chassis: ChassisId;
+  readonly loadout: Loadout;
+  readonly stars: StarMap;
+  readonly overclock: number;
+  readonly serial: string;
+  /** V2 18-character challenge code of the final machine. */
+  readonly vsCode: string;
+  readonly link: string;
+  /** 4:3 studio photo as a data URL */
+  readonly photo: string;
+  readonly maxJoules: number;
+  readonly totalJoules: number;
+  readonly roundStatus: readonly RoundStatus[];
+  readonly integrityLeft: number;
+  /** Why the last round was lost; null on a full clear. */
+  readonly defeatReason: WinReason | null;
+  /** Handle of the machine that ended a failed run */
+  readonly scrappedBy: string | null;
+  readonly locale: Locale;
+}
+
+export interface HudState {
+  readonly phase: Phase;
+  readonly round: number;
+  /** Six entries, one per round; replaces the old `wins` counter. */
+  readonly roundStatus: readonly RoundStatus[];
+  readonly integrity: number;
+  readonly integrityMax: number;
+  readonly muted: boolean;
+  /** `?vs=` challenge badge */
+  readonly vsLabel: string | null;
+  readonly opponent: string | null;
+  /** Folded bounty capsule payload; null before round 3. */
+  readonly intel: EnemyIntel | null;
+  readonly bountyChosen: boolean;
+  readonly synergies: readonly SynergyId[];
+  readonly banner: { readonly kind: BannerKind; readonly text: string } | null;
+  readonly certificate: CertificateParams | null;
+  /** Instruction line; null keeps the screen wordless */
+  readonly hint: string | null;
+  readonly consoleHeight: number;
+  readonly locale: Locale;
+}
+
+export interface HudController {
+  render(state: HudState): void;
+  popup(text: string, x: number, y: number, kind?: PopupKind): void;
+  setTicker(combo: number, joules: number): void;
+  /** `clearPops` false leaves in-flight impact numbers floating at the round end */
+  hideTicker(clearPops?: boolean): void;
+  /**
+   * True while any modal (UNIT CODEX, chassis pick, bounty detail, repair
+   * re-pick, factory / scrap certificate) is open or an input field has focus.
+   * The entry gates the `Space` launch key on it.
+   */
+  isModalOpen(): boolean;
+  /** Re-renders every label from the dictionary, including an open modal. */
+  setLocale(locale: Locale): void;
+}
+
+// ---------------------------------------------------------------------------
+// Ghost endpoint DTOs (cloud function <-> client)
+// ---------------------------------------------------------------------------
+
+/** One published machine. `vsCode` is the V2 18-character code. */
+export interface GhostRecord {
+  /** Handle, safe characters only, at most 16 characters. */
+  readonly name: string;
+  readonly vsCode: string;
+  /** Round the machine was fielded at, 2..6. */
+  readonly round: number;
+  readonly chassis: ChassisId;
+  readonly loadout: Loadout;
+  readonly stars: StarMap;
+  readonly overclock: number;
+}
+
+export interface GhostFeedResponse {
+  readonly source: GhostSource;
+  readonly round: number;
+  readonly ghosts: readonly GhostRecord[];
+}
+
+export interface GhostSubmitPayload {
+  readonly vsCode: string;
+  readonly name: string;
+  readonly round: number;
+  /** True when this is the run's final record rather than a mid-run one. */
+  readonly final: boolean;
+}

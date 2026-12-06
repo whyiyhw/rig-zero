@@ -9,6 +9,10 @@
       "cmd": "bash scripts/run-gate.sh test"
     },
     {
+      "name": "balance",
+      "cmd": "bash scripts/run-gate.sh balance"
+    },
+    {
       "name": "build-budget",
       "cmd": "bash scripts/run-gate.sh build-budget"
     }
