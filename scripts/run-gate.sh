@@ -5,14 +5,17 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
 ensure_node() {
+  export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
   if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
     return 0
   fi
   if [ -s "${HOME}/.nvm/nvm.sh" ]; then
+    set +u
     # shellcheck disable=SC1090
     source "${HOME}/.nvm/nvm.sh" >/dev/null 2>&1 || true
+    set -u
   fi
-  if ! command -v node >/dev/null 2>&1 && [ -d "${HOME}/.nvm/versions/node" ]; then
+  if (! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1) && [ -d "${HOME}/.nvm/versions/node" ]; then
     local latest_ver
     latest_ver="$(ls "${HOME}/.nvm/versions/node" | sort -V | tail -n 1 || true)"
     if [ -n "${latest_ver}" ] && [ -d "${HOME}/.nvm/versions/node/${latest_ver}/bin" ]; then
@@ -64,7 +67,7 @@ case "${gate}" in
     ;;
   balance)
     if [ ! -f "${ROOT}/packages/core/src/__tests__/balance.balance.test.ts" ]; then
-      echo "[run-gate] SKIP: balance suite activates in Batch 2 (packages/core/src/__tests__/balance.balance.test.ts not yet created)." >&2
+      echo "[run-gate] SKIP: balance suite activates in Batch 1 (packages/core/src/__tests__/balance.balance.test.ts not yet created)." >&2
       exit 0
     fi
     npm run test:balance

@@ -19,8 +19,10 @@ fi
 export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
 if ! command -v node >/dev/null 2>&1; then
   if [[ -s "${HOME}/.nvm/nvm.sh" ]]; then
+    set +u
     # shellcheck disable=SC1091
     source "${HOME}/.nvm/nvm.sh" >/dev/null 2>&1 || true
+    set -u
   fi
 fi
 if ! command -v node >/dev/null 2>&1 && [[ -d "${HOME}/.nvm/versions/node" ]]; then
@@ -33,17 +35,25 @@ fi
 # Always pass the build + budget + compliance gate before deploying
 bash "${ROOT_DIR}/scripts/run-gate.sh" build-budget
 
-# Locate wrangler binary (prefer global PATH, then cached npx wrangler, fallback to npx)
+# Locate wrangler v4 binary (prefer global/cached v4, fallback to npx wrangler@^4)
 WRANGLER_CMD=()
-if command -v wrangler >/dev/null 2>&1; then
+is_wrangler_v4() {
+  local ver
+  ver="$("$1" --version 2>/dev/null || true)"
+  [[ "${ver}" =~ (^|[^0-9])4\.[0-9]+ ]]
+}
+if command -v wrangler >/dev/null 2>&1 && is_wrangler_v4 "$(command -v wrangler)"; then
   WRANGLER_CMD=("$(command -v wrangler)")
 else
-  cached_wrangler="$(ls -t "${HOME}"/.npm/_npx/*/node_modules/.bin/wrangler 2>/dev/null | head -n 1 || true)"
-  if [[ -n "${cached_wrangler}" && -x "${cached_wrangler}" ]]; then
-    WRANGLER_CMD=("${cached_wrangler}")
-  else
-    WRANGLER_CMD=(npx --yes wrangler)
-  fi
+  for cand in "${HOME}"/.npm/_npx/*/node_modules/.bin/wrangler; do
+    if [[ -x "${cand}" ]] && is_wrangler_v4 "${cand}"; then
+      WRANGLER_CMD=("${cand}")
+      break
+    fi
+  done
+fi
+if [[ ${#WRANGLER_CMD[@]} -eq 0 ]]; then
+  WRANGLER_CMD=(npx --yes wrangler@^4)
 fi
 
 echo "[deploy-cf] Deploying dist/ -> Cloudflare Pages (${PROJECT_NAME}, branch=${BRANCH_NAME})"

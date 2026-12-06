@@ -2,6 +2,7 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  assetsInclude: ['**/*.glb'],
   resolve: {
     alias: {
       '@core': path.resolve(import.meta.dirname, 'packages/core/src'),

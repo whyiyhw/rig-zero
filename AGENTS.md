@@ -1,10 +1,10 @@
 # RIG-0 仓库工作规则
 
-> 本仓库为 `whyiyhw/rig-zero`（Tripothon S1.5 Game Jam 参赛项目）。所有面向本仓工作的 agent 必须遵守以下契约；工程实施方案见 `docs/plans/2026-12-05-rig-zero-plan.md`。
+> 本仓库为 `whyiyhw/rig-zero`（Tripothon S1.5 Game Jam 参赛项目）。所有面向本仓工作的 agent 必须遵守以下契约；当前主线实施方案见 `docs/plans/2026-12-06-rig-zero-v2-plan.md`。
 
 ## 目录所有权（并行隔离）
-- `packages/core/`：纯 TS 确定性物理与规则核心。**禁止** import `three`、DOM 或 WebWorker API。
-- `packages/scene/`：Three.js 渲染、Toon+Outline 着色、LED `CanvasTexture`、Pointer Events 拖拽吸附、Web Worker 概率壳。
+- `packages/core/`：纯 TS 确定性 2.5D 单轨物理、道具/羁绊、`?vs=CODE`、契约定义与 `i18n` 词典。**禁止** import `three`、DOM 或 WebWorker API。
+- `packages/scene/`：Three.js 渲染、Toon+Outline 着色、LED `CanvasTexture`、发车/超频操纵台、Pointer Events 拖拽吸附。
 - `packages/audio/`：纯 Web Audio API 工业合成器音效（零大音频文件，首次用户手势解锁）。
 - `packages/assets/`：`manifest.json`、Tripo GLB、`optimize.mjs` 与缺省程序化占位体工厂。
 - `packages/ui/`：极薄原生 DOM HUD（纯图标质检单、肉鸽三选一、重开、徽章架）。
@@ -16,7 +16,8 @@
 - 禁止引入运行时外网 CDN 链接（`MeshoptDecoder` 等依赖必须本地打包）。
 
 ## 硬红线
-1. **去博彩合规**：运行态代码与前端资源（`src/`、`packages/`、`index.html`、`public/`）严禁出现博彩相关术语、货币/筹码/赔率/内购元素；核心目标为工业归零标靶 **`0-0-0`（ZERO LOCK）**。
+1. **去博彩合规**：运行态代码与前端资源（`src/`、`packages/`、`index.html`、`public/`、`functions/`）严禁出现博彩相关术语、货币/筹码/赔率/内购元素；高风险超频统一使用工业超临界过载与越级悬赏口径。
 2. **包体预算**：首屏 JS ≤ 500KB（gzip），`preload: true` 首屏 GLB ≤ 1.5MB，总 GLB ≤ 3MB。
 3. **测试契约**：Web 端保留 `?test=1&seed=<int>` 确定性模式并仅在该模式挂载只读 `window.__RIG0_TEST__.getScreenPoints()`，Playwright 必须走真实 Pointer 拖拽，禁止绕过渲染层直调 `core`。
 4. **交互底线**：固定机位，禁止 `OrbitControls`；拖拽统一使用 Pointer Events + `setPointerCapture` + `touch-action: none`。
+5. **多语言（i18n）支持**：所有游戏页面默认支持中/英双语（`zh` / `en`，默认中文 `zh`），界面显眼位置常驻实时语言切换按钮，支持 `?lang=zh|en` 与 `localStorage` 记忆；所有 HUD、弹窗、3D 铭牌/标签、证书与图鉴文案统一走独立 `i18n` 词典，严禁在 UI 或场景逻辑里硬编码单一语言文本。
