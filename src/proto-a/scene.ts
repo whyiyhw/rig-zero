@@ -352,10 +352,12 @@ export function createReactorScene(canvas: HTMLCanvasElement, initial: Reactor, 
       return;
     }
 
+    // While the opening guide locks drops to the centre, the carriage stays put — it only tracks
+    // the pointer once free aiming unlocks, so the bay never promises a drop point it ignores.
     const x = snap.phase === 'running' ? chamberAim(ev) : null;
     if (x !== null) {
       canvas.setPointerCapture(ev.pointerId);
-      setAim(x);
+      if (snap.guideDropsLeft === 0) setAim(x);
       beginPress(ev.pointerId, true);
     }
   };
@@ -363,7 +365,7 @@ export function createReactorScene(canvas: HTMLCanvasElement, initial: Reactor, 
   const onPointerMove = (ev: PointerEvent): void => {
     if (!press || ev.pointerId !== press.pointerId || !press.aiming) return;
     const x = chamberAim(ev);
-    if (x !== null) setAim(x);
+    if (x !== null && reactor.getSnapshot().guideDropsLeft === 0) setAim(x);
   };
 
   const release = (ev: PointerEvent, cancelled: boolean): void => {
@@ -388,7 +390,7 @@ export function createReactorScene(canvas: HTMLCanvasElement, initial: Reactor, 
       if (snap.phase === 'running') beginPress(-1, false);
     } else if (ev.code === 'ArrowLeft' || ev.code === 'ArrowRight') {
       ev.preventDefault();
-      setAim(aimX + (ev.code === 'ArrowLeft' ? -0.4 : 0.4));
+      if (reactor.getSnapshot().guideDropsLeft === 0) setAim(aimX + (ev.code === 'ArrowLeft' ? -0.4 : 0.4));
     } else if (ev.code === 'KeyR') {
       deps.onUserGesture();
       deps.onRestart();
@@ -471,7 +473,10 @@ export function createReactorScene(canvas: HTMLCanvasElement, initial: Reactor, 
   const syncPreview = (snap: ReactorSnapshot): void => {
     if (snap.nextTier === previewTier) return;
     previewTier = snap.nextTier;
-    if (preview) rig.bayAnchor.remove(preview.root);
+    if (preview) {
+      rig.bayAnchor.remove(preview.root);
+      preview.overclockMaterial.dispose();
+    }
     preview = createUnitVisual('unit', snap.nextTier);
     rig.bayAnchor.add(preview.root);
   };

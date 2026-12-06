@@ -460,4 +460,9 @@ export function attachBlueprint(rig: MachineRig, id: BlueprintId): BlueprintMode
 
 export function detachBlueprint(rig: MachineRig, id: BlueprintId, model: BlueprintModel): void {
   rig.mountAnchors[id].remove(model.group);
+  // Part geometries are built per model, so they are released here; materials come from the
+  // shared cache and stay.
+  model.group.traverse((node) => {
+    (node as THREE.Mesh).geometry?.dispose();
+  });
 }

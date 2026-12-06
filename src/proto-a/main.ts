@@ -56,8 +56,11 @@ export interface ProtoATestBridge {
 
 function parseQuery(): { testMode: boolean; seed: number } {
   const params = new URLSearchParams(window.location.search);
-  const rawSeed = Number(params.get('seed'));
-  const seed = Number.isFinite(rawSeed) && rawSeed !== 0 ? Math.floor(rawSeed) : 42;
+  const rawSeed = params.get('seed');
+  // Absent or non-numeric → 42. An explicit 0 is a real seed (unlike the legacy entry's fallback),
+  // and the value is normalised to the uint32 the core's RNG actually starts from.
+  const parsed = rawSeed !== null && rawSeed.trim() !== '' ? Number(rawSeed) : Number.NaN;
+  const seed = Number.isFinite(parsed) ? Math.floor(parsed) >>> 0 : 42;
   return { testMode: params.get('test') === '1', seed };
 }
 

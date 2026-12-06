@@ -322,10 +322,12 @@ export function createHud(root: HTMLElement, actions: HudActions): Hud {
     render(state) {
       if (state.score !== shownScore) {
         const delta = state.score - shownScore;
-        shownScore += Math.ceil(Math.abs(delta) * 0.24) * Math.sign(delta);
+        // Score only ever climbs within a shift, so a drop means a restart: snap straight to it
+        // instead of rolling the old total down (and re-triggering the bump every frame).
+        shownScore += delta < 0 ? delta : Math.ceil(Math.abs(delta) * 0.24) * Math.sign(delta);
         if (Math.abs(state.score - shownScore) < 2) shownScore = state.score;
         scoreEl.textContent = String(shownScore).padStart(7, '0');
-        replay(scoreEl, 'bump');
+        if (delta > 0) replay(scoreEl, 'bump');
       }
 
       const chainText = state.chainIdx > 0 ? `x${state.chainIdx}` : '';
