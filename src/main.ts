@@ -17,6 +17,7 @@ import {
   installOffer,
   isLegalBuildForRound,
   isRedZone,
+  movePart,
   leverLocked,
   predictImpactEnergy,
   repairReshuffle,
@@ -520,6 +521,12 @@ function bootstrap(): void {
         }
         apply(next);
         if (draft.conveyors.length === 0 && draft.phase === 'build') scene.kick(0.5);
+      },
+      onMovePart(from, to) {
+        // Re-arranging is a build/repair-bench act; never mid-clash or after the run ends.
+        if (uiPhase !== 'build' && uiPhase !== 'repair') return;
+        if (draft.phase !== 'build' && draft.phase !== 'repair') return;
+        if (!apply(movePart(draft, from, to))) scene.flashSlots();
       },
       onLeverPull() {
         requestLaunch();

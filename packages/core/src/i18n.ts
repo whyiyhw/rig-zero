@@ -291,8 +291,8 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       starUp: '叠星',
     },
     hint: {
-      build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换 · 拧旋钮超频，黄区起发射可能震脱零件 · 拉红杆发车',
-      repair: '返修台 · 可重洗传送带换掉 1 个旧件，或自由挪动零件、改超频档位 · 不会白送净零件 · 调好立刻复仇重战',
+      build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 拉红杆发车',
+      repair: '返修台 · 可重洗传送带换掉 1 个旧件，或拖动已装零件换槽（目标有件则互换）、改超频档位 · 不会白送净零件 · 调好立刻复仇重战',
       refit: '底盘改装三选一 · 常规班次稳，越级悬赏险但奖励紫金零件与扩展槽',
       bounty: '常规班次还是越级悬赏 · 点开悬赏看敌方图标与弱点',
       finalRound: '终局 · 调好配装与超频，拉杆',
@@ -692,8 +692,8 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       starUp: 'Star up',
     },
     hint: {
-      build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',
-      repair: 'Repair bench - reshuffle the belt to swap out one old part, or move parts and change the detent for free - no free extra parts - fix it and rematch right away',
+      build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',
+      repair: 'Repair bench - reshuffle the belt to swap out one old part, or drag an installed part to another slot (it swaps if occupied) and change the detent for free - no free extra parts - fix it and rematch right away',
       refit: 'Pick 1 of 3 chassis - the regular shift is safe, the bounty pays purple-gold parts and an extension slot',
       bounty: 'Regular shift or the bounty - open the card for the enemy icons and weakness',
       finalRound: 'Final round - tune the build and the knob, then pull',

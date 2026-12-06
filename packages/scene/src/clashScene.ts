@@ -43,6 +43,8 @@ import {
   consoleHeightFor,
   isPortraitViewport,
   nearestSlot,
+  pickMountedSlot,
+  resolveMountedDrop,
   projectToCanvasPx,
   slotWorld,
   type Framing,
@@ -430,6 +432,7 @@ export function createClashScene(
     if (disposed) return;
     if (drag) {
       if (drag.kind === 'part') deck.endDrag(drag.uid);
+      moveMarker.visible = false;
       try {
         canvas.releasePointerCapture(drag.pointerId);
       } catch {
@@ -866,10 +869,18 @@ export function createClashScene(
   // ---- input -----------------------------------------------------------
   type Drag =
     | { kind: 'part'; uid: string; pointerId: number; sx: number; sy: number; moved: boolean; ghost: THREE.Object3D }
+    | { kind: 'mounted'; from: SlotId; pointerId: number; sx: number; sy: number; moved: boolean }
     | { kind: 'knob'; pointerId: number }
     | { kind: 'lever'; pointerId: number }
     | null;
   let drag: Drag = null;
+  // Drag marker for re-arranging an installed part (the part itself stays on the chassis).
+  const moveMarkerGeo = new THREE.RingGeometry(20, 27, 32);
+  const moveMarkerMat = new THREE.MeshBasicMaterial({ color: PALETTE.calibYellow, transparent: true, opacity: 0.9, depthTest: false });
+  const moveMarker = new THREE.Mesh(moveMarkerGeo, moveMarkerMat);
+  moveMarker.visible = false;
+  moveMarker.position.z = 150;
+  overlay.add(moveMarker);
 
   const localPoint = (e: PointerEvent): ScreenPoint => {
     const r = canvas.getBoundingClientRect();
@@ -900,7 +911,19 @@ export function createClashScene(
     if (disposed || drag || mode !== 'build' || !build) return;
     const p = localPoint(e);
     const hit = deck.hitTest(p.x, p.y);
-    if (!hit) return;
+    if (!hit) {
+      const from = callbacks.onMovePart ? pickMountedSlot(p, slotScreenPoints(), build.loadout) : null;
+      if (from && build.unlockedSlots.includes(from)) {
+        e.preventDefault();
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // synthetic pointers may not be capturable; the drag still works over the canvas
+        }
+        drag = { kind: 'mounted', from, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false };
+      }
+      return;
+    }
     e.preventDefault();
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -939,6 +962,16 @@ export function createClashScene(
       applyKnob(p);
       return;
     }
+    if (drag.kind === 'mounted') {
+      if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) drag.moved = true;
+      if (drag.moved) {
+        moveMarker.visible = true;
+        moveMarker.position.set(p.x, H - p.y, 150);
+        const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
+        hoverSlot = slot && slot !== drag.from && build?.unlockedSlots.includes(slot) ? slot : null;
+      }
+      return;
+    }
     if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) drag.moved = true;
     drag.ghost.position.set(p.x, H - p.y, 160);
     const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
@@ -956,6 +989,20 @@ export function createClashScene(
       // already released
     }
     if (d.kind === 'knob' || d.kind === 'lever') return;
+    if (d.kind === 'mounted') {
+      moveMarker.visible = false;
+      if (cancelled || !build || !d.moved) return;
+      const drop = resolveMountedDrop(d.from, localPoint(e), slotScreenPoints(), build.unlockedSlots);
+      if (drop.kind === 'move') {
+        audio('snap');
+        kick(0.35);
+        callbacks.onMovePart?.(d.from, drop.to);
+      } else if (drop.locked) {
+        audio('locked');
+        flashSlots();
+      }
+      return;
+    }
     const p = localPoint(e);
     deck.endDrag(d.uid);
     d.ghost.scale.setScalar(1);
@@ -1240,6 +1287,8 @@ export function createClashScene(
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       for (const mat of mats) mat.dispose();
     });
+    moveMarkerGeo.dispose();
+    moveMarkerMat.dispose();
     socketGeo.dispose();
     crossGeo.dispose();
     crossMat.dispose();

@@ -186,6 +186,8 @@ export interface SceneCallbacks {
   /** `slot` null = tap-to-install (star-up first) into the suggested slot */
   onInstall(uid: string, slot: SlotId | null): void;
   onLeverPull(): void;
+  /** Optional: drag an installed part to another slot (build/repair only); the target may swap. */
+  onMovePart?(from: SlotId, to: SlotId): void;
   onOverclockChange(next: number): void;
   onUserGesture(): void;
   onAudio(cue: ClashCue, intensity?: number, step?: number): void;
