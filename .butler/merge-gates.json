@@ -1,0 +1,16 @@
+{
+  "gates": [
+    {
+      "name": "typecheck",
+      "cmd": "bash scripts/run-gate.sh typecheck"
+    },
+    {
+      "name": "test",
+      "cmd": "bash scripts/run-gate.sh test"
+    },
+    {
+      "name": "build-budget",
+      "cmd": "bash scripts/run-gate.sh build-budget"
+    }
+  ]
+}

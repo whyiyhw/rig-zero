@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "budgets": {
+    "preloadMaxBytes": 1572864,
+    "totalMaxBytes": 3145728,
+    "maxTrisPerModel": 2500
+  },
+  "assets": [
+    {
+      "id": "machine_shell_pack",
+      "role": "hero_shell",
+      "path": "glb/machine_shell_pack.glb",
+      "preload": true,
+      "status": "placeholder",
+      "targetExtent": [5.4, 2.7, 2.3],
+      "attachOrigin": "bottom_center",
+      "namedNodes": ["body_shell", "lever_handle"]
+    },
+    {
+      "id": "wedge_yellow",
+      "role": "module",
+      "path": "glb/wedge_yellow.glb",
+      "preload": true,
+      "status": "placeholder",
+      "targetExtent": [0.75, 0.38, 0.72],
+      "attachOrigin": "bottom_center"
+    },
+    {
+      "id": "magnet_orange",
+      "role": "module",
+      "path": "glb/magnet_orange.glb",
+      "preload": true,
+      "status": "placeholder",
+      "targetExtent": [0.42, 0.92, 0.78],
+      "attachOrigin": "side_mount"
+    },
+    {
+      "id": "pin_dual",
+      "role": "module",
+      "path": "glb/pin_dual.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.95, 0.36, 0.36],
+      "attachOrigin": "bottom_center"
+    },
+    {
+      "id": "clamp_overdrive",
+      "role": "module",
+      "path": "glb/clamp_overdrive.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.8, 0.55, 0.75],
+      "attachOrigin": "bottom_center"
+    },
+    {
+      "id": "coil_bipolar",
+      "role": "module",
+      "path": "glb/coil_bipolar.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [1.0, 0.52, 0.52],
+      "attachOrigin": "bottom_center"
+    },
+    {
+      "id": "repulsor_block",
+      "role": "module",
+      "path": "glb/repulsor_block.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.42, 0.76, 0.68],
+      "attachOrigin": "side_mount"
+    },
+    {
+      "id": "weight_matte",
+      "role": "module",
+      "path": "glb/weight_matte.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.42, 0.72, 0.42],
+      "attachOrigin": "bottom_center"
+    },
+    {
+      "id": "gear_2to1",
+      "role": "module",
+      "path": "glb/gear_2to1.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.76, 0.76, 0.22],
+      "attachOrigin": "center"
+    },
+    {
+      "id": "cam_eccentric",
+      "role": "module",
+      "path": "glb/cam_eccentric.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.72, 0.72, 0.24],
+      "attachOrigin": "center"
+    },
+    {
+      "id": "switch_overload",
+      "role": "module",
+      "path": "glb/switch_overload.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.36, 0.52, 0.36],
+      "attachOrigin": "back_mount"
+    },
+    {
+      "id": "trophy_unit_01",
+      "role": "trophy",
+      "path": "glb/trophy_unit_01.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.8, 0.9, 0.8],
+      "attachOrigin": "bottom_center"
+    },
+    {
+      "id": "trophy_unit_03",
+      "role": "trophy",
+      "path": "glb/trophy_unit_03.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.85, 0.95, 0.85],
+      "attachOrigin": "bottom_center"
+    },
+    {
+      "id": "trophy_unit_00",
+      "role": "trophy",
+      "path": "glb/trophy_unit_00.glb",
+      "preload": false,
+      "status": "placeholder",
+      "targetExtent": [0.95, 1.1, 0.95],
+      "attachOrigin": "bottom_center"
+    }
+  ]
+}

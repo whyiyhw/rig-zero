@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+.butler-commit.md
+.butler-verify.md
+.butler-persona.md
+test-results/
+playwright-report/
+out/
+packages/assets/raw/

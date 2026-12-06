@@ -1,0 +1,30 @@
+{
+  "name": "rig-zero",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --exclude '**/*.balance.test.ts'",
+    "test:balance": "vitest run packages/core/src/__tests__/balance.balance.test.ts",
+    "optimize:assets": "node packages/assets/scripts/optimize.mjs",
+    "check:budget": "node scripts/check-budget.mjs"
+  },
+  "dependencies": {
+    "meshoptimizer": "^0.22.0",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.1.0",
+    "@gltf-transform/extensions": "^4.1.0",
+    "@gltf-transform/functions": "^4.1.0",
+    "@types/three": "^0.172.0",
+    "playwright": "^1.50.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11",
+    "vitest": "^3.0.4"
+  }
+}
