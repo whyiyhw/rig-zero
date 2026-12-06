@@ -4,6 +4,10 @@
 
 （空）
 
+## 已上线 v0.1.5 · 2026-12-06（部署提交 b5b7c24）
+
+- c_igzyjl：Batch 3.5 冠军车库收藏墙 + UNIT CODEX 图鉴点亮 + 10 枚工业质检勋章
+
 ## 已上线 v0.1 · 2026-12-06（部署提交 f82aa96，https://rig-zero.pages.dev/）
 
 - c_qdnse5：Batch 3 主入口汇流升格——统一 v2 入口、只读测试桥、清理 v1 与 proto-a/proto-b（301 重定向）
