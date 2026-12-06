@@ -1,0 +1,17 @@
+# Cloudflare Pages config. Secrets (JEV_API_KEY) are never stored here:
+# set them with `wrangler pages secret put JEV_API_KEY --project-name rig-zero`.
+name = "rig-zero"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-06"
+
+[[kv_namespaces]]
+binding = "RIG0_GHOSTS"
+id = "38e9e3a91e7d4f2f8159facdd0853495"
+
+# No [vars] on purpose, so mode switches need no release. Code defaults:
+#   GHOSTS_MODE unset = on; JEV_MODE unset = OFF (Jev must be enabled explicitly);
+#   JEV_MODEL = anthropic/claude-haiku-5.5; JEV_TIMEOUT_MS = 320 (clamped 100..800).
+# Set / flip at runtime (stored as encrypted Pages env, read as env.X):
+#   wrangler pages secret put JEV_API_KEY --project-name rig-zero
+#   wrangler pages secret put JEV_MODE    --project-name rig-zero   # on | matchmaker_only | off
+#   wrangler pages secret put GHOSTS_MODE --project-name rig-zero   # on | readonly | off

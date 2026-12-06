@@ -13,6 +13,7 @@
 
 import type { AchievementId } from './achievements';
 import type {
+  AiIntentKey,
   ChassisId,
   GhostSource,
   PartFamily,
@@ -249,6 +250,11 @@ export interface ClashMessages {
     readonly challenger: string;
     readonly feed: Readonly<Record<GhostSource, string>>;
   };
+  /** Jev AI opponent badge and the 5 tactical intent labels (Batch 4A). */
+  readonly ai: {
+    readonly badgeMatch: string;
+    readonly badgeNemesis: string;
+  } & Readonly<Record<AiIntentKey, string>>;
 }
 
 export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
@@ -650,7 +656,17 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
         empty: '暂无记录，已换用本地种子',
         unbound: '服务未绑定，已换用本地种子',
         disabled: '服务已关闭，已换用本地种子',
+        jev: '⚡ JEV AI 选定对手',
       },
+    },
+    ai: {
+      badgeMatch: '⚡ JEV AI',
+      badgeNemesis: '⚡ JEV 宿敌',
+      anti_heavy: '针对重甲',
+      anti_trickster: '针对奇袭',
+      anti_overclock: '针对超频',
+      anti_toybox: '针对玩具',
+      balanced_rival: '势均力敌',
     },
   },
   en: {
@@ -1051,7 +1067,17 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
         empty: 'No records yet, local seeds used',
         unbound: 'Service unbound, local seeds used',
         disabled: 'Service off, local seeds used',
+        jev: '⚡ JEV AI picked opponent',
       },
+    },
+    ai: {
+      badgeMatch: '⚡ JEV AI',
+      badgeNemesis: '⚡ JEV NEMESIS',
+      anti_heavy: 'Anti-Heavy',
+      anti_trickster: 'Anti-Trick',
+      anti_overclock: 'Anti-OC',
+      anti_toybox: 'Anti-Toy',
+      balanced_rival: 'Even Match',
     },
   },
 };

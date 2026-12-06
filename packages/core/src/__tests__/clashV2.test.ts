@@ -418,7 +418,7 @@ const pins: [
   Has<CertificateParams, 'scrappedBy'>,
   Has<ManifestV2, 'budgets'>,
   Has<TripoMeta, 'tris'>,
-  Equal<GhostFeedResponse['source'], 'kv' | 'empty' | 'unbound' | 'disabled'>,
+  Equal<GhostFeedResponse['source'], 'kv' | 'empty' | 'unbound' | 'disabled' | 'jev'>,
   Has<GhostRecord, 'vsCode'>,
   Has<GhostSubmitPayload, 'vsCode'>,
   Has<HudState, 'roundStatus'>,
@@ -480,8 +480,8 @@ describe('frozen cross-package contracts', () => {
     expect(body).toContain('setLocale(locale: Locale): void');
   });
 
-  it('spells the ghost feed source exactly kv / empty / unbound / disabled', () => {
-    expect(v2Source('clashTypes.ts')).toContain("export type GhostSource = 'kv' | 'empty' | 'unbound' | 'disabled';");
+  it('spells the ghost feed source exactly kv / empty / unbound / disabled / jev', () => {
+    expect(v2Source('clashTypes.ts')).toContain("export type GhostSource = 'kv' | 'empty' | 'unbound' | 'disabled' | 'jev';");
     expect(interfaceBody(contracts, 'GhostFeedResponse')).toContain('source: GhostSource');
     expect(interfaceBody(contracts, 'GhostRecord')).toContain('vsCode: string');
     expect(interfaceBody(contracts, 'GhostSubmitPayload')).toContain('vsCode: string');
@@ -1393,7 +1393,7 @@ describe('zh / en dictionary', () => {
       expect(Object.keys(tree.roundStatus as object).sort()).toEqual(['active', 'avenged', 'failed', 'pending', 'won']);
       expect((tree.rounds as string[]).length).toBe(6);
       expect((tree.star as string[]).length).toBe(3);
-      expect(Object.keys((tree.ghost as { feed: object }).feed).sort()).toEqual(['disabled', 'empty', 'kv', 'unbound']);
+      expect(Object.keys((tree.ghost as { feed: object }).feed).sort()).toEqual(['disabled', 'empty', 'jev', 'kv', 'unbound']);
       expect(Object.keys(tree.units as object).sort()).toEqual(['hp', 'joules', 'kg', 'minutes', 'newtons', 'seconds']);
     }
     const statuses: RoundStatus[] = ['pending', 'active', 'won', 'avenged', 'failed'];

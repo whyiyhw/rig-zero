@@ -139,9 +139,13 @@ export type RoundStatus = 'pending' | 'active' | 'won' | 'avenged' | 'failed';
 
 /**
  * Where a ghost feed answer came from. The client switches to its local seed
- * pool for everything except `kv` and `empty`.
+ * pool for everything except `kv` and `jev` (a Jev-picked opponent, Batch 4A).
  */
-export type GhostSource = 'kv' | 'empty' | 'unbound' | 'disabled';
+export type GhostSource = 'kv' | 'empty' | 'unbound' | 'disabled' | 'jev';
+
+/** Closed set of tactical intents a Jev opponent can carry on `AiTag.intentKey`. */
+export const AI_INTENT_KEYS = ['anti_heavy', 'anti_trickster', 'anti_overclock', 'anti_toybox', 'balanced_rival'] as const;
+export type AiIntentKey = (typeof AI_INTENT_KEYS)[number];
 
 export type ClashConfig = {
   readonly player: MachineBuild;

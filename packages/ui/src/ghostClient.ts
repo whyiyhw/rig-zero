@@ -5,7 +5,7 @@
  */
 
 import { decodeVsCode, isLegalBuildForRound } from '@core/codec';
-import { SEED_GHOSTS } from '@core/draft';
+import { SEED_GHOSTS } from '@core/seedGhosts';
 import type { GhostSource } from '@core/clashTypes';
 import type { GhostFeedResponse, GhostRecord, GhostSubmitPayload } from '@core/contracts';
 

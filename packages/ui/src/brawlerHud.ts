@@ -6,7 +6,7 @@
  * only touches the DOM when its markup changed.
  */
 
-import { CHASSIS_IDS, type ChassisId, type Loadout, type RoundStatus, type StarMap, type SynergyId } from '@core/clashTypes';
+import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type RoundStatus, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
@@ -78,7 +78,10 @@ export function renderTopCard(state: HudState, locale: Locale): string {
     .join('');
   const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
   const ai = readAiTag(state.intel) ?? readAiTag(state);
-  const aiBadge = ai?.provider ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(ai.provider.toUpperCase())}</span>` : '';
+  const aiBadge = ai?.provider
+    ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(aiBadgeText(locale, ai))}</span>` +
+      (aiIntentText(locale, ai) ? `<span class="pb-badge pb-badge--intent" data-intent="${esc(ai.intentKey ?? '')}">${esc(aiIntentText(locale, ai))}</span>` : '')
+    : '';
   return (
     `<span class="pb-badge">${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}</span>` +
     `<span class="pb-dots" role="list">${dots}</span>` +
@@ -89,10 +92,15 @@ export function renderTopCard(state: HudState, locale: Locale): string {
   );
 }
 
+function aiBadgeText(locale: Locale, ai: AiTagShape): string {
+  const A = MESSAGES[locale].ai;
+  return ai.mode === 'nemesis' ? A.badgeNemesis : A.badgeMatch;
+}
+
 function aiIntentText(locale: Locale, ai: AiTagShape): string {
-  const table = (MESSAGES[locale] as unknown as { ai?: Record<string, unknown> }).ai;
-  const hit = ai.intentKey ? table?.[ai.intentKey] : undefined;
-  return typeof hit === 'string' ? hit : '';
+  const A = MESSAGES[locale].ai as Readonly<Record<string, string>>;
+  const key = ai.intentKey;
+  return key && (AI_INTENT_KEYS as readonly string[]).includes(key) ? A[key] : '';
 }
 
 /** The only always-on-top control: a compact language switch. */
