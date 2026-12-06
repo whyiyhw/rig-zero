@@ -2,6 +2,11 @@
 
 ## 已进 main、未部署
 
+（空）
+
+## 已上线 v0.2 · 2026-12-06（部署提交 a62173b）
+
+- c_xhxcpu：Batch 4A CF Pages Functions + KV 异步幽灵池（/api/ghosts）+ 可选 Jev AI（OpenRouter；同步预算下暂不可用，异步化见后续卡）
 - c_jpenqf：返修/装配阶段可用指针拖拽已装零件换槽（onMovePart 回调）
 
 ## 已上线 v0.1.5 · 2026-12-06（部署提交 b5b7c24）
