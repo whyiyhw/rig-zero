@@ -90,8 +90,21 @@ function validGhosts(raw: unknown, round: number): GhostRecord[] {
   for (const item of raw) {
     const rec = item as Partial<GhostRecord> | null;
     if (!rec || typeof rec.name !== 'string' || typeof rec.vsCode !== 'string') continue;
-    if (!isLegalBuildForRound(decodeVsCode(rec.vsCode), round)) continue;
-    out.push(rec as GhostRecord);
+    const decoded = decodeVsCode(rec.vsCode);
+    if (!decoded || !isLegalBuildForRound(decoded, round)) continue;
+    // Build fields always come from the code itself, never from the payload.
+    const ghost: GhostRecord & { aiTag?: unknown } = {
+      name: rec.name,
+      vsCode: rec.vsCode,
+      round,
+      chassis: decoded.build.chassis,
+      loadout: decoded.build.loadout,
+      stars: decoded.build.stars,
+      overclock: decoded.build.overclock,
+    };
+    const aiTag = (rec as { aiTag?: unknown }).aiTag;
+    if (aiTag && typeof aiTag === 'object') ghost.aiTag = aiTag;
+    out.push(ghost);
   }
   return out;
 }

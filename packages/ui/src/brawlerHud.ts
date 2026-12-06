@@ -8,7 +8,7 @@
 
 import { CHASSIS_IDS, type ChassisId, type Loadout, type RoundStatus, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
-import { BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
+import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
 import { installedParts, ROUND_COUNT } from '@core/parts';
 import { createCertificateModal, type CertificateModal } from './certificateModal';
@@ -87,12 +87,19 @@ function aiIntentText(locale: Locale, ai: AiTagShape): string {
   return typeof hit === 'string' ? hit : '';
 }
 
-export function renderUtilRow(locale: Locale, muted: boolean): string {
+/** The only always-on-top control: a compact language switch. */
+export function renderUtilRow(locale: Locale): string {
   const M = MESSAGES[locale];
   const seg = (l: Locale): string => `<span class="${l === locale ? 'is-on' : ''}">${esc(localeButtonLabel(l))}</span>`;
   const next: Locale = LOCALES.find((l) => l !== locale) ?? locale;
   return (
-    `<button class="pb-btn pb-btn--lang" type="button" data-act="lang" data-arg="${next}" title="${esc(M.lang.toggleTitle)}" aria-label="${esc(M.lang.toggleTitle)}">${seg('en')}${seg('zh')}</button>` +
+    `<button class="pb-btn pb-btn--lang" type="button" data-act="lang" data-arg="${next}" title="${esc(M.lang.toggleTitle)}" aria-label="${esc(M.lang.toggleTitle)}">${seg('en')}${seg('zh')}</button>`
+  );
+}
+
+export function renderActions(locale: Locale, muted: boolean): string {
+  const M = MESSAGES[locale];
+  return (
     `<button class="pb-btn" type="button" data-act="mute">${esc(muted ? M.hud.unmute : M.hud.mute)}</button>` +
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
@@ -138,7 +145,7 @@ export function renderBountyDetail(state: HudState, locale: Locale): string {
   if (!intel) return '';
   const M = MESSAGES[locale];
   const weak = intel.weakness.map((w) => esc(M.bounty.weakness[w])).join(' · ');
-  const canChoose = !state.bountyChosen && state.phase === 'build';
+  const canChoose = !state.bountyChosen && state.phase === 'build' && state.round <= BOUNTY_LAST_ROUND;
   return (
     `<div class="pb-modal__card" role="dialog" aria-modal="true">` +
     `<div class="pb-modal__head"><div class="pb-modal__title">${esc(intel.name)}</div><button class="pb-btn" type="button" data-act="closeOverlay">${esc(M.codex.close)}</button></div>` +
@@ -210,12 +217,20 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     root.appendChild(el);
     return el;
   };
-  const top = make('pb-top');
+  const stack = make('pb-hud-stack');
+  const makeIn = (host: HostElement, cls: string): HostElement => {
+    const el = doc.createElement('div');
+    el.className = cls;
+    host.appendChild(el);
+    return el;
+  };
+  const top = makeIn(stack, 'pb-top');
   const topCard = doc.createElement('div');
   topCard.className = 'pb-card';
   top.appendChild(topCard);
+  const actionsEl = makeIn(top, 'pb-actions');
   const util = make('pb-util-row');
-  const pills = make('pb-pills');
+  const pills = makeIn(stack, 'pb-pills');
   const ticker = make('pb-ticker');
   const combo = doc.createElement('span');
   combo.className = 'pb-ticker__combo';
@@ -226,7 +241,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const pops = make('pb-pops');
   const banner = make('pb-banner');
   const hint = make('pb-hint');
-  const repair = make('pb-repair');
+  const repair = makeIn(stack, 'pb-repair');
   const overlayEl = make('pb-modal');
 
   const html = new Map<HostElement, string>();
@@ -241,9 +256,10 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
 
   const paint = (): void => {
     const s = state;
-    put(util, renderUtilRow(locale, muted));
+    if (s) muted = s.muted;
+    put(util, renderUtilRow(locale));
+    put(actionsEl, renderActions(locale, muted));
     if (!s) return;
-    muted = s.muted;
     const capsule = renderBountyCapsule(s, locale);
     put(topCard, renderTopCard(s, locale));
     put(pills, renderPills(s, locale) + capsule);
@@ -389,6 +405,8 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     dispose() {
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();
+      certificate.hide();
+      codex.close();
       root.remove();
       codex.element.remove();
       certificate.element.remove();

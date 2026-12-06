@@ -372,8 +372,9 @@ function makeHud(actions = {}, locale: Locale = 'zh') {
   const hud = createBrawlerHud(el, { locale, actions, persistLocale: () => undefined });
   return { doc, host, hud, root: hud.element as unknown as FakeEl };
 }
-const sectionHtml = (root: FakeEl): string =>
-  [root, ...root.children].map((c) => c.innerHTML + c.children.map((cc) => cc.innerHTML).join('')).join('');
+const flat = (n: FakeEl): FakeEl[] => [n, ...n.children.flatMap(flat)];
+const byClass = (root: FakeEl, cls: string): FakeEl => flat(root).find((c) => c.className.split(' ').includes(cls)) as FakeEl;
+const sectionHtml = (root: FakeEl): string => flat(root).map((c) => c.innerHTML).join('');
 
 describe('brawlerHud', () => {
   it('renders six round dots with every status and the 2-cell shield', () => {
@@ -393,7 +394,7 @@ describe('brawlerHud', () => {
     expect(hud.isModalOpen()).toBe(true);
     hud.codex.close();
     expect(hud.isModalOpen()).toBe(false);
-    click(root.children.find((c) => c.className.includes('pb-pills')) as FakeEl, 'bounty');
+    click(byClass(root, 'pb-pills'), 'bounty');
     expect(hud.isModalOpen()).toBe(true);
     click(root, 'closeOverlay');
     expect(hud.isModalOpen()).toBe(false);
@@ -430,7 +431,7 @@ describe('brawlerHud', () => {
     expect(persist).toHaveBeenCalledWith('en');
     expect(onLocaleChange).toHaveBeenCalledWith('en');
     expect((hud.codex.element as unknown as FakeEl).innerHTML).toContain(MESSAGES.en.parts.rocket.name);
-    const utilHtml = (hud.element as unknown as FakeEl).children.find((c) => c.className.includes('pb-util-row'))?.innerHTML ?? '';
+    const utilHtml = byClass(hud.element as unknown as FakeEl, 'pb-util-row').innerHTML;
     expect(utilHtml).toContain(MESSAGES.zh.lang.toggle);
     expect(utilHtml).toContain(MESSAGES.en.lang.toggle);
     expect(doc.getElementById('pb-v2-styles')).not.toBeNull();
@@ -477,11 +478,11 @@ describe('brawlerHud', () => {
     vi.useFakeTimers();
     const { hud, root } = makeHud();
     hud.setTicker(3, 1234.6);
-    const ticker = root.children.find((c) => c.className === 'pb-ticker') as FakeEl;
+    const ticker = byClass(root, 'pb-ticker');
     expect(ticker.style.display).toBe('flex');
     expect(ticker.children[1].textContent).toBe('1235 J');
     hud.popup('x', 10, 20, 'crit');
-    const pops = root.children.find((c) => c.className === 'pb-pops') as FakeEl;
+    const pops = byClass(root, 'pb-pops');
     expect(pops.children).toHaveLength(1);
     vi.advanceTimersByTime(901);
     expect(pops.children).toHaveLength(0);
@@ -500,6 +501,112 @@ describe('brawlerHud', () => {
     const z = (sel: string): number => Number(/z-index: (\d+)/.exec(rule(sel))?.[1] ?? 0);
     expect(z('.pb-util-row')).toBeGreaterThan(z('.pb-modal'));
     expect(BRAWLER_CSS).not.toMatch(/\.pb-banner[^{]*\{[^}]*nowrap/);
+  });
+});
+
+
+// ------------------------------------------------------- review hardening
+describe('review fixes', () => {
+  afterEach(() => vi.useRealTimers());
+  it('mute label follows state on the very same render', () => {
+    const { hud, root } = makeHud();
+    const label = (): string => byClass(root, 'pb-actions').innerHTML;
+    hud.render(hudState({ muted: false }));
+    expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
+    hud.render(hudState({ muted: true }));
+    expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.unmute}<`);
+    hud.render(hudState({ muted: false }));
+    expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
+  });
+  it('only the language switch lives in the fixed util row; actions sit in the HUD flow', () => {
+    const { hud, root } = makeHud();
+    hud.render(hudState({ phase: 'repair', intel: intel() }));
+    const util = byClass(root, 'pb-util-row').innerHTML;
+    expect(util).toContain('data-act="lang"');
+    for (const a of ['mute', 'codex', 'restart']) {
+      expect(util).not.toContain(`data-act="${a}"`);
+      expect(byClass(root, 'pb-actions').innerHTML).toContain(`data-act="${a}"`);
+    }
+    const stack = byClass(root, 'pb-hud-stack');
+    for (const c of ['pb-top', 'pb-pills', 'pb-repair']) expect(flat(stack)).toContain(byClass(root, c));
+    expect(flat(byClass(root, 'pb-top'))).toContain(byClass(root, 'pb-actions'));
+  });
+  it('layout CSS: util row reservation, flow stack, codex above certificate', () => {
+    const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
+    expect(Number(/max-width: (\d+)px/.exec(rule('.pb-util-row'))?.[1])).toBeLessThanOrEqual(88);
+    expect(rule('.pb-hud-stack')).toContain('padding-right: 88px');
+    expect(rule('.pb-modal__head')).toContain('padding-right: 88px');
+    expect(rule('.pb-hud-stack')).toContain('flex-direction: column');
+    expect(rule('.pb-pills')).not.toMatch(/position: absolute|top:/);
+    expect(rule('.pb-repair')).not.toMatch(/position: absolute|top:/);
+    const z = (sel: string): number => Number(/z-index: (\d+)/.exec(rule(sel))?.[1] ?? 0);
+    expect(z('.pb-modal--codex')).toBeGreaterThan(z('.pb-modal'));
+    expect(z('.pb-modal')).toBeGreaterThan(10);
+    expect(z('.pb-util-row')).toBeGreaterThan(z('.pb-modal--codex'));
+    expect(createCodexModal(mount().el, { locale: 'zh' }).element.className).toContain('pb-modal--codex');
+  });
+  it('round 6 bounty detail never offers the regular/bounty choice', () => {
+    const { hud, root } = makeHud();
+    hud.render(hudState({ round: 5, intel: intel() }));
+    click(root, 'bounty');
+    expect(sectionHtml(root)).toContain('data-act="chooseBounty"');
+    hud.render(hudState({ round: 6, intel: intel() }));
+    expect(sectionHtml(root)).not.toContain('data-act="chooseBounty"');
+  });
+  it('ghost records are hydrated from vsCode, overriding tampered fields', async () => {
+    const real = SEED_GHOSTS.filter((g) => g.round === 3)[0];
+    const tampered = { ...real, chassis: 'crawler', loadout: { front: 'anvil' }, stars: { front: 3 }, overclock: 2.5, round: 6, aiTag: { provider: 'jev' } };
+    const feed = await fetchGhostFeed(3, { search: '', fetchImpl: (async () => jsonRes({ source: 'jev', round: 3, ghosts: [tampered] })) as typeof fetch });
+    expect(feed.live).toBe(true);
+    const g = feed.ghosts[0] as typeof real & { aiTag?: unknown };
+    expect(g.chassis).toBe(real.chassis);
+    expect(g.loadout).toEqual(real.loadout);
+    expect(g.stars).toEqual(real.stars);
+    expect(g.overclock).toBe(real.overclock);
+    expect(g.round).toBe(3);
+    expect(g.vsCode).toBe(real.vsCode);
+    expect(g.aiTag).toEqual({ provider: 'jev' });
+  });
+  it('certificate: show() resets copy state and hide() mid-copy is inert', async () => {
+    vi.useFakeTimers();
+    let release: (v: boolean) => void = () => undefined;
+    const m = createCertificateModal(mount().el, { copy: () => new Promise<boolean>((r) => (release = r)), resetCopyMs: 50 });
+    const node = m.element as unknown as FakeEl;
+    m.show(cert({ link: 'https://x/?vs=A' }));
+    click(node, 'copy');
+    m.hide();
+    release(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(m.isOpen()).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    m.show(cert({ link: 'https://x/?vs=A' }));
+    expect(node.innerHTML).toContain(MESSAGES.zh.certificate.copyLink);
+    expect(node.innerHTML).not.toContain(MESSAGES.zh.certificate.copied);
+    // a completed copy then reopen: label is back to idle
+    release = () => undefined;
+    const quick = createCertificateModal(mount().el, { copy: async () => true, resetCopyMs: 1000 });
+    quick.show(cert());
+    click(quick.element as unknown as FakeEl, 'copy');
+    await vi.advanceTimersByTimeAsync(0);
+    expect((quick.element as unknown as FakeEl).innerHTML).toContain(MESSAGES.zh.certificate.copied);
+    quick.hide();
+    quick.show(cert());
+    expect((quick.element as unknown as FakeEl).innerHTML).toContain(MESSAGES.zh.certificate.copyLink);
+  });
+  it('dispose() clears copy and popup timers and closes modals', async () => {
+    vi.useFakeTimers();
+    const { hud, root } = makeHud();
+    hud.render(hudState({ phase: 'certificate', certificate: cert({ link: 'https://x/?vs=A' }) }));
+    click(hud.certificate.element as unknown as FakeEl, 'copy');
+    await vi.advanceTimersByTimeAsync(0);
+    hud.popup('x', 1, 1);
+    hud.codex.open();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    hud.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(hud.codex.isOpen()).toBe(false);
+    expect(hud.certificate.isOpen()).toBe(false);
+    expect(root.parent).toBeNull();
   });
 });
 

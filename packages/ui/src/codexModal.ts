@@ -119,7 +119,7 @@ export function createCodexModal(parent: HostElement, options: CodexOptions): Co
   let open = false;
   let lastHtml = '';
   const paint = (): void => {
-    el.className = `pb-modal${open ? ' pb-modal--open' : ''}`;
+    el.className = `pb-modal pb-modal--codex${open ? ' pb-modal--open' : ''}`;
     if (!open) return;
     const html = renderCodexHtml(locale, manifest);
     if (html !== lastHtml) {

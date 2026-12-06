@@ -47,8 +47,10 @@ export function isTextFieldFocused(doc: Document): boolean {
 export const BRAWLER_CSS = `
 .pb-hud { position: fixed; inset: 0; pointer-events: none; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #1e1f22; z-index: 10; }
 .pb-hud *, .pb-modal * { box-sizing: border-box; margin: 0; padding: 0; }
-.pb-top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-.pb-card { pointer-events: auto; background: #ededeb; border: 2.5px solid #141416; border-radius: 8px; padding: 6px 10px; box-shadow: 3px 3px 0 #141416; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 150px); }
+.pb-hud-stack { position: absolute; top: 10px; left: 10px; right: 10px; padding-right: 88px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.pb-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; max-width: 100%; }
+.pb-actions { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: auto; }
+.pb-card { pointer-events: auto; background: #ededeb; border: 2.5px solid #141416; border-radius: 8px; padding: 6px 10px; box-shadow: 3px 3px 0 #141416; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
 .pb-badge { background: #1e1f22; color: #ededeb; padding: 2px 7px; border-radius: 4px; font-weight: 800; font-size: 12px; letter-spacing: 0.06em; white-space: nowrap; }
 .pb-badge--vs { background: #2f6bff; color: #fff; }
 .pb-badge--ai { background: #7a3cff; color: #fff; }
@@ -61,14 +63,14 @@ export const BRAWLER_CSS = `
 .pb-shield { display: flex; gap: 3px; }
 .pb-cell { width: 14px; height: 10px; border: 2px solid #141416; border-radius: 3px; background: #ff5a1f; }
 .pb-cell--lost { background: #d2d2cc; }
-.pb-util-row { position: fixed; top: 10px; right: 10px; z-index: 100; display: flex; gap: 6px; pointer-events: auto; }
+.pb-util-row { position: fixed; top: 10px; right: 10px; z-index: 100; display: flex; max-width: 76px; pointer-events: auto; }
 .pb-btn { pointer-events: auto; cursor: pointer; font: 800 12px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; letter-spacing: 0.04em; border: 2.5px solid #141416; border-radius: 6px; padding: 7px 10px; background: #ededeb; color: #141416; box-shadow: 3px 3px 0 #141416; text-decoration: none; white-space: nowrap; }
 .pb-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #141416; }
 .pb-btn--primary { background: #ff5a1f; }
 .pb-btn--lang { display: inline-flex; padding: 0; overflow: hidden; }
 .pb-btn--lang span { padding: 7px 8px; }
 .pb-btn--lang .is-on { background: #1e1f22; color: #ededeb; }
-.pb-pills { position: absolute; top: 62px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.pb-pills { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 .pb-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 4px; background: #ededeb; border: 2px solid #141416; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 800; white-space: nowrap; }
 .pb-pill--star1 { background: #ededeb; }
 .pb-pill--star2 { background: #ffd000; }
@@ -89,11 +91,12 @@ export const BRAWLER_CSS = `
 .pb-banner--scrap { color: #ff4040; }
 .pb-banner--repair { color: #ffd000; }
 .pb-hint { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(94vw, 780px); text-align: center; background: #1e1f22; color: #ededeb; border: 2px solid #141416; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 700; line-height: 1.5; display: none; overflow-wrap: anywhere; }
-.pb-repair { position: absolute; left: 50%; transform: translateX(-50%); top: 94px; max-width: 94vw; display: none; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; background: #ededeb; border: 2.5px solid #141416; border-radius: 8px; padding: 8px 12px; box-shadow: 4px 4px 0 #141416; pointer-events: auto; font-size: 12px; font-weight: 800; }
+.pb-repair { max-width: 94vw; display: none; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; background: #ededeb; border: 2.5px solid #141416; border-radius: 8px; padding: 8px 12px; box-shadow: 4px 4px 0 #141416; pointer-events: auto; font-size: 12px; font-weight: 800; }
 .pb-modal { position: fixed; inset: 0; z-index: 50; display: none; align-items: flex-start; justify-content: center; overflow: auto; padding: 12px; background: rgba(20, 20, 22, 0.6); pointer-events: auto; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #1e1f22; }
 .pb-modal--open { display: flex; }
+.pb-modal--codex { z-index: 60; }
 .pb-modal__card { margin: auto; width: min(560px, 96vw); background: #ededeb; border: 3px solid #141416; border-radius: 12px; box-shadow: 8px 8px 0 #141416; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-.pb-modal__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 150px; }
+.pb-modal__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 88px; }
 .pb-modal__title { font-size: 18px; font-weight: 900; overflow-wrap: anywhere; }
 .pb-modal__sub { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: #5a5c60; }
 .pb-note { font-size: 11px; font-weight: 700; color: #3a3d43; line-height: 1.5; overflow-wrap: anywhere; }
@@ -118,7 +121,7 @@ export const BRAWLER_CSS = `
 .pb-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .pb-row .pb-btn { flex: 1; text-align: center; white-space: normal; }
 @media (max-width: 480px) {
-  .pb-top { top: 8px; left: 8px; right: 8px; }
+  .pb-hud-stack { top: 8px; left: 8px; right: 8px; padding-right: 84px; }
   .pb-badge { font-size: 11px; }
   .pb-dot { width: 11px; height: 11px; }
   .pb-banner { font-size: 13px; top: 120px; }

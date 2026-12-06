@@ -126,6 +126,8 @@ export function createCertificateModal(parent: HostElement, options: Certificate
   let copy: CopyState = 'idle';
   let lastHtml = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Bumped on every show/hide so a stale clipboard result can never touch a newer card. */
+  let generation = 0;
 
   const paint = (): void => {
     el.className = `pb-modal${params ? ' pb-modal--open' : ''}`;
@@ -147,17 +149,17 @@ export function createCertificateModal(parent: HostElement, options: Certificate
     if (a.act === 'restart') options.onRestart?.();
     if (a.act === 'copy') {
       const link = certificateLink(params);
+      const mine = generation;
       void (options.copy ?? defaultCopy)(link)
-        .then((ok) => {
-          copy = ok === false ? 'failed' : 'copied';
-        })
-        .catch(() => {
-          copy = 'failed';
-        })
-        .then(() => {
+        .then((ok): CopyState => (ok === false ? 'failed' : 'copied'))
+        .catch((): CopyState => 'failed')
+        .then((result) => {
+          if (mine !== generation || !params) return;
+          copy = result;
           paint();
           clearTimeout(timer);
           timer = setTimeout(() => {
+            if (mine !== generation) return;
             copy = 'idle';
             paint();
           }, options.resetCopyMs ?? 1600);
@@ -169,10 +171,16 @@ export function createCertificateModal(parent: HostElement, options: Certificate
 
   return {
     show(next) {
+      if (!params) {
+        generation++;
+        copy = 'idle';
+        clearTimeout(timer);
+      }
       params = next;
       paint();
     },
     hide() {
+      generation++;
       params = null;
       copy = 'idle';
       clearTimeout(timer);
