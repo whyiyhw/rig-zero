@@ -1,0 +1,943 @@
+/**
+ * RIG-0 v2 dictionary: every player-facing string in Chinese and English.
+ *
+ * Rules of this file:
+ *
+ * - Pure data. No host calls, no lookups at runtime state.
+ * - Static string literals only. Nothing is built with template
+ *   interpolation; a string that needs a number carries a `{name}` token and
+ *   the caller fills it with `formatMessage`.
+ * - Chinese is the default. English mirrors it key for key; a test walks both
+ *   trees and fails on the first key that exists in one language only.
+ */
+
+import type {
+  ChassisId,
+  GhostSource,
+  PartFamily,
+  PartId,
+  Rarity,
+  RoundStatus,
+  SlotId,
+  SynergyId,
+  WeaknessTag,
+  WinReason,
+} from './clashTypes';
+
+export type Locale = 'zh' | 'en';
+
+export const DEFAULT_LOCALE: Locale = 'zh';
+export const LOCALES: readonly Locale[] = ['zh', 'en'];
+/** Storage key the UI layer reads and writes (`?lang=` wins over it). */
+export const LOCALE_STORAGE_KEY = 'rig0.lang';
+
+export interface PartText {
+  readonly name: string;
+  readonly effect: string;
+  /** The Lv.3 perk line. */
+  readonly perk: string;
+}
+
+export interface SynergyText {
+  readonly name: string;
+  /** The 2-piece bonus line. */
+  readonly bonus: string;
+  /** The 3-piece perk line. */
+  readonly perk: string;
+}
+
+export interface ChassisText {
+  readonly name: string;
+  readonly desc: string;
+}
+
+export interface ClashMessages {
+  readonly meta: {
+    readonly title: string;
+    readonly subtitle: string;
+  };
+  readonly lang: {
+    readonly toggle: string;
+    readonly toggleTitle: string;
+  };
+  readonly units: {
+    readonly joules: string;
+    readonly kg: string;
+    readonly hp: string;
+    readonly seconds: string;
+    readonly minutes: string;
+    readonly newtons: string;
+  };
+  readonly hud: {
+    readonly round: string;
+    readonly roundOf: string;
+    readonly integrity: string;
+    readonly overclock: string;
+    readonly zoneBlue: string;
+    readonly zoneYellow: string;
+    readonly zoneRed: string;
+    readonly predicted: string;
+    readonly idle: string;
+    readonly mute: string;
+    readonly unmute: string;
+    readonly restart: string;
+    readonly codex: string;
+    readonly vsBadge: string;
+    readonly pull: string;
+    readonly locked: string;
+    readonly noFreeSlot: string;
+    readonly install: string;
+    readonly starUp: string;
+  };
+  readonly hint: {
+    readonly build: string;
+    readonly repair: string;
+    readonly refit: string;
+    readonly bounty: string;
+    readonly finalRound: string;
+    readonly spaceLocked: string;
+  };
+  readonly banner: {
+    readonly clear: string;
+    readonly scrap: string;
+    readonly repair: string;
+    readonly factory: string;
+    readonly finalClear: string;
+  };
+  /** Six entries, index = round - 1. */
+  readonly rounds: readonly [string, string, string, string, string, string];
+  readonly roundStatus: Readonly<Record<RoundStatus, string>>;
+  readonly rarity: Readonly<Record<Rarity, string>>;
+  /** Lv.1, Lv.2, Lv.3. */
+  readonly star: readonly [string, string, string];
+  readonly slot: Readonly<Record<SlotId, string>>;
+  readonly family: Readonly<Record<PartFamily, string>>;
+  readonly chassis: Readonly<Record<ChassisId, ChassisText>>;
+  readonly parts: Readonly<Record<PartId, PartText>>;
+  readonly synergy: Readonly<Record<SynergyId, SynergyText>>;
+  /** Badge text for a 2-piece bonus and a 3-piece perk. */
+  readonly synergyTier: {
+    readonly bonus: string;
+    readonly perk: string;
+  };
+  readonly bounty: {
+    readonly regular: string;
+    readonly bounty: string;
+    readonly badge: string;
+    readonly reward: string;
+    readonly choose: string;
+    readonly weaknessTitle: string;
+    readonly weakness: Readonly<Record<WeaknessTag, string>>;
+    readonly bring: Readonly<Record<SynergyId, string>>;
+  };
+  readonly popup: {
+    readonly quack: string;
+    readonly partOff: string;
+    readonly partLost: string;
+    readonly shakeOff: string;
+    readonly enemyShakeOff: string;
+    readonly secondSlam: string;
+    readonly boom: string;
+    readonly magnetYank: string;
+    readonly magnetLost: string;
+    readonly steal: string;
+    readonly stolen: string;
+    readonly reflect: string;
+    readonly lift: string;
+    readonly saw: string;
+    readonly scream: string;
+    readonly burn: string;
+    readonly slip: string;
+    readonly stall: string;
+    readonly toastBlock: string;
+    readonly chronoSave: string;
+    readonly oilSpray: string;
+    readonly grapple: string;
+    readonly missile: string;
+    readonly cracker: string;
+    readonly shrapnel: string;
+    readonly weldPlate: string;
+    readonly joules: string;
+  };
+  readonly repair: {
+    readonly title: string;
+    readonly why: string;
+    readonly reshuffle: string;
+    readonly swapOnly: string;
+    readonly retry: string;
+    readonly reshufflesUsed: string;
+  };
+  readonly codex: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly tripoTag: string;
+    readonly proceduralTag: string;
+    readonly prompt: string;
+    readonly modelVersion: string;
+    readonly tris: string;
+    readonly genSeconds: string;
+    readonly sizeBytes: string;
+    readonly originNote: string;
+    readonly notReady: string;
+    readonly close: string;
+    readonly rarityTitle: string;
+    readonly synergyTitle: string;
+    readonly chassisTitle: string;
+  };
+  readonly certificate: {
+    readonly factoryTitle: string;
+    readonly scrapTitle: string;
+    readonly serial: string;
+    readonly chassis: string;
+    readonly overclock: string;
+    readonly maxJoules: string;
+    readonly totalJoules: string;
+    readonly rounds: string;
+    readonly integrity: string;
+    readonly model: string;
+    readonly challengeCode: string;
+    readonly copyLink: string;
+    readonly copied: string;
+    readonly copyFailed: string;
+    readonly restart: string;
+    readonly scrappedBy: string;
+    readonly defeatReason: string;
+    readonly photoAlt: string;
+    readonly crownNote: string;
+    readonly reasons: Readonly<Record<WinReason, string>>;
+  };
+  readonly ghost: {
+    readonly wall: string;
+    readonly challenger: string;
+    readonly feed: Readonly<Record<GhostSource, string>>;
+  };
+}
+
+export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
+  zh: {
+    meta: {
+      title: 'RIG-0 // 怪机器工坊',
+      subtitle: '造出第 0 号原型机',
+    },
+    lang: {
+      toggle: 'EN',
+      toggleTitle: '切换语言 / Switch language',
+    },
+    units: {
+      joules: 'J',
+      kg: 'kg',
+      hp: 'HP',
+      seconds: '秒',
+      minutes: '分',
+      newtons: 'N',
+    },
+    hud: {
+      round: '轮次',
+      roundOf: '第 {n} / {total} 轮',
+      integrity: '完整性',
+      overclock: '超频',
+      zoneBlue: '蓝区',
+      zoneYellow: '黄区',
+      zoneRed: '超临界',
+      predicted: '预测冲击',
+      idle: '待发车',
+      mute: '静音',
+      unmute: '取消静音',
+      restart: '重开',
+      codex: '零件图鉴',
+      vsBadge: '挑战',
+      pull: '拉杆发车',
+      locked: '先装上零件',
+      noFreeSlot: '没有空槽，拖到槽位可替换',
+      install: '装入',
+      starUp: '叠星',
+    },
+    hint: {
+      build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换 · 拧旋钮超频，黄区起发射可能震脱零件 · 拉红杆发车',
+      repair: '返修台 · 可重洗传送带换掉 1 个旧件，或自由挪动零件、改超频档位 · 不会白送净零件 · 调好立刻复仇重战',
+      refit: '底盘改装三选一 · 常规班次稳，越级悬赏险但奖励紫金零件与扩展槽',
+      bounty: '常规班次还是越级悬赏 · 点开悬赏看敌方图标与弱点',
+      finalRound: '终局 · 调好配装与超频，拉杆',
+      spaceLocked: '弹窗打开时无法用空格发车',
+    },
+    banner: {
+      clear: '第 {n} 轮 通过',
+      scrap: 'UNIT-0 报废',
+      repair: '损失 1 格完整性 · 返修后可重战',
+      factory: '全六轮通过 · 出厂',
+      finalClear: '终局通过',
+    },
+    rounds: ['杂物墙', '新手班次', '底盘改装', '高阶班次', '满配班次', '终局'],
+    roundStatus: {
+      pending: '未开始',
+      active: '进行中',
+      won: '通过',
+      avenged: '返修后通过',
+      failed: '失败',
+    },
+    rarity: { C: '白阶', R: '蓝阶', E: '紫阶', L: '金阶' },
+    star: ['Lv.1', 'Lv.2', 'Lv.3'],
+    slot: {
+      ext_front: '前扩展架',
+      front: '前械',
+      top: '顶舱',
+      core: '核心',
+      back: '尾舱',
+      ext_rear: '后扩展架',
+    },
+    family: {
+      propulsion: '推进',
+      front: '前械',
+      core: '核心',
+      toy: '玩具',
+    },
+    chassis: {
+      standard: {
+        name: '标准试验底盘',
+        desc: '24kg / 95HP · 自带后扩展架（共 5 槽）· 均衡无惩罚',
+      },
+      feather: {
+        name: '碳纤轻跃底盘',
+        desc: '14kg / 70HP · 推力利用率 +25% · 地形减速减半 · 己方端磁吸缓冲：负向冲量与硬直减半',
+      },
+      crawler: {
+        name: '履带重压底盘',
+        desc: '38kg / 135HP · 解锁全部 6 槽 · 受击击退 -25% · 打滑与挑飞只减半，并不免疫',
+      },
+    },
+    parts: {
+      rocket: {
+        name: '工业火箭',
+        effect: '基础推力 155N',
+        perk: '首撞热浪灼伤敌方前件',
+      },
+      firework: {
+        name: '土制烟花簇',
+        effect: '多段脉冲加速 · 被毁或震脱时朝敌方齐射 3 发小爆竹',
+        perk: '齐射 6 发，并击穿焊枪护盾',
+      },
+      twin_turbo: {
+        name: '双联涡扇',
+        effect: '推力每秒攀升 18%',
+        perk: '攀升速率翻倍',
+      },
+      nitro_brake: {
+        name: '液氮急刹口',
+        effect: '接触前 0.15 秒急刹再爆冲 · 高速敌车陷入 0.5 秒过伸易伤',
+        perk: '额外冻结敌方推进 0.5 秒',
+      },
+      gas_canister: {
+        name: '失控煤气罐',
+        effect: '高推力 185N · 被毁或震脱后化作 26 HP 爆裂飞弹',
+        perk: '飞弹附带击退',
+      },
+      warp_thruster: {
+        name: '瞬冲脉冲喷口',
+        effect: '发车 0.35 秒触发一次瞬冲前冲',
+        perk: '首撞自身反冲减半',
+      },
+      anvil: {
+        name: '铸铁重砧',
+        effect: '撞击力 ×2.0',
+        perk: '耐久提至 190，每次碰撞眩晕减半',
+      },
+      spring: {
+        name: '超级弹簧锤',
+        effect: '把敌方弹向空中，落地再砸一次',
+        perk: '己方更轻时二次砸击伤害 +55%',
+      },
+      wedge: {
+        name: '楔形铲刀',
+        effect: '挑飞比自己重的对手，并顺势推进压迫其后方',
+        perk: '挑飞击退距离 +45%',
+      },
+      oil_sprayer: {
+        name: '机油喷洒器',
+        effect: '在敌方半场铺设 2.6 秒油区 · 超过 34kg 的重车踩上打滑',
+        perk: '油区被热系撞击后点燃灼烧',
+      },
+      buzzsaw: {
+        name: '圆盘电锯',
+        effect: '每次贴身最多 3 段削锯 · 专克厚甲',
+        perk: '锯毁敌件回复自身 18 HP',
+      },
+      suction_grapple: {
+        name: '吸盘钩爪',
+        effect: '距离 2.6 米发射 · 拽停对手，撞后持续牵引不让其脱身',
+        perk: '顺带扯坏敌方 1 件前排配件',
+      },
+      bomb: {
+        name: '爆裂核心',
+        effect: '首次碰撞即引爆，造成 1.45 倍冲击',
+        perk: '底盘归零同帧引爆，按剩余完整性裁决',
+      },
+      magnet: {
+        name: '工业大磁铁',
+        effect: '近身吸走 12kg 以内的前件，为自己增重',
+        perk: '上限提至 17kg',
+      },
+      reflect_mirror: {
+        name: '动量反射镜',
+        effect: '反弹 50% 受击伤害（随重量比放大，封顶 1.4 倍自身最高件耐久）· 自身减伤 30%',
+        perk: '反伤比例升至 75%',
+      },
+      mag_thief: {
+        name: '磁暴偷件线圈',
+        effect: '首撞同帧从对手抢走 1 件 10kg 以内的配件（不含核心）· 满槽时转为 +90N 临时推力',
+        perk: '抢来的零件直接多 1 层星级',
+      },
+      microwave_core: {
+        name: '微波炉过载芯',
+        effect: '超过 1.40 倍后每 +0.1 倍附加 10% 护甲穿透',
+        perk: '红区首撞电磁震荡，减敌推 0.5 秒',
+      },
+      chrono_watch: {
+        name: '老怀表滞缓核',
+        effect: '敌方撞击硬直 +50% · 己方硬直减半',
+        perk: '底盘归零前保命 1 次，保留 18 HP',
+      },
+      duck_head: {
+        name: '橡皮鸭头',
+        effect: '40% 概率造成 ×1.5 暴击',
+        perk: '暴击率升至 65%',
+      },
+      scream_chicken: {
+        name: '尖叫橡皮鸡',
+        effect: '每次受击使全队暴击倍率 +0.2 倍（0.25 秒冷却，上限 +0.8 倍）',
+        perk: '尖叫声波把对方击退 0.35 米',
+      },
+      toaster_eject: {
+        name: '烤面包机弹射座',
+        effect: '撞前抬升车体，伤害跳过前排行直击上/后槽 · 无配件时漏到底盘只吃 65%',
+        perk: '喷出两片焦吐司挡掉 1 次前排伤害',
+      },
+      inflatable_hammer: {
+        name: '充气大头锤',
+        effect: '超轻高击退 · 自身反冲减小 · 令对方高抬头失衡',
+        perk: '第 2 次命中使敌方熄火 0.45 秒',
+      },
+      mini_welder: {
+        name: '迷你焊枪臂',
+        effect: '每秒修复底盘与前件耐久，附带少量减伤护盾',
+        perk: '开局焊 1 层铁皮抵消首撞 35% 伤害',
+      },
+      crown_beacon: {
+        name: '零号王冠灯塔',
+        effect: '全车触发概率 +18%',
+        perk: '全槽配件耐久与推力 +20%',
+      },
+    },
+    synergy: {
+      trickster: {
+        name: '轻盈鬼手',
+        bonus: '挑飞与反弹门槛降低，偷件与铺油效果 +25%',
+        perk: '己方更轻时，每少 1kg 获 +1% 减伤（封顶 30%）与 +1.2% 挑飞动能（封顶 +35%）',
+      },
+      juggernaut: {
+        name: '重装压路机',
+        bonus: '底盘与前件护甲 +22%',
+        perk: '普通击退与地形减速减半（依旧怕铲、怕油）',
+      },
+      thermo: {
+        name: '热力学灾难',
+        bonus: '爆破与灼烧伤害 +30%',
+        perk: '己方零件被震脱或击碎时，向敌方射出 18 HP 灼热碎片',
+      },
+      toybox: {
+        name: '荒诞玩具箱',
+        bonus: '暴击概率 +15%',
+        perk: '每次暴击令敌方失衡打滑 0.3 秒，并叠一层 +10% 冲击易伤',
+      },
+    },
+    synergyTier: {
+      bonus: '2 件',
+      perk: '3 件',
+    },
+    bounty: {
+      regular: '常规班次',
+      bounty: '越级悬赏',
+      badge: '悬赏',
+      reward: '击败必掉紫/金 3 选 1，并解锁 1 个扩展槽',
+      choose: '本轮打谁',
+      weaknessTitle: '弱点',
+      weakness: {
+        oil: '怕油',
+        wedge: '怕铲',
+        steal: '怕偷',
+        saw: '怕锯',
+        blast: '怕爆',
+      },
+      bring: {
+        trickster: '带轻盈鬼手：铲飞、铺油、偷件',
+        juggernaut: '带重装压路机：正面碾碎',
+        thermo: '带热力学灾难：范围爆裂破片',
+        toybox: '带荒诞玩具箱：高位直穿与暴击',
+      },
+    },
+    popup: {
+      quack: '嘎! ×1.5',
+      partOff: '零件掉了!',
+      partLost: '零件飞脱!',
+      shakeOff: '超频震脱!',
+      enemyShakeOff: '对面震脱!',
+      secondSlam: '二次砸击!',
+      boom: '轰!',
+      magnetYank: '磁铁扯件!',
+      magnetLost: '前件被扯飞!',
+      steal: '偷件得手!',
+      stolen: '配件被偷!',
+      reflect: '反射!',
+      lift: '挑飞!',
+      saw: '锯!',
+      scream: '尖叫 +{n}x',
+      burn: '灼烧!',
+      slip: '打滑!',
+      stall: '熄火!',
+      toastBlock: '吐司挡下!',
+      chronoSave: '怀表保命!',
+      oilSpray: '铺油!',
+      grapple: '钩爪!',
+      missile: '爆裂飞弹!',
+      cracker: '爆竹齐射!',
+      shrapnel: '灼热碎片!',
+      weldPlate: '铁皮挡下!',
+      joules: '{n} J',
+    },
+    repair: {
+      title: '返修台',
+      why: '败因：{reason}',
+      reshuffle: '重洗传送带',
+      swapOnly: '重洗的零件只能替换已装零件',
+      retry: '复仇重战',
+      reshufflesUsed: '本次重洗已用',
+    },
+    codex: {
+      title: '零件图鉴',
+      subtitle: 'UNIT CODEX',
+      tripoTag: 'Tripo GLB',
+      proceduralTag: '程序化潮玩几何',
+      prompt: '生成提示词',
+      modelVersion: '模型版本',
+      tris: '三角面',
+      genSeconds: '生成耗时',
+      sizeBytes: '文件大小',
+      originNote: '只为真实存在的 Tripo 模型展示生成信息；程序化部件如实标注。',
+      notReady: '模型尚未就绪',
+      close: '关闭',
+      rarityTitle: '稀有度',
+      synergyTitle: '羁绊',
+      chassisTitle: '底盘',
+    },
+    certificate: {
+      factoryTitle: '出厂证',
+      scrapTitle: '报废证',
+      serial: '编号',
+      chassis: '底盘',
+      overclock: '超频',
+      maxJoules: '最大冲击',
+      totalJoules: '累计冲击',
+      rounds: '轮次',
+      integrity: '完整性',
+      model: '型号',
+      challengeCode: '挑战码',
+      copyLink: '复制挑战链接',
+      copied: '已复制',
+      copyFailed: '复制失败，请手动选择',
+      restart: '再造一台',
+      scrappedBy: '终结者',
+      defeatReason: '败因',
+      photoAlt: '机型定妆照',
+      crownNote: '零号王冠',
+      reasons: {
+        wall_cleared: '杂物墙击穿',
+        out_of_bounds: '被撞出轨道',
+        core_destroyed: '底盘击毁',
+        mutual_destruction: '同归于尽，按剩余完整性裁决',
+        timeout: '超时判定',
+      },
+    },
+    ghost: {
+      wall: '杂物墙',
+      challenger: '挑战对手',
+      feed: {
+        kv: '云端幽灵池',
+        empty: '暂无记录，已换用本地种子',
+        unbound: '服务未绑定，已换用本地种子',
+        disabled: '服务已关闭，已换用本地种子',
+      },
+    },
+  },
+  en: {
+    meta: {
+      title: 'RIG-0 // MONSTER MACHINE WORKS',
+      subtitle: 'Build Prototype Unit Zero',
+    },
+    lang: {
+      toggle: '中文',
+      toggleTitle: 'Switch language / 切换语言',
+    },
+    units: {
+      joules: 'J',
+      kg: 'kg',
+      hp: 'HP',
+      seconds: 's',
+      minutes: 'min',
+      newtons: 'N',
+    },
+    hud: {
+      round: 'ROUND',
+      roundOf: 'Round {n} / {total}',
+      integrity: 'Integrity',
+      overclock: 'Overclock',
+      zoneBlue: 'Blue',
+      zoneYellow: 'Yellow',
+      zoneRed: 'Supercritical',
+      predicted: 'Predicted impact',
+      idle: 'Idle',
+      mute: 'Mute',
+      unmute: 'Unmute',
+      restart: 'Restart',
+      codex: 'Unit codex',
+      vsBadge: 'VS',
+      pull: 'Pull to launch',
+      locked: 'Install a part first',
+      noFreeSlot: 'No free slot: drag onto one to replace',
+      install: 'Install',
+      starUp: 'Star up',
+    },
+    hint: {
+      build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',
+      repair: 'Repair bench - reshuffle the belt to swap out one old part, or move parts and change the detent for free - no free extra parts - fix it and rematch right away',
+      refit: 'Pick 1 of 3 chassis - the regular shift is safe, the bounty pays purple-gold parts and an extension slot',
+      bounty: 'Regular shift or the bounty - open the card for the enemy icons and weakness',
+      finalRound: 'Final round - tune the build and the knob, then pull',
+      spaceLocked: 'Launch key is locked while a panel is open',
+    },
+    banner: {
+      clear: 'ROUND {n} CLEAR',
+      scrap: 'UNIT-0 SCRAPPED',
+      repair: '-1 integrity - repair and rematch',
+      factory: 'ALL SIX ROUNDS CLEAR',
+      finalClear: 'FINAL CLEAR',
+    },
+    rounds: ['Junk wall', 'First shift', 'Chassis refit', 'High grade', 'Full house', 'Final'],
+    roundStatus: {
+      pending: 'Upcoming',
+      active: 'Live',
+      won: 'Cleared',
+      avenged: 'Cleared on retry',
+      failed: 'Failed',
+    },
+    rarity: { C: 'Common', R: 'Rare', E: 'Epic', L: 'Legendary' },
+    star: ['Lv.1', 'Lv.2', 'Lv.3'],
+    slot: {
+      ext_front: 'Front rack',
+      front: 'Front',
+      top: 'Top',
+      core: 'Core',
+      back: 'Rear',
+      ext_rear: 'Rear rack',
+    },
+    family: {
+      propulsion: 'Drive',
+      front: 'Front tool',
+      core: 'Core',
+      toy: 'Toy',
+    },
+    chassis: {
+      standard: {
+        name: 'Standard Test Chassis',
+        desc: '24 kg / 95 HP - brings the rear rack (5 slots) - balanced, no penalty',
+      },
+      feather: {
+        name: 'Carbon Feather Chassis',
+        desc: '14 kg / 70 HP - +25% thrust utilisation - half terrain slowdown - home-end buffer: backward impulses and stun halved',
+      },
+      crawler: {
+        name: 'Crawler Chassis',
+        desc: '38 kg / 135 HP - opens all 6 slots - 25% less knockback - slips and lifts are only halved, never cancelled',
+      },
+    },
+    parts: {
+      rocket: {
+        name: 'Rocket Thruster',
+        effect: 'Base thrust 155 N',
+        perk: 'First impact scorches the enemy front line',
+      },
+      firework: {
+        name: 'Firework Pack',
+        effect: 'Pulse-boosted drive - going down looses 3 crackers at the enemy',
+        perk: '6 crackers, and they punch through the welder shield',
+      },
+      twin_turbo: {
+        name: 'Twin Turbo',
+        effect: 'Thrust climbs 18% per second',
+        perk: 'Climb rate doubled',
+      },
+      nitro_brake: {
+        name: 'Cryo Brake',
+        effect: 'Brakes 0.15 s before contact, then bursts - a fast foe overextends for 0.5 s',
+        perk: 'Also freezes enemy thrust for 0.5 s',
+      },
+      gas_canister: {
+        name: 'Rogue Tank',
+        effect: 'High thrust 185 N - goes down as a 26 HP blast missile',
+        perk: 'The missile adds knockback',
+      },
+      warp_thruster: {
+        name: 'Pulse Thruster',
+        effect: 'One snap burst 0.35 s after launch',
+        perk: 'Half recoil on the first impact',
+      },
+      anvil: {
+        name: 'Cast Anvil',
+        effect: 'Impact power x2.0',
+        perk: 'Durability raised to 190, stun halved on every collision',
+      },
+      spring: {
+        name: 'Coil Ram',
+        effect: 'Fling the enemy airborne; the rail slams it on landing',
+        perk: '+55% slam damage when you are the lighter machine',
+      },
+      wedge: {
+        name: 'Wedge Scoop',
+        effect: 'Scoop a heavier foe into the air and keep shoving it back',
+        perk: '+45% launch distance',
+      },
+      oil_sprayer: {
+        name: 'Oil Sprayer',
+        effect: 'Lays a 2.6 s slick in the enemy half - machines over 34 kg slip on it',
+        perk: 'A thermo hit sets the slick ablaze',
+      },
+      buzzsaw: {
+        name: 'Buzzsaw',
+        effect: 'Up to 3 cutting segments per contact - eats thick armour',
+        perk: 'Sawing off a part restores 18 HP',
+      },
+      suction_grapple: {
+        name: 'Suction Claw',
+        effect: 'Fires at 2.6 m - interrupts the foe and keeps reeling it back after the hit',
+        perk: 'Also rips into one enemy front-line part',
+      },
+      bomb: {
+        name: 'Blast Core',
+        effect: 'Detonates on first contact for a 1.45x shock',
+        perk: 'Goes off in the frame the chassis gives out; the round is judged on integrity',
+      },
+      magnet: {
+        name: 'Mag Clamp',
+        effect: 'Rips away a front part of 12 kg or less and adds its mass',
+        perk: 'Limit raised to 17 kg',
+      },
+      reflect_mirror: {
+        name: 'Momentum Mirror',
+        effect: 'Returns 50% of damage taken (scaled by weight ratio, capped at 1.4x your sturdiest part) - 30% less damage taken',
+        perk: 'Reflection raised to 75%',
+      },
+      mag_thief: {
+        name: 'Mag Thief',
+        effect: 'At the first impact, steals a part of 10 kg or less (never the core) - with no free slot it becomes +90 N of temporary thrust',
+        perk: 'The stolen part arrives one star higher',
+      },
+      microwave_core: {
+        name: 'Microwave Core',
+        effect: 'Above 1.40x, every extra 0.1x adds 10% armour pierce',
+        perk: 'In the red zone the first impact cuts enemy thrust for 0.5 s',
+      },
+      chrono_watch: {
+        name: 'Chrono Watch',
+        effect: 'Enemy rattle +50% - your own stun halved',
+        perk: 'Survives one lethal blow with 18 HP',
+      },
+      duck_head: {
+        name: 'Rubber Duck',
+        effect: '40% chance to crit for x1.5',
+        perk: 'Crit chance raised to 65%',
+      },
+      scream_chicken: {
+        name: 'Screaming Chicken',
+        effect: 'Each hit taken adds +0.2x team crit (0.25 s cooldown, up to +0.8x)',
+        perk: 'The shriek knocks the enemy back 0.35 m',
+      },
+      toaster_eject: {
+        name: 'Toaster Pod',
+        effect: 'Rides high: damage skips the front line for top and rear slots - with nothing there it leaks to the chassis at 65%',
+        perk: 'Two burnt toast slices block one front-line hit',
+      },
+      inflatable_hammer: {
+        name: 'Boing Hammer',
+        effect: 'Ultra-light, high knockback, low own recoil - tips the enemy nose-up',
+        perk: 'The second hit stalls the enemy for 0.45 s',
+      },
+      mini_welder: {
+        name: 'Mini Welder',
+        effect: 'Repairs the chassis and front part every second, with a light shield',
+        perk: 'A welded plate absorbs 35% of the first impact',
+      },
+      crown_beacon: {
+        name: 'Crown Beacon',
+        effect: 'All trigger chances +18%',
+        perk: '+20% durability and thrust for every part',
+      },
+    },
+    synergy: {
+      trickster: {
+        name: 'Trickster',
+        bonus: 'Lower lift and reflect thresholds; +25% theft and oil effect',
+        perk: 'While lighter: +1% damage reduction and +1.2% launch per missing kg (capped at 30% / +35%)',
+      },
+      juggernaut: {
+        name: 'Juggernaut',
+        bonus: '+22% armour on the chassis and front line',
+        perk: 'Half knockback and terrain slowdown (still lifted, still slips)',
+      },
+      thermo: {
+        name: 'Thermo',
+        bonus: '+30% blast and burn damage',
+        perk: 'Losing a part fires an 18 HP hot fragment at the enemy',
+      },
+      toybox: {
+        name: 'Toybox',
+        bonus: '+15% crit chance',
+        perk: 'Each crit leaves the enemy slipping for 0.3 s and adds +10% impact vulnerability',
+      },
+    },
+    synergyTier: {
+      bonus: '2 pcs',
+      perk: '3 pcs',
+    },
+    bounty: {
+      regular: 'Regular shift',
+      bounty: 'Bounty',
+      badge: 'BOUNTY',
+      reward: 'Beat it for a purple-gold pick and one extension slot',
+      choose: 'Who this round',
+      weaknessTitle: 'Weak to',
+      weakness: {
+        oil: 'Oil',
+        wedge: 'Lift',
+        steal: 'Steal',
+        saw: 'Saw',
+        blast: 'Burst',
+      },
+      bring: {
+        trickster: 'Bring Trickster: lift, oil, theft',
+        juggernaut: 'Bring Juggernaut: grind it down head-on',
+        thermo: 'Bring Thermo: blast fragments',
+        toybox: 'Bring Toybox: high-line piercing and crits',
+      },
+    },
+    popup: {
+      quack: 'QUACK! x1.5',
+      partOff: 'Part off!',
+      partLost: 'Part torn away!',
+      shakeOff: 'Shaken loose!',
+      enemyShakeOff: 'Enemy part loose!',
+      secondSlam: 'Second slam!',
+      boom: 'BOOM!',
+      magnetYank: 'Yank!',
+      magnetLost: 'Front part ripped off!',
+      steal: 'Stolen!',
+      stolen: 'Part stolen!',
+      reflect: 'Reflected!',
+      lift: 'Lifted!',
+      saw: 'Saw!',
+      scream: 'Scream +{n}x',
+      burn: 'Burning!',
+      slip: 'Slipping!',
+      stall: 'Stalled!',
+      toastBlock: 'Toast block!',
+      chronoSave: 'Watch save!',
+      oilSpray: 'Oil!',
+      grapple: 'Grapple!',
+      missile: 'Blast missile!',
+      cracker: 'Cracker volley!',
+      shrapnel: 'Hot fragment!',
+      weldPlate: 'Plate held!',
+      joules: '{n} J',
+    },
+    repair: {
+      title: 'Repair bench',
+      why: 'Lost to: {reason}',
+      reshuffle: 'Reshuffle belt',
+      swapOnly: 'A reshuffled part can only swap out an installed one',
+      retry: 'Rematch',
+      reshufflesUsed: 'Reshuffle used',
+    },
+    codex: {
+      title: 'Unit codex',
+      subtitle: 'UNIT CODEX',
+      tripoTag: 'Tripo GLB',
+      proceduralTag: 'Procedural Toy Geometry',
+      prompt: 'Prompt',
+      modelVersion: 'Model version',
+      tris: 'Triangles',
+      genSeconds: 'Generation time',
+      sizeBytes: 'File size',
+      originNote: 'Generation info is shown only for real Tripo models; procedural parts are labelled as such.',
+      notReady: 'Model not ready',
+      close: 'Close',
+      rarityTitle: 'Rarity',
+      synergyTitle: 'Synergy',
+      chassisTitle: 'Chassis',
+    },
+    certificate: {
+      factoryTitle: 'FACTORY CERTIFICATE',
+      scrapTitle: 'SCRAP CERTIFICATE',
+      serial: 'Serial',
+      chassis: 'Chassis',
+      overclock: 'Overclock',
+      maxJoules: 'Peak impact',
+      totalJoules: 'Total impact',
+      rounds: 'Rounds',
+      integrity: 'Integrity',
+      model: 'Model',
+      challengeCode: 'Challenge code',
+      copyLink: 'Copy challenge link',
+      copied: 'Copied',
+      copyFailed: 'Copy failed, select it by hand',
+      restart: 'Build another',
+      scrappedBy: 'Scrapped by',
+      defeatReason: 'Lost to',
+      photoAlt: 'Studio photo of the machine',
+      crownNote: 'Unit Zero crown',
+      reasons: {
+        wall_cleared: 'Junk wall cleared',
+        out_of_bounds: 'Shoved off the rail',
+        core_destroyed: 'Chassis destroyed',
+        mutual_destruction: 'Mutual destruction, judged on integrity',
+        timeout: 'Time limit',
+      },
+    },
+    ghost: {
+      wall: 'Junk wall',
+      challenger: 'Challenger',
+      feed: {
+        kv: 'Cloud ghost pool',
+        empty: 'No records yet, local seeds used',
+        unbound: 'Service unbound, local seeds used',
+        disabled: 'Service off, local seeds used',
+      },
+    },
+  },
+};
+
+/** `?lang=` beats the stored preference; anything unknown falls back to the default. */
+export function resolveInitialLocale(search: string, stored: string | null): Locale {
+  const param = new URLSearchParams(search).get('lang');
+  if (isLocale(param)) return param;
+  if (isLocale(stored)) return stored;
+  return DEFAULT_LOCALE;
+}
+
+export function isLocale(value: unknown): value is Locale {
+  return value === 'zh' || value === 'en';
+}
+
+/**
+ * Fill the `{name}` tokens of a dictionary string. Unknown tokens are left in
+ * place so a missing value is visible instead of silently blank.
+ */
+export function formatMessage(template: string, values: Readonly<Record<string, string | number>> = {}): string {
+  return template.replace(/\{(\w+)\}/g, (token, key: string) => (Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : token));
+}
