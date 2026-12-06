@@ -492,25 +492,24 @@ export class ClashVfx {
 
   /** firework crackers: small bright darts toward the rival. */
   crackers(from: THREE.Vector3, dir: number, count: number): void {
-    const mat = this.basic(0xffd000, 1, true);
+    const cols = [0xff5a1f, 0xffd000, 0xffffff];
+    const mats = cols.map((c) => this.basic(c, 1, true));
     const g = new THREE.Group();
     const darts: THREE.Mesh[] = [];
     const n = Math.min(8, Math.max(1, count));
     for (let i = 0; i < n; i++) {
-      const m = this.mesh(this.sphere, mat);
+      const m = this.mesh(this.sphere, mats[i % 3]);
       m.scale.set(0.07, 0.05, 0.05);
       g.add(m);
       darts.push(m);
     }
-    this.spawn(g, 0.65, [mat], (t) => {
+    this.spawn(g, 0.65, mats, (t) => {
       darts.forEach((m, i) => {
         const u = Math.max(0, t * 1.3 - i * 0.05);
         m.position.set(from.x + dir * u * (1.8 + i * 0.15), from.y + Math.sin(u * Math.PI) * (0.25 + i * 0.05), VFX_Z);
         m.visible = u > 0 && u < 1;
-        const c = i % 3 === 0 ? 0xff5a1f : i % 3 === 1 ? 0xffd000 : 0xffffff;
-        mat.color.setHex(c);
       });
-      mat.opacity = 1 - t * t;
+      for (const mt of mats) mt.opacity = 1 - t * t;
     });
     this.particles(from.x + dir * 1.7, from.y, 0xffd000, 10, 4, 0.5, 0.05, { additive: true, gravity: 4 });
   }

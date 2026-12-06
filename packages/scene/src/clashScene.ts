@@ -383,6 +383,7 @@ export function createClashScene(
   let build: BuildView | null = null;
   let lastBuildLocale: Locale | null = null;
   let lastOfferIds = '';
+  let gestured = false;
   const stageCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
   const buildCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
   const camFrom: Framing = computeFraming(W, H, 'build');
@@ -405,12 +406,14 @@ export function createClashScene(
     deck.resize(W, H);
     const f = computeFraming(W, H, 'build');
     applyFraming(buildCam, f, W / stageHeight());
-    camNow.x = f.x;
-    camNow.y = f.y;
-    camNow.z = f.z;
-    camNow.lookX = f.lookX;
-    camNow.lookY = f.lookY;
-    refreshBuild();
+    // A mid-clash resize (mobile URL bar) must not touch the run, mode or battlefield.
+    if (mode === 'build') {
+      camNow.x = f.x;
+      camNow.y = f.y;
+      camNow.z = f.z;
+      camNow.lookX = f.lookX;
+      camNow.lookY = f.lookY;
+    }
   }
 
   // ---- labels ----------------------------------------------------------
@@ -425,6 +428,16 @@ export function createClashScene(
   // ---- build refresh ---------------------------------------------------
   function refreshBuild(): void {
     if (disposed) return;
+    if (drag) {
+      if (drag.kind === 'part') deck.endDrag(drag.uid);
+      try {
+        canvas.releasePointerCapture(drag.pointerId);
+      } catch {
+        // already released
+      }
+      drag = null;
+      hoverSlot = null;
+    }
     const b = callbacks.getBuild();
     build = b;
     if (lastBuildLocale !== b.locale) {
@@ -459,7 +472,7 @@ export function createClashScene(
     deck.setPrediction(lastJoules, lastDanger);
     drawNamePlate();
     const ids = b.conveyor.map((o) => o.uid).join(',');
-    if (ids && ids !== lastOfferIds) callbacks.onAudio('offer');
+    if (ids && ids !== lastOfferIds && gestured) callbacks.onAudio('offer');
     lastOfferIds = ids;
   }
 
@@ -597,8 +610,7 @@ export function createClashScene(
       }
       case 'oil_spray': {
         side = ev.car;
-        const other: Side = ev.car === 'player' ? 'enemy' : 'player';
-        vfx.oilSpray(pos(other).x + dirOf(other) * 0.9, ev.x0, ev.x1);
+        vfx.oilSpray(pos(ev.car).x + dirOf(ev.car) * 0.9, ev.x0, ev.x1);
         audio('oil', 0.7);
         point((ev.x0 + ev.x1) / 2, 0.1);
         break;
@@ -855,6 +867,7 @@ export function createClashScene(
   type Drag =
     | { kind: 'part'; uid: string; pointerId: number; sx: number; sy: number; moved: boolean; ghost: THREE.Object3D }
     | { kind: 'knob'; pointerId: number }
+    | { kind: 'lever'; pointerId: number }
     | null;
   let drag: Drag = null;
 
@@ -882,16 +895,20 @@ export function createClashScene(
   let lastKnob = 1;
 
   const onDown = (e: PointerEvent): void => {
-    if (disposed || drag || mode !== 'build' || !build) {
-      callbacks.onUserGesture();
-      return;
-    }
+    gestured = true;
     callbacks.onUserGesture();
+    if (disposed || drag || mode !== 'build' || !build) return;
     const p = localPoint(e);
     const hit = deck.hitTest(p.x, p.y);
     if (!hit) return;
     e.preventDefault();
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // synthetic pointers may not be capturable; the drag still works over the canvas
+    }
     if (hit.kind === 'lever') {
+      drag = { kind: 'lever', pointerId: e.pointerId };
       if (build.leverLocked) {
         audio('locked');
       } else {
@@ -900,11 +917,6 @@ export function createClashScene(
         callbacks.onLeverPull();
       }
       return;
-    }
-    try {
-      canvas.setPointerCapture(e.pointerId);
-    } catch {
-      // synthetic pointers may not be capturable; the drag still works over the canvas
     }
     if (hit.kind === 'knob') {
       drag = { kind: 'knob', pointerId: e.pointerId };
@@ -922,6 +934,7 @@ export function createClashScene(
   const onMove = (e: PointerEvent): void => {
     if (!drag || e.pointerId !== drag.pointerId) return;
     const p = localPoint(e);
+    if (drag.kind === 'lever') return;
     if (drag.kind === 'knob') {
       applyKnob(p);
       return;
@@ -942,7 +955,7 @@ export function createClashScene(
     } catch {
       // already released
     }
-    if (d.kind === 'knob') return;
+    if (d.kind === 'knob' || d.kind === 'lever') return;
     const p = localPoint(e);
     deck.endDrag(d.uid);
     d.ghost.scale.setScalar(1);
@@ -982,6 +995,7 @@ export function createClashScene(
         void k;
       }
       car.parts.clear();
+      car.spinners = [];
       car.chassisObj?.removeFromParent();
       car.chassisObj = null;
       car.chassisKey = null;

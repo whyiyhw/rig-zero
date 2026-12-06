@@ -177,7 +177,8 @@ export class BrawlerSynth {
   // ---- the 31 cues -----------------------------------------------------
 
   play(cue: ClashCue, intensity = 0.6, step = 0): void {
-    this.unlock();
+    // Never creates the context: audio stays silent until a user gesture called unlock().
+    if (!this.ctx) return;
     const k = Math.min(1, Math.max(0, intensity));
     const s = Math.max(0, step);
     switch (cue) {

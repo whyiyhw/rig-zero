@@ -133,6 +133,7 @@ interface DeckItem {
   readonly model: THREE.Group;
   readonly pad: THREE.Mesh;
   readonly label: TextLabel;
+  readonly ring: THREE.Mesh | null;
   targetX: number;
   home: THREE.Vector3;
   dragging: boolean;
@@ -403,18 +404,19 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
     pad.scale.setScalar(layout.itemScale);
     pad.position.set(0, 0, -20);
     group.add(pad);
+    let ring: THREE.Mesh | null = null;
     if (offer.bonus) {
-      const ring = createOutlinedMesh(new THREE.TorusGeometry(0.54, 0.035, 8, 32), PALETTE.safetyOrange, 1.4);
+      ring = createOutlinedMesh(new THREE.TorusGeometry(0.54, 0.035, 8, 32), PALETTE.safetyOrange, 1.4);
       ring.scale.setScalar(layout.itemScale);
       ring.position.z = -14;
       group.add(ring);
     }
-    const label = createTextLabel(layout.itemScale * 1.15, layout.itemScale * 0.26, 256, 56, {
+    // Unit-width plane; layoutItems sets the real size so a resize never compounds scale.
+    const label = createTextLabel(1, 0.23, 256, 56, {
       color: '#f4f4f0',
       background: 'rgba(20,21,24,0.82)',
     });
     label.setText(MESSAGES[locale].parts[offer.part].name);
-    label.mesh.position.set(0, -layout.itemScale * 0.5, 24);
     group.add(label.mesh);
     const item: DeckItem = {
       offer,
@@ -422,6 +424,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       model,
       pad,
       label,
+      ring,
       targetX: layout.itemXs[Math.min(2, index)],
       home: new THREE.Vector3(),
       dragging: false,
@@ -448,8 +451,11 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       it.targetX = layout.itemXs[Math.min(2, i)];
       it.model.scale.setScalar(layout.itemScale);
       it.pad.scale.setScalar(layout.itemScale);
+      it.ring?.scale.setScalar(layout.itemScale);
+      const spacing = layout.itemXs[1] - layout.itemXs[0];
+      const lw = Math.min(layout.itemScale * 0.82, spacing * 0.88);
+      it.label.mesh.scale.set(lw, lw, 1);
       it.label.mesh.position.set(0, -layout.itemScale * 0.5, 24);
-      it.label.mesh.scale.setScalar(layout.itemScale / 150);
     });
   }
 
