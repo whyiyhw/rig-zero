@@ -37,6 +37,9 @@ interface TestStatus {
   readonly bodies: number;
   readonly scrap: number;
   readonly scrapCleared: number;
+  /** True while the rival telegraphs a scrap impact. */
+  readonly ghostWarning: boolean;
+  readonly ghostCycle: number;
   readonly time: number;
   readonly seed: number;
 }
@@ -240,6 +243,8 @@ function bootstrap(): void {
           bodies: snap.bodies.length,
           scrap: snap.bodies.filter((b) => b.kind === 'scrap').length,
           scrapCleared: snap.scrapCleared,
+          ghostWarning: snap.ghost.warning,
+          ghostCycle: snap.ghost.cycle,
           time: snap.time,
           seed,
         });

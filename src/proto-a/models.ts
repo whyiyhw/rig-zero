@@ -26,7 +26,7 @@ const GREEN = 0x22e568;
 const RED = 0xff2e2e;
 const COPPER = 0xd9622b;
 const STEEL = 0xd9dde3;
-const RUST = 0x5b4a40;
+const RUST = 0x4a4038;
 
 
 /** Inner half depth of the chamber; models are squashed in z to stay inside it. */
@@ -139,48 +139,62 @@ function screwWorm(r: number): THREE.Group {
   return g;
 }
 
-/** T2 — an orange wind-up duck: body, head, beak, eyes, wings and a steel key. */
+/** T2 — an orange wind-up duck: plump body, upright head, beak, wing, belly and a steel key. */
 function windUpDuck(r: number): THREE.Group {
   const g = new THREE.Group();
   const body = surface(ORANGE);
-  g.add(part(new THREE.SphereGeometry(r * 0.84, 32, 22), body, { ink: 2 }));
-  g.add(part(new THREE.SphereGeometry(r * 0.52, 24, 18), body, { pos: [r * 0.3, r * 0.5, 0] }));
-  g.add(part(new THREE.BoxGeometry(r * 0.5, r * 0.2, r * 0.32), surface(YELLOW), { pos: [r * 0.8, r * 0.44, 0], ink: 1.4 }));
-  const eye = new THREE.SphereGeometry(r * 0.12, 12, 10);
-  const pupil = new THREE.SphereGeometry(r * 0.06, 8, 8);
-  const wing = new THREE.SphereGeometry(r * 0.42, 16, 12);
+  g.add(
+    part(new THREE.SphereGeometry(r * 0.72, 32, 22), body, {
+      pos: [-r * 0.08, -r * 0.28, 0],
+      scale: [1.08, 0.86, 0.9],
+      ink: 2,
+    }),
+  );
+  // Tail wedge and an upright head leave a readable neck notch in silhouette.
+  g.add(part(new THREE.BoxGeometry(r * 0.42, r * 0.16, r * 0.3, 1), body, { pos: [-r * 0.7, r * 0.06, 0], rot: [0, 0, 0.75], ink: 1.4 }));
+  g.add(part(new THREE.SphereGeometry(r * 0.42, 24, 18), body, { pos: [r * 0.4, r * 0.5, 0], ink: 2 }));
+  g.add(part(new THREE.BoxGeometry(r * 0.4, r * 0.18, r * 0.3), surface(YELLOW), { pos: [r * 0.8, r * 0.46, 0], ink: 1.4 }));
+  const eye = new THREE.SphereGeometry(r * 0.13, 12, 10);
+  const pupil = new THREE.SphereGeometry(r * 0.065, 8, 8);
+  const wing = new THREE.SphereGeometry(r * 0.36, 16, 12);
   for (const sz of [1, -1]) {
-    g.add(part(eye, surface(OFFWHITE, { roughness: 0.2 }), { pos: [r * 0.52, r * 0.68, sz * r * 0.26] }));
-    g.add(part(pupil, surface(INK, { roughness: 0.2 }), { pos: [r * 0.6, r * 0.69, sz * r * 0.31] }));
-    g.add(part(wing, surface(DEEP_ORANGE), { pos: [-r * 0.25, r * 0.05, sz * r * 0.68], scale: [1, 0.75, 0.32] }));
+    g.add(part(eye, surface(OFFWHITE, { roughness: 0.2 }), { pos: [r * 0.52, r * 0.66, sz * r * 0.27] }));
+    g.add(part(pupil, surface(INK, { roughness: 0.2 }), { pos: [r * 0.56, r * 0.67, sz * r * 0.36] }));
+    g.add(part(wing, surface(DEEP_ORANGE), { pos: [-r * 0.18, -r * 0.22, sz * r * 0.5], scale: [1, 0.62, 0.22], rot: [0, 0, 0.25] }));
   }
-  g.add(part(new THREE.CylinderGeometry(r * 0.05, r * 0.05, r * 0.3, 10), metal(STEEL), { pos: [-r * 0.35, r * 0.8, 0] }));
-  g.add(part(new THREE.TorusGeometry(r * 0.11, r * 0.04, 8, 20), metal(STEEL), { pos: [-r * 0.35, r * 0.94, 0] }));
+  g.add(part(new THREE.SphereGeometry(r * 0.5, 18, 12), surface(0xffb347), { pos: [r * 0.08, -r * 0.42, r * 0.36], scale: [1, 0.7, 0.3] }));
+  // Wind-up key: stem plus the classic double-loop bow, facing the player.
+  g.add(part(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.34, 10), metal(STEEL), { pos: [-r * 0.42, r * 0.6, 0] }));
+  const bow = new THREE.TorusGeometry(r * 0.11, r * 0.04, 8, 20);
+  for (const sx of [-1, 1]) {
+    g.add(part(bow, metal(STEEL), { pos: [-r * 0.42 + sx * r * 0.1, r * 0.84, 0] }));
+  }
   return g;
 }
 
-/** T3 — a cyan capacitor can: steel caps, minus stripe, plus mark, terminal and leads. */
+/** T3 — a cyan capacitor can: white crimp rim, minus stripe, plus mark, terminal and leads. */
 function capacitorCan(r: number): THREE.Group {
   const g = new THREE.Group();
-  const R = r * 0.8;
-  g.add(part(new THREE.CylinderGeometry(R, R, r * 0.9, 36), surface(CYAN), { rot: [Z_AXIS, 0, 0], ink: 2 }));
-  const cap = new THREE.CylinderGeometry(R, R, r * 0.05, 36);
-  g.add(part(cap, metal(STEEL), { pos: [0, 0, r * 0.47], rot: [Z_AXIS, 0, 0] }));
-  g.add(part(cap, metal(STEEL), { pos: [0, 0, -r * 0.47], rot: [Z_AXIS, 0, 0] }));
-  const stripe = surface(CHARCOAL, { roughness: 0.5 });
-  g.add(part(new THREE.BoxGeometry(r * 0.16, R * 1.9, r * 0.03), stripe, { pos: [-R * 0.36, 0, r * 0.52] }));
+  const R = r * 0.82;
+  const cyan = surface(CYAN);
   const mark = surface(OFFWHITE, { roughness: 0.4 });
-  g.add(part(new THREE.BoxGeometry(r * 0.12, r * 0.045, r * 0.02), mark, { pos: [-R * 0.36, 0, r * 0.545] }));
-  g.add(part(new THREE.BoxGeometry(r * 0.2, r * 0.05, r * 0.02), mark, { pos: [R * 0.42, 0, r * 0.52] }));
-  g.add(part(new THREE.BoxGeometry(r * 0.05, r * 0.2, r * 0.02), mark, { pos: [R * 0.42, 0, r * 0.52] }));
-  g.add(part(new THREE.CylinderGeometry(r * 0.2, r * 0.22, r * 0.2, 18), surface(ORANGE), { pos: [0, r * 0.9, 0] }));
-  const lead = new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.3, 8);
+  const stripe = surface(CHARCOAL, { roughness: 0.5 });
+  g.add(part(new THREE.CylinderGeometry(R, R, r * 0.9, 40), cyan, { rot: [Z_AXIS, 0, 0], ink: 2 }));
+  g.add(part(new THREE.TorusGeometry(R * 0.93, r * 0.042, 8, 56), mark, { pos: [0, 0, r * 0.452] }));
+  g.add(part(new THREE.TorusGeometry(R, r * 0.03, 8, 56), metal(STEEL), { pos: [0, 0, r * 0.3] }));
+  g.add(part(new THREE.CylinderGeometry(R, R, r * 0.04, 40), metal(STEEL), { pos: [0, 0, -r * 0.45], rot: [Z_AXIS, 0, 0] }));
+  g.add(part(new THREE.BoxGeometry(r * 0.2, r * 1.3, r * 0.03), stripe, { pos: [-r * 0.36, 0, r * 0.462] }));
+  g.add(part(new THREE.BoxGeometry(r * 0.14, r * 0.05, r * 0.02), mark, { pos: [-r * 0.36, 0, r * 0.485] }));
+  g.add(part(new THREE.BoxGeometry(r * 0.26, r * 0.07, r * 0.02), mark, { pos: [r * 0.38, 0, r * 0.465] }));
+  g.add(part(new THREE.BoxGeometry(r * 0.07, r * 0.26, r * 0.02), mark, { pos: [r * 0.38, 0, r * 0.465] }));
+  g.add(part(new THREE.CylinderGeometry(r * 0.17, r * 0.19, r * 0.2, 18), surface(ORANGE), { pos: [r * 0.2, r * 0.88, 0] }));
+  const lead = new THREE.CylinderGeometry(r * 0.04, r * 0.04, r * 0.3, 8);
   for (const sx of [-1, 1]) {
-    g.add(part(lead, metal(STEEL), { pos: [sx * r * 0.24, -r * 0.88, 0] }));
+    g.add(part(lead, metal(STEEL), { pos: [sx * r * 0.26, -r * 0.87, 0] }));
   }
-  const bolt = new THREE.CylinderGeometry(r * 0.06, r * 0.06, r * 0.04, 10);
-  for (const a of [0.4, 1.97, 3.54, 5.11]) {
-    g.add(part(bolt, stripe, { pos: [Math.cos(a) * R * 0.66, Math.sin(a) * R * 0.66, r * 0.52], rot: [Z_AXIS, 0, 0] }));
+  const bolt = new THREE.CylinderGeometry(r * 0.055, r * 0.055, r * 0.04, 10);
+  for (const a of [0.5, 2.64, 3.64, 5.78]) {
+    g.add(part(bolt, stripe, { pos: [Math.cos(a) * R * 0.62, Math.sin(a) * R * 0.62, r * 0.465], rot: [Z_AXIS, 0, 0] }));
   }
   return g;
 }
@@ -262,15 +276,19 @@ function zeroCore(r: number): THREE.Group {
   return g;
 }
 
-/** Ghost-rival interference block: a rusted dodecahedral chunk with a nail and a hazard tag. */
+/** Ghost-rival interference block: gunmetal chunk, rust facets, bent plate, nail and bolt. */
 function scrapBlock(r: number): THREE.Group {
   const g = new THREE.Group();
   const cast = (color: number): THREE.MeshStandardMaterial =>
-    surface(color, { roughness: 0.85, metalness: 0.35, flatShading: true });
+    surface(color, { roughness: 0.82, metalness: 0.4, flatShading: true });
   g.add(part(new THREE.DodecahedronGeometry(r, 0), cast(RUST), { rot: [0.3, 0.5, 0.1], ink: 1.8 }));
-  g.add(part(new THREE.TetrahedronGeometry(r * 0.5, 0), cast(0x8a5a3a), { pos: [r * 0.2, r * 0.5, r * 0.15], rot: [0.4, 0.2, 0.8] }));
-  g.add(part(new THREE.CylinderGeometry(r * 0.03, r * 0.03, r * 0.34, 6), metal(STEEL), { pos: [-r * 0.35, r * 0.72, 0], rot: [0, 0, 0.7] }));
-  g.add(part(new THREE.BoxGeometry(r * 0.24, r * 0.12, r * 0.04), surface(ORANGE), { pos: [r * 0.05, -r * 0.45, r * 0.78], rot: [0, 0, -0.3] }));
+  g.add(part(new THREE.TetrahedronGeometry(r * 0.52, 0), cast(0xb5602f), { pos: [r * 0.3, r * 0.45, r * 0.4], rot: [0.4, 0.2, 0.8] }));
+  g.add(part(new THREE.BoxGeometry(r * 0.5, r * 0.34, r * 0.06), cast(0x8b949c), { pos: [-r * 0.25, -r * 0.35, r * 0.8], rot: [0, 0, 0.4] }));
+  g.add(part(new THREE.BoxGeometry(r * 0.3, r * 0.07, r * 0.02), surface(YELLOW), { pos: [-r * 0.25, -r * 0.33, r * 0.85], rot: [0, 0, 0.4] }));
+  g.add(part(new THREE.CylinderGeometry(r * 0.03, r * 0.03, r * 0.4, 6), metal(STEEL), { pos: [-r * 0.4, r * 0.75, r * 0.1], rot: [0, 0, 0.7] }));
+  g.add(part(new THREE.CylinderGeometry(r * 0.07, r * 0.07, r * 0.03, 8), metal(STEEL), { pos: [-r * 0.53, r * 0.92, r * 0.1], rot: [0, 0, 0.7] }));
+  g.add(part(new THREE.CylinderGeometry(r * 0.11, r * 0.11, r * 0.08, 6), surface(ORANGE), { pos: [r * 0.25, -r * 0.2, r * 0.85], rot: [Z_AXIS, 0, 0] }));
+  g.add(part(new THREE.SphereGeometry(r * 0.075, 10, 8), glow(RED, 1.3), { pos: [r * 0.3, r * 0.75, r * 0.3] }));
   return g;
 }
 
