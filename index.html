@@ -33,12 +33,69 @@
         height: 100%;
         touch-action: none;
       }
+      .rig-proto-nav {
+        position: fixed;
+        top: 86px;
+        right: 16px;
+        z-index: 15;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        max-width: calc(100vw - 32px);
+        background: #ededeb;
+        border: 2.5px solid #141416;
+        border-radius: 12px;
+        padding: 6px 10px;
+        box-shadow: 3px 3px 0 #141416;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+      }
+      .rig-proto-nav a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 36px;
+        text-decoration: none;
+        color: #141416;
+        background: #d8d8d4;
+        border: 2px solid #141416;
+        border-radius: 8px;
+        padding: 6px 11px;
+      }
+      .rig-proto-nav a.a {
+        background: #22e568;
+      }
+      .rig-proto-nav a.b {
+        background: #ff5a1f;
+      }
+      @media (max-width: 640px) {
+        .rig-proto-nav {
+          top: 166px;
+          left: 10px;
+          right: 10px;
+          max-width: calc(100vw - 20px);
+          padding: 6px 8px;
+          gap: 6px;
+          font-size: 11px;
+        }
+        .rig-proto-nav a {
+          min-height: 44px;
+          padding: 8px 10px;
+        }
+      }
     </style>
   </head>
   <body>
     <div id="app">
       <canvas id="rig-canvas"></canvas>
       <div id="hud-root"></div>
+      <nav class="rig-proto-nav" aria-label="Prototype Switcher">
+        <span>V2 原型</span>
+        <a class="a" href="./proto-a.html">A · 合成反应堆</a>
+        <a class="b" href="./proto-b.html">B · 怪机器对撞</a>
+      </nav>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

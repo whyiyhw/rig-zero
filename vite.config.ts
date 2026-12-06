@@ -14,6 +14,13 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+    rollupOptions: {
+      input: {
+        main: path.resolve(import.meta.dirname, 'index.html'),
+        'proto-a': path.resolve(import.meta.dirname, 'proto-a.html'),
+        'proto-b': path.resolve(import.meta.dirname, 'proto-b.html'),
+      },
+    },
   },
   worker: {
     format: 'es',
