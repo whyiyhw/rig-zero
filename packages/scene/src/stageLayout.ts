@@ -141,3 +141,51 @@ export function nearestSlot(
   }
   return best !== null && bestD <= radius ? best : null;
 }
+
+/** Pixel radius around an installed part inside which a press grabs it for re-arranging. */
+export const MOUNT_PICK_RADIUS_PX = 30;
+
+/**
+ * Which installed part does a press at `p` grab? Nearest *occupied* socket within
+ * `radius` px; empty sockets are never grabbed.
+ */
+export function pickMountedSlot(
+  p: ScreenPoint,
+  slots: Readonly<Record<SlotId, ScreenPoint>>,
+  loadout: Readonly<Partial<Record<SlotId, string>>>,
+  radius = MOUNT_PICK_RADIUS_PX,
+): SlotId | null {
+  let best: SlotId | null = null;
+  let bestD = Infinity;
+  for (const id of SLOT_IDS) {
+    if (!loadout[id]) continue;
+    const q = slots[id];
+    const d = Math.hypot(p.x - q.x, p.y - q.y);
+    if (d < bestD) {
+      bestD = d;
+      best = id;
+    }
+  }
+  return best !== null && bestD <= radius ? best : null;
+}
+
+/**
+ * Where does a mounted part dropped at `p` go? A legal, different, unlocked socket
+ * within snap range = `move`; anything else = `return` (spring back to its origin).
+ */
+export type MountedDrop =
+  | { readonly kind: 'move'; readonly to: SlotId }
+  | { readonly kind: 'return'; readonly locked: boolean };
+
+export function resolveMountedDrop(
+  from: SlotId,
+  p: ScreenPoint,
+  slots: Readonly<Record<SlotId, ScreenPoint>>,
+  unlocked: readonly SlotId[],
+  radius = SNAP_RADIUS_PX,
+): MountedDrop {
+  const near = nearestSlot(p, slots, radius);
+  if (!near || near === from) return { kind: 'return', locked: false };
+  if (!unlocked.includes(near)) return { kind: 'return', locked: true };
+  return { kind: 'move', to: near };
+}
