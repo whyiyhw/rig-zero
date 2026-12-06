@@ -13,10 +13,10 @@
 | 1 定档 | 2026-12-05 定档：风格 4（Teenage Engineering 哑光工业玩具 + LED 点阵屏）、5 关轻肉鸽三选一、10 模块 3 流派、14 Tripo GLB、目标 12/31 前上线 |
 | 2 方案 | 2026-12-05 落盘本文件（`docs/plans/2026-12-05-rig-zero-plan.md`） |
 | 3 方案评审 | 2026-12-05 自动 `triage-review`（设计工程师 + 红队）2 轮收敛通过：首轮 11 项 + 复核 6 项全部合入，验证员判定收敛通过 |
-| 4 实施 | 2026-12-05 第 1 批（步骤 1–2：骨架、无人值守合并闸、L1–L2 灰盒原型）已完成实施；待双前置探针与人工 10 分钟灰盒止损闸 |
+| 4 实施 | 2026-12-05 第 1 批（步骤 1–2：骨架、无人值守合并闸、L1–L2 灰盒原型）已完成实施，探针 B（Cloudflare Pages）已通过；待探针 A（Tripo 着色探针）与人工 10 分钟灰盒止损闸 |
 | 5 代码评审+简化 | —（待第 1 批人工止损闸后随主批统一复审） |
 | 6 本机真实路径 | 2026-12-05 第 1 批已通过 `env -i` 三道合并闸（typecheck/test 6/6/build-budget 140.1KB gzip）及 Playwright SwiftShader 真实 Pointer 拖拽+拉杆验收（0 errors） |
-| 7 测试环境 | — |
+| 7 测试环境 | 2026-12-05 已上线 Cloudflare Pages（`https://rig-zero.pages.dev`），一键部署 `npm run deploy:cf`（`scripts/deploy-cf.sh`）；直连热加载 ~1.2s、桌面/竖屏手机/iframe 音频解锁 Playwright 实测全过（0 errors） |
 | 8 收工反思 | — |
 
 ---
@@ -231,7 +231,7 @@
   - [x] 串联核心、Worker 概率屏与灰盒场景；在 `?test=1` 暴露只读 `window.__RIG0_TEST__.getScreenPoints()`；通过事件回调桥接 `packages/audio/src/synth.ts`（零跨包耦合）
 - **双前置探针（待跑）**：
   - [ ] 探针 A（Tripo 着色探针）：用刚注册的 Tripo 账号试生 1 个工业磁铁 GLB，走通 `optimize.mjs -> MeshToonMaterial(NearestFilter) + aSmoothNormal Outline` 实机渲染，确认无非水密破面；
-  - [ ] 探针 B（托管探针）：把灰盒版直接推到目标托管平台（Cloudflare Pages），实测国内外加载速度与 iframe 音频解锁。
+  - [x] 探针 B（托管探针）：已通过 `scripts/deploy-cf.sh` 推至 Cloudflare Pages（`https://rig-zero.pages.dev`）；实测直连热加载 1.17s、桌面 Playwright 真实 Pointer 拖拽+拉杆全过（0 errors）、竖屏手机自适应取景+触控全过、跨站 `<iframe>` 嵌入手势解锁 `AudioContext=running`。
 - **完成标志**：快速单测全绿；本机与线上灰盒可拖黄楔/橙磁铁看点阵实时变绿、拉杆通关 L1→L2
 - **🛑 人工止损闸（第 1 批收尾｜待用户试玩）**：用户亲自试玩 10 分钟灰盒，确认核心循环上头后再批第 2 批。
 

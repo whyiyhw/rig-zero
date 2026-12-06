@@ -4,6 +4,16 @@
 
 你是一名第零批原型机（Batch #000）出厂前夜的红队质检工程师：把物理改装模块（校准楔、安全橙磁铁、配重圆柱、联动齿轮等）吸附到机台锚点上，亲眼把顶部红绿 LED 点阵概率曲线掰向归零标靶 **`0-0-0`（ZERO LOCK）**，再拉下拉杆完成验收。
 
+## 线上试玩与部署
+
+- 线上地址（Cloudflare Pages）：https://rig-zero.pages.dev
+- 线上确定性测试模式：https://rig-zero.pages.dev/?test=1&seed=42
+- 一键重新构建并部署上线（先过 `build-budget` 门禁）：
+
+```bash
+npm run deploy:cf
+```
+
 ## 快速开始
 
 ```bash

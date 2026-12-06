@@ -74,9 +74,12 @@ export function createRigScene(
   scene.background = new THREE.Color(PALETTE.bodyShade);
 
   // Clean fixed studio camera — NO OrbitControls
-  const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 60);
-  camera.position.set(0.55, 3.35, 9.6);
-  camera.lookAt(0.35, 1.45, 0.25);
+  const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 80);
+  const baseCameraPos = new THREE.Vector3(0.55, 3.35, 9.6);
+  const cameraTarget = new THREE.Vector3(0.35, 1.45, 0.25);
+  const baseCameraOffset = baseCameraPos.clone().sub(cameraTarget);
+  camera.position.copy(baseCameraPos);
+  camera.lookAt(cameraTarget);
 
   // Crisp 2-light Teenage Engineering studio rig
   const hemi = new THREE.HemisphereLight(0xffffff, 0xb8b8b2, 0.95);
@@ -98,12 +101,20 @@ export function createRigScene(
   const rig: MachineRig = buildMachineGreybox();
   scene.add(rig.root);
 
-  // Resize handler
+  // Resize handler (keeps full machine + lever + tray framed on portrait phones)
+  const MIN_DESKTOP_ASPECT = 1.45;
   const resize = (): void => {
     const w = canvas.clientWidth || window.innerWidth;
     const h = canvas.clientHeight || window.innerHeight;
     renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
+    const aspect = w / Math.max(1, h);
+    camera.aspect = aspect;
+    const pullback = aspect < MIN_DESKTOP_ASPECT
+      ? Math.min(3.6, MIN_DESKTOP_ASPECT / Math.max(0.4, aspect))
+      : 1;
+    camera.position.copy(cameraTarget).addScaledVector(baseCameraOffset, pullback);
+    camera.lookAt(cameraTarget);
+    camera.updateMatrixWorld();
     camera.updateProjectionMatrix();
     updateOutlineResolution(w, h);
   };

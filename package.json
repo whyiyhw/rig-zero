@@ -11,7 +11,8 @@
     "test": "vitest run --exclude '**/*.balance.test.ts'",
     "test:balance": "vitest run packages/core/src/__tests__/balance.balance.test.ts",
     "optimize:assets": "node packages/assets/scripts/optimize.mjs",
-    "check:budget": "node scripts/check-budget.mjs"
+    "check:budget": "node scripts/check-budget.mjs",
+    "deploy:cf": "bash scripts/deploy-cf.sh"
   },
   "dependencies": {
     "meshoptimizer": "^0.22.0",

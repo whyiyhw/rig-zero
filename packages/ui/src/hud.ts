@@ -37,10 +37,11 @@ export function createHud(root: HTMLElement, actions: HudActions): HudController
       left: 16px;
       right: 16px;
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: flex-start;
       pointer-events: none;
-      gap: 12px;
+      gap: 10px;
     }
     .rig-card {
       pointer-events: auto;
@@ -50,8 +51,10 @@ export function createHud(root: HTMLElement, actions: HudActions): HudController
       padding: 10px 14px;
       box-shadow: 4px 4px 0 #141416;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
+      max-width: 100%;
     }
     .rig-badge {
       background: #1e1f22;
@@ -105,8 +108,10 @@ export function createHud(root: HTMLElement, actions: HudActions): HudController
       left: 16px;
       right: 16px;
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: flex-end;
+      gap: 10px;
       pointer-events: none;
     }
     .rig-hint {
@@ -176,6 +181,41 @@ export function createHud(root: HTMLElement, actions: HudActions): HudController
     }
     .rig-banner.fail {
       color: #ff4040;
+    }
+    @media (max-width: 640px) {
+      .rig-hud-top {
+        top: 10px;
+        left: 10px;
+        right: 10px;
+        gap: 8px;
+      }
+      .rig-card {
+        padding: 7px 10px;
+        gap: 8px;
+        box-shadow: 3px 3px 0 #141416;
+      }
+      .rig-badge, .rig-target {
+        font-size: 11px;
+      }
+      .rig-prob-pill {
+        font-size: 12px;
+        padding: 2px 6px;
+      }
+      .rig-hud-bottom {
+        bottom: 10px;
+        left: 10px;
+        right: 10px;
+      }
+      .rig-hint {
+        font-size: 11px;
+        padding: 6px 9px;
+      }
+      .rig-banner {
+        top: 112px;
+        font-size: 12px;
+        padding: 8px 14px;
+        max-width: calc(100vw - 20px);
+      }
     }
   `;
   document.head.appendChild(style);

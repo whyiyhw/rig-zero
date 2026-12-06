@@ -121,9 +121,9 @@ export function buildMachineGreybox(): MachineRig {
   const root = new THREE.Group();
   root.name = 'rig_zero_root';
 
-  // Desk plane
+  // Desk plane (sized for portrait mobile pullback without exposing front edge)
   const desk = new THREE.Mesh(
-    new THREE.PlaneGeometry(30, 18),
+    new THREE.PlaneGeometry(60, 44),
     new THREE.MeshToonMaterial({ color: PALETTE.deskSurface }),
   );
   desk.rotation.x = -Math.PI / 2;
