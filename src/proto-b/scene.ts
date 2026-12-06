@@ -1493,7 +1493,12 @@ export function createClashScene(
       it.hit.removeFromParent();
       if (it.label) disposeSprite(it.label);
       if (testMode) releasePart(overlayPool, it.model);
-      else leaving.set(uid, { model: it.model, t: 0 });
+      else {
+        // Same uid re-offered while an earlier copy is still shrinking: retire that one first
+        const stale = leaving.get(uid);
+        if (stale) releasePart(overlayPool, stale.model);
+        leaving.set(uid, { model: it.model, t: 0 });
+      }
       items.delete(uid);
     }
     let added = false;
@@ -1633,11 +1638,11 @@ export function createClashScene(
     if (!firstImpact && !force) return;
     firstImpact = false;
     hitstop = HITSTOP_SEC;
-      slowmo = SLOWMO_SEC;
-      slowmoEase = 0;
-      focusTrack = x;
-      focusAnchor = x;
-      focusY = y;
+    slowmo = SLOWMO_SEC;
+    slowmoEase = 0;
+    focusTrack = x;
+    focusAnchor = x;
+    focusY = y;
     focusT = HITSTOP_SEC + SLOWMO_SEC + 0.12;
   };
 
@@ -1908,7 +1913,9 @@ export function createClashScene(
       it.slide = Math.min(1, it.slide + dt * 3.2);
       const eased = 1 - (1 - it.slide) ** 3;
       const guided = build.guidedUid === it.uid;
-      const bob = guided ? Math.abs(Math.sin(timeSec * 5.2)) * 16 : Math.sin(timeSec * 2.4 + it.bob) * 2;
+      // Test mode parks the offers completely: a sampled screen point stays hittable whatever
+      // the delay before the pointer lands (the guided bounce peaks near 100 px/s)
+      const bob = testMode ? 0 : guided ? Math.abs(Math.sin(timeSec * 5.2)) * 16 : Math.sin(timeSec * 2.4 + it.bob) * 2;
       it.model.group.scale.setScalar(itemScale);
       if (it.dragging) {
         it.model.group.scale.setScalar(itemScale * 1.25);
@@ -1918,7 +1925,11 @@ export function createClashScene(
       }
       const x = baseX + (1 - eased) * 170;
       it.model.group.position.set(x, itemBaseY + bob, 4);
-      it.model.group.rotation.y = guided ? Math.sin(timeSec * 1.6) * 0.5 : Math.sin(timeSec * 0.9 + it.bob) * 0.35;
+      it.model.group.rotation.y = testMode
+        ? 0
+        : guided
+          ? Math.sin(timeSec * 1.6) * 0.5
+          : Math.sin(timeSec * 0.9 + it.bob) * 0.35;
       if (it.label) {
         it.label.visible = true;
         it.label.position.set(x, beltGroup.position.y, 6);
