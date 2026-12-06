@@ -924,9 +924,10 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
 
 /** `?lang=` beats the stored preference; anything unknown falls back to the default. */
 export function resolveInitialLocale(search: string, stored: string | null): Locale {
-  const param = new URLSearchParams(search).get('lang');
+  const param = new URLSearchParams(search).get('lang')?.trim().toLowerCase();
   if (isLocale(param)) return param;
-  if (isLocale(stored)) return stored;
+  const normStored = stored?.trim().toLowerCase();
+  if (isLocale(normStored)) return normStored;
   return DEFAULT_LOCALE;
 }
 

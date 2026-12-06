@@ -528,12 +528,19 @@ export function installOffer(state: DraftState, uid: string, slot: SlotId | null
     const stackable = SLOT_IDS.find((s) => loadout[s] === offer.part && starAt(s) < 3);
     if (!repair && stackable !== undefined) {
       stars[stackable] = (starAt(stackable) + 1) as StarLevel;
-    } else {
+    } else if (repair) {
       const home = PART_SPECS[offer.part].slot;
-      const target = repair
-        ? same ?? (loadout[home] ? home : SLOT_IDS.find((s) => loadout[s] !== undefined)) ?? null
-        : suggestSlot(loadout, offer.part, state.unlockedSlots);
-      if (target === null || target === undefined) return null;
+      const target =
+        (loadout[home] && loadout[home] !== offer.part ? home : undefined) ??
+        SLOT_IDS.find((s) => loadout[s] !== undefined && loadout[s] !== offer.part) ??
+        same;
+      if (target === undefined) return null;
+      const keepStar = loadout[target] === offer.part ? starAt(target) : 1;
+      loadout[target] = offer.part;
+      stars[target] = keepStar;
+    } else {
+      const target = suggestSlot(loadout, offer.part, state.unlockedSlots);
+      if (target === null) return null;
       loadout[target] = offer.part;
       stars[target] = 1;
     }
@@ -543,8 +550,9 @@ export function installOffer(state: DraftState, uid: string, slot: SlotId | null
     const stacks = !repair && loadout[slot] === offer.part && starAt(slot) < 3;
     if (stacks) stars[slot] = (starAt(slot) + 1) as StarLevel;
     else {
+      const keepStar = repair && loadout[slot] === offer.part ? starAt(slot) : 1;
       loadout[slot] = offer.part;
-      stars[slot] = 1;
+      stars[slot] = keepStar;
     }
   }
 

@@ -1322,6 +1322,7 @@ describe('zh / en dictionary', () => {
   it('resolves the locale: ?lang= first, then the stored value, then the default', () => {
     expect(resolveInitialLocale('', null)).toBe('zh');
     expect(resolveInitialLocale('?lang=en', 'zh')).toBe('en');
+    expect(resolveInitialLocale('?lang=EN', 'zh')).toBe('en');
     expect(resolveInitialLocale('?lang=ZH', null)).toBe('zh');
     expect(resolveInitialLocale('?test=1&seed=42', 'en')).toBe('en');
     expect(resolveInitialLocale('', 'fr')).toBe('zh');
@@ -1521,6 +1522,16 @@ describe('six-round draft, stacking and two-cell repair', () => {
     expect(repairReshuffle(rolled)).toBeNull();
     const swapped = installOffer(rolled, rolled.conveyors[0][0].uid, null)!;
     expect(Object.keys(swapped.build.loadout).length).toBe(countBefore);
+    // Repair picks of an already-installed Lv.2/Lv.3 part must not downgrade its stars to Lv.1.
+    const sameOfferState = {
+      ...rolled,
+      build: { ...rolled.build, stars: { ...rolled.build.stars, back: 2 as const } },
+      conveyors: [[{ uid: 'rep_same', part: 'rocket' as const, rarity: 'C' as const, bonus: false }]],
+    };
+    const sameSlotDrop = installOffer(sameOfferState, 'rep_same', 'back')!;
+    expect(sameSlotDrop.build.stars.back).toBe(2);
+    const sameTap = installOffer(sameOfferState, 'rep_same', null)!;
+    expect(sameTap.build.stars.back).toBe(2);
     const retried = retryRound(swapped)!;
     expect(retried.attempts).toBe(1);
     const clearedR3 = resolveClash(retried, verdict('player', 'out_of_bounds'), 4.5);
@@ -1885,6 +1896,17 @@ describe('24 parts, Lv.3 perks and underdog reversals', () => {
       seed: 1,
     });
     expect(firstOf(gas.events, 'missile')?.damage).toBeCloseTo(GAS_MISSILE_HP / (1 + JUGGERNAUT_ARMOR), 10);
+    // Gas_canister Lv.3 pushes foe backward (+vx away from player) compared to Lv.1.
+    const gasM1 = momentAt(
+      { player: makeBuild({ back: 'rocket', ext_rear: 'gas_canister', front: 'anvil' }, { overclock: 1.4 }), target: ghost(heavy()), seed: 1 },
+      (ev) => ev.some((e) => e.type === 'missile'),
+    )!;
+    const gasM3 = momentAt(
+      { player: makeBuild({ back: 'rocket', ext_rear: 'gas_canister', front: 'anvil' }, { stars: { ext_rear: 3 }, overclock: 1.4 }), target: ghost(heavy()), seed: 1 },
+      (ev) => ev.some((e) => e.type === 'missile'),
+    )!;
+    expect(gasM3).not.toBeNull();
+    expect(gasM3.after.enemy!.vx - gasM3.before.enemy!.vx).toBeGreaterThan(gasM1.after.enemy!.vx - gasM1.before.enemy!.vx);
 
     // Nitro_brake Lv.3 stall/overextend & Microwave Lv.3 red-zone stall.
     expect(NITRO_LV3_FREEZE_SEC).toBe(0.5);
@@ -1915,6 +1937,17 @@ describe('24 parts, Lv.3 perks and underdog reversals', () => {
       seed: 1,
     });
     expect(firstOf(screamRun.events, 'scream')).toBeDefined();
+    // Scream_chicken Lv.3 pushes attacker (enemy) backward (+vx away from player) vs Lv.1.
+    const screamM1 = momentAt(
+      { player: makeBuild({ back: 'rocket', top: 'scream_chicken', front: 'anvil' }, { overclock: 1.4 }), target: ghost(heavy()), seed: 1 },
+      (ev) => ev.some((e) => e.type === 'scream'),
+    )!;
+    const screamM3 = momentAt(
+      { player: makeBuild({ back: 'rocket', top: 'scream_chicken', front: 'anvil' }, { stars: { top: 3 }, overclock: 1.4 }), target: ghost(heavy()), seed: 1 },
+      (ev) => ev.some((e) => e.type === 'scream'),
+    )!;
+    expect(screamM3).not.toBeNull();
+    expect(screamM3.after.enemy!.vx - screamM3.before.enemy!.vx).toBeGreaterThan(screamM1.after.enemy!.vx - screamM1.before.enemy!.vx);
     const hamRun = runClash({
       player: makeBuild({ back: 'rocket', top: 'inflatable_hammer', front: 'anvil', core: 'mini_welder' }, { chassis: 'standard', stars: { top: 3, core: 3 }, overclock: 1.2 }),
       target: ghost(makeBuild({ back: 'rocket', front: 'anvil', top: 'mini_welder' }, { chassis: 'crawler', stars: { front: 3, top: 2 }, overclock: 1.2 })),

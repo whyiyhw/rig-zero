@@ -661,7 +661,7 @@ function applyGrip(b: ChargeBody, side: Side, zones: readonly OilZoneState[], no
   if (b.tick <= b.imbalanceUntil) b.grip *= TOYBOX_IMBALANCE_GRIP;
 }
 
-function applyMagnet(car: ChargeBody, carSide: Side, opp: ChargeBody, gap: number, notes: ApproachNote[]): void {
+function applyMagnet(car: ChargeBody, carSide: Side, opp: ChargeBody, gap: number, notes: ApproachNote[] | null): void {
   if (car.magnetLimit <= 0 || car.magnetDone) return;
   if (gap > MAGNET_RANGE || gap < -0.2) return;
   const slot = opp.frontSlot;
@@ -672,10 +672,10 @@ function applyMagnet(car: ChargeBody, carSide: Side, opp: ChargeBody, gap: numbe
   opp.installed = opp.installed.filter((p) => p.slot !== slot);
   refreshCharge(opp);
   refreshCharge(car);
-  notes.push({ kind: 'magnet_yank', car: carSide, part, slot });
+  if (notes) notes.push({ kind: 'magnet_yank', car: carSide, part, slot });
 }
 
-function applyGrapple(car: ChargeBody, carSide: Side, opp: ChargeBody, gap: number, notes: ApproachNote[]): void {
+function applyGrapple(car: ChargeBody, carSide: Side, opp: ChargeBody, gap: number, notes: ApproachNote[] | null): void {
   if (!car.grapple) return;
   const tick = car.tick;
   if (car.grappleArmed && gap <= GRAPPLE_RANGE) {
@@ -684,7 +684,7 @@ function applyGrapple(car: ChargeBody, carSide: Side, opp: ChargeBody, gap: numb
     opp.vx += (opp.dir * GRAPPLE_PULL) / opp.mass;
     opp.thrustCut = Math.max(opp.thrustCut, GRAPPLE_CUT_SEC);
     car.grappleDragUntil = tick + Math.round(GRAPPLE_DRAG_SEC * CLASH_TICK_HZ);
-    notes.push({ kind: 'grapple', car: carSide });
+    if (notes) notes.push({ kind: 'grapple', car: carSide });
   }
   // After the yank the cable stays taut: the foe cannot back out of reach.
   if (tick <= car.grappleDragUntil && gap > 0 && gap <= GRAPPLE_RANGE) {
@@ -701,9 +701,6 @@ function applyNitro(b: ChargeBody, gap: number, closing: number): void {
   }
 }
 
-/** Reusable sink for callers that do not care what fired (the predictor). */
-const SILENT_NOTES: ApproachNote[] = [];
-
 /** Pre-contact rules for a pair, in the exact order the solver runs them. */
 function approachTick(p: ChargeBody, e: ChargeBody, zones: readonly OilZoneState[], notes: ApproachNote[] | null): void {
   tickChargeTimers(p);
@@ -712,11 +709,10 @@ function approachTick(p: ChargeBody, e: ChargeBody, zones: readonly OilZoneState
   applyGrip(e, 'enemy', zones, notes);
   const gap = e.x - CAR_HALF - (p.x + CAR_HALF);
   if (gap > 0 && p.engaged && e.engaged) {
-    const sink = notes ?? SILENT_NOTES;
-    applyMagnet(p, 'player', e, gap, sink);
-    applyMagnet(e, 'enemy', p, gap, sink);
-    applyGrapple(p, 'player', e, gap, sink);
-    applyGrapple(e, 'enemy', p, gap, sink);
+    applyMagnet(p, 'player', e, gap, notes);
+    applyMagnet(e, 'enemy', p, gap, notes);
+    applyGrapple(p, 'player', e, gap, notes);
+    applyGrapple(e, 'enemy', p, gap, notes);
     const closing = p.vx - e.vx;
     if (closing > 0) {
       applyNitro(p, gap, closing);
@@ -1647,7 +1643,7 @@ class ClashSolver {
     victim.screamBonus = Math.min(SCREAM_CAP, victim.screamBonus + SCREAM_STEP);
     ev.push({ type: 'scream', car: victim.side, bonus: victim.screamBonus });
     if (chicken.star === 3 && !attacker.destroyed) {
-      attacker.vx += attacker.dir * (SCREAM_KNOCK_M / SCREAM_KNOCK_SEC) * this.knockMultOf(attacker, victim, false);
+      attacker.vx += -attacker.dir * (SCREAM_KNOCK_M / SCREAM_KNOCK_SEC) * this.knockMultOf(attacker, victim, false);
     }
   }
 
@@ -1927,7 +1923,7 @@ class ClashSolver {
       } else if (target.saveArmed && !target.saveUsed) {
         // chrono_watch Lv.3: the save flag is checked before the chassis is written
         // off. It is armed when the machine is built and spent exactly once.
-        dealt += target.hp - CHRONO_SAVE_HP;
+        dealt += Math.max(0, target.hp - CHRONO_SAVE_HP);
         target.hp = CHRONO_SAVE_HP;
         target.saveUsed = true;
         ev.push({ type: 'chrono_save', car: target.side });
@@ -1981,7 +1977,7 @@ class ClashSolver {
     if (!foe || foe.destroyed) return;
     const blast = blastBonus(owner.syn);
     if (part.id === 'gas_canister') {
-      if (part.star === 3) foe.vx += (foe.dir * GAS_LV3_KICK * 60) / foe.mass;
+      if (part.star === 3) foe.vx += (-foe.dir * GAS_LV3_KICK * 60) / foe.mass;
       const dealt = this.applyDamage(foe, owner, GAS_MISSILE_HP * starEffectMult(part.star) * blast, 'mid', { pierce: 0, cause: 'bomb', taken: true, impact: true, breakShield: false }, ev);
       if (dealt > 0) this.onTookHit(foe, owner, dealt, ev);
       ev.push({ type: 'missile', car: owner.side, damage: dealt });
