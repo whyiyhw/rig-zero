@@ -1,7 +1,7 @@
 /**
  * RIG-0 v2 unified entry. A thin assembly layer: every rule lives in `@core`,
  * every pixel in `@scene` / `@ui`, every sound in `@audio`. This file only wires
- * them together and exposes the read-only-ish `?test=1` bridge.
+ * them together and exposes the read-only `?test=1` bridge.
  */
 import {
   CHASSIS_ROUND,
@@ -18,12 +18,10 @@ import {
   isLegalBuildForRound,
   isRedZone,
   leverLocked,
-  movePart,
   predictImpactEnergy,
   repairReshuffle,
   resolveClash,
   retryRound,
-  runClash,
   setOverclock,
   synergyOf,
   activeSynergies,
@@ -33,7 +31,6 @@ import {
   INTEGRITY_CELLS,
   roundPlan,
   type AiTag,
-  type BountyMode,
   type BuildView,
   type CertificateParams,
   type ChassisId,
@@ -57,7 +54,7 @@ import { createBrawlerHud } from '@ui/brawlerHud';
 import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
 import { createLocaleStore } from '@ui/locale';
 
-/** Read-only-ish bridge mounted only under `?test=1` (see AGENTS.md hard line 3). */
+/** Strictly read-only bridge mounted only under `?test=1` (AGENTS.md hard line 3): no method may mutate state. */
 export interface Rig0TestBridge {
   getStatus(): Rig0TestState;
   getState(): Rig0TestState;
@@ -66,19 +63,6 @@ export interface Rig0TestBridge {
   isPortrait(): boolean;
   isModalOpen(): boolean;
   getReadyAssets(): ClashSceneHandle['readyAssets'];
-  setLocale(locale: Locale): void;
-  setOverclock(value: number): boolean;
-  installOffer(uid: string, slot: SlotId | null): boolean;
-  movePart(from: SlotId, to: SlotId): boolean;
-  chooseChassis(chassis: ChassisId): boolean;
-  chooseBounty(mode: BountyMode): boolean;
-  launch(): boolean;
-  repairReshuffle(): boolean;
-  retryRound(): boolean;
-  capturePortrait(): string;
-  restart(): void;
-  /** Deterministically finish the running clash without waiting for the animation. */
-  fastFinishClash(): boolean;
 }
 
 export interface Rig0TestState {
@@ -166,6 +150,10 @@ function bootstrap(): void {
   let totalJoules = 0;
   let scrappedBy: string | null = null;
   let certToken = 0;
+  /** Token of the clash currently animating; 0 = none. Stale scene callbacks are dropped. */
+  let liveToken = 0;
+  /** Bumped by restart so in-flight ghost answers from the old run are ignored. */
+  let runId = 0;
 
   // ---- ghost feed (async, never blocks; local seeds on every failure) --------
   const ghostByRound = new Map<number, { record: GhostRecord }>();
@@ -183,9 +171,12 @@ function bootstrap(): void {
     if (round < 2 || round >= ROUND_COUNT) return Promise.resolve();
     const known = pendingGhost.get(round);
     if (known) return known;
+    const myRun = runId;
     const job = (async () => {
-      const options = q.testMode || q.vsCode ? { search: q.search } : { search: q.search, historySummary: historySummary() };
+      // History goes along in R2-R5 even with ?vs= (R6 never asks the feed).
+      const options = q.testMode ? { search: q.search } : { search: q.search, historySummary: historySummary() };
       const feed = await fetchGhostFeed(round, options);
+      if (myRun !== runId) return;
       const record = pickGhost(feed.ghosts, round);
       if (record) ghostByRound.set(round, { record });
       if (uiPhase === 'build' || uiPhase === 'repair') refresh();
@@ -362,7 +353,8 @@ function bootstrap(): void {
 
   // ---- clash lifecycle -----------------------------------------------------------
   const finishClash = (result: ClashResult, seconds: number, token: number): void => {
-    if (token !== clashToken || uiPhase !== 'clash') return;
+    if (token === 0 || token !== clashToken || uiPhase !== 'clash') return;
+    liveToken = 0;
     clash = null;
     hud.hideTicker(false);
     maxJoules = Math.max(maxJoules, result.maxHitEnergy);
@@ -405,7 +397,7 @@ function bootstrap(): void {
     draft = d;
     launchedThisRound = true;
     clashSeed = q.testMode ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0 : randomSeed();
-    clashToken++;
+    liveToken = ++clashToken;
     uiPhase = 'clash';
     banner = null;
     clash = createClash({ player: d.build, target: d.target, seed: clashSeed });
@@ -419,7 +411,10 @@ function bootstrap(): void {
     if (uiPhase !== 'build' || locked()) return false;
     const pending = pendingGhost.get(draft.round);
     if (q.testMode || !pending) return launch();
+    const myRun = runId;
     void Promise.race([pending, timeout(400)]).then(() => {
+      // State may have changed during the wait: re-check everything before launching.
+      if (myRun !== runId || hud.isModalOpen() || uiPhase !== 'build' || locked()) return;
       launch();
     });
     return true;
@@ -465,7 +460,7 @@ function bootstrap(): void {
         if (snapshot.combo > 0) hud.setTicker(snapshot.combo, snapshot.totalEnergy);
       },
       onClashDone(result, snapshot) {
-        finishClash(result, snapshot.time, clashToken);
+        finishClash(result, snapshot.time, liveToken);
       },
     },
     { locale: localeStore.get(), loader },
@@ -473,6 +468,8 @@ function bootstrap(): void {
 
   // ---- hud ---------------------------------------------------------------------
   const restart = (): void => {
+    runId++;
+    liveToken = 0;
     clashToken++;
     certToken++;
     clash = null;
@@ -572,34 +569,6 @@ function bootstrap(): void {
       isPortrait: () => scene.isPortrait(),
       isModalOpen: () => hud.isModalOpen(),
       getReadyAssets: () => scene.readyAssets,
-      setLocale: (l) => localeStore.set(l),
-      setOverclock: (v) => apply(setOverclock(draft, v)),
-      installOffer: (uid, slot) => apply(installOffer(draft, uid, slot)),
-      movePart: (from, to) => apply(movePart(draft, from, to)),
-      chooseChassis: (c) => apply(chooseChassis(draft, c)),
-      chooseBounty: (m) => apply(chooseBounty(draft, m)),
-      launch: () => {
-        if (uiPhase !== 'build' || locked()) return false;
-        return launch();
-      },
-      repairReshuffle: () => apply(repairReshuffle(draft)),
-      retryRound: () => {
-        if (!apply(retryRound(draft))) return false;
-        uiPhase = 'build';
-        refresh();
-        return true;
-      },
-      capturePortrait: () =>
-        scene.capturePortrait({ loadout: draft.build.loadout, chassis: draft.build.chassis, stars: draft.build.stars, locale: localeStore.get() }),
-      restart,
-      fastFinishClash: () => {
-        if (uiPhase !== 'clash') return false;
-        const d = draft;
-        const run = runClash({ player: d.build, target: d.target, seed: clashSeed });
-        finishClash(run.result, run.snapshot.time, clashToken);
-        scene.refreshBuild();
-        return true;
-      },
     };
   }
 
