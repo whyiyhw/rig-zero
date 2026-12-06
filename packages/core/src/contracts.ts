@@ -263,6 +263,8 @@ export interface CertificateParams {
   /** Handle of the machine that ended a failed run */
   readonly scrappedBy: string | null;
   readonly locale: Locale;
+  /** True for a garage re-view: the card closes instead of restarting the run. */
+  readonly archived?: boolean;
 }
 
 export interface HudState {

@@ -7,3 +7,4 @@ export * from './codec';
 export * from './draft';
 export * from './i18n';
 export * from './contracts';
+export * from './achievements';

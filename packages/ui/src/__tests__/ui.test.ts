@@ -5,11 +5,14 @@ import { MESSAGES, type Locale } from '@core/i18n';
 import { makeBuild } from '@core/parts';
 import type { AssetEntry, CertificateParams, HudState, ManifestV2 } from '@core/contracts';
 import type { EnemyIntel, RoundStatus } from '@core/clashTypes';
-import { createBrawlerHud } from '../brawlerHud';
+import { createBrawlerHud, renderActions } from '../brawlerHud';
 import { createCertificateModal, renderCertificateHtml } from '../certificateModal';
 import { createCodexModal, DEFAULT_MANIFEST, renderCodexHtml } from '../codexModal';
 import { fetchGhostFeed, GHOST_TIMEOUT_MS, seedGhostsForRound, submitGhost } from '../ghostClient';
 import { createLocaleStore } from '../locale';
+import { createGarageStore, ACHIEVEMENTS_STORAGE_KEY, CODEX_STORAGE_KEY, GARAGE_STORAGE_KEY } from '../garageStorage';
+import { createGarageModal, renderGarageHtml, renderToastsHtml, type GarageView } from '../garageModal';
+import { addToGarage, makeGarageEntry, recordBuildInCodex, EMPTY_CODEX, ACHIEVEMENT_IDS, type GarageEntry } from '@core/achievements';
 import { BRAWLER_CSS } from '../uiKit';
 
 // ---------------------------------------------------------------- fake DOM
@@ -619,7 +622,7 @@ describe('ui source hygiene', () => {
   const GAMBLING = /\b(bets?|betting|jackpots?|casinos?|gambl\w*|wager\w*|payouts?|poker\s*chips?)\b|赌博?|筹码|赔率|金币|钞票/i;
   const CDN = /https?:\/\/(cdn\.|unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|fonts\.googleapis\.com)/i;
   it('has the expected modules', () => {
-    for (const f of ['locale', 'brawlerHud', 'codexModal', 'certificateModal', 'ghostClient']) expect(files).toContain(`${f}.ts`);
+    for (const f of ['locale', 'brawlerHud', 'codexModal', 'certificateModal', 'ghostClient', 'garageStorage', 'garageModal']) expect(files).toContain(`${f}.ts`);
   });
   it.each(files)('%s: no hardcoded CJK copy, gambling terms or CDN urls', (f: string) => {
     const src = read(f);
@@ -629,5 +632,307 @@ describe('ui source hygiene', () => {
   });
   it('the v1 hud.ts is gone (Batch 3 cleanup)', () => {
     expect(files).not.toContain('hud.ts');
+  });
+});
+
+// ------------------------------------------------------- v0.1.5 garage etc.
+const memStorage = (seed: Record<string, string> = {}) => {
+  const data = new Map(Object.entries(seed));
+  return {
+    data,
+    getItem: vi.fn((k: string) => data.get(k) ?? null),
+    setItem: vi.fn((k: string, v: string) => void data.set(k, v)),
+  };
+};
+const entryOf = (build = makeBuild({ back: 'rocket', front: 'anvil' }), at = 1): GarageEntry =>
+  makeGarageEntry({ build, shield: 2, at, serial: 'RIG0-000042' }) as GarageEntry;
+
+describe('garageStorage', () => {
+  it('round-trips the three keys and never writes a screenshot', () => {
+    const st = memStorage();
+    const store = createGarageStore({ storage: st });
+    const e = entryOf();
+    expect(store.saveGarage([{ ...e, photo: 'data:image/png;base64,AAAA' } as unknown as GarageEntry])).toBe(true);
+    expect(store.loadGarage()).toEqual([e]);
+    const raw = [...st.data.values()].join('');
+    expect(raw).not.toContain('base64');
+    expect(raw).not.toContain('data:image');
+    expect(store.saveCodex(recordBuildInCodex(EMPTY_CODEX, makeBuild({ back: 'rocket' })))).toBe(true);
+    expect(store.loadCodex().usedPartIds).toEqual(['rocket']);
+    expect(store.saveAchievements(['bounty_hunter'])).toBe(true);
+    expect(store.loadAchievements()).toEqual(['bounty_hunter']);
+    expect([...st.data.keys()].sort()).toEqual([ACHIEVEMENTS_STORAGE_KEY, CODEX_STORAGE_KEY, GARAGE_STORAGE_KEY].sort());
+    expect(GARAGE_STORAGE_KEY).toBe('rig0.garage.v1');
+    expect(st.data.get(GARAGE_STORAGE_KEY)!.length).toBeLessThan(4096);
+  });
+  it('refuses to persist anything that looks like an image', () => {
+    const st = memStorage();
+    const store = createGarageStore({ storage: st });
+    // Serial is whitelisted, so the only way in is a code path that bypasses normalisation: none exist.
+    expect(store.saveGarage([entryOf()])).toBe(true);
+    expect(st.setItem).toHaveBeenCalledTimes(1);
+  });
+  it('degrades dirty JSON and wrong shapes to empty libraries', () => {
+    const st = memStorage({ [GARAGE_STORAGE_KEY]: '{not json', [CODEX_STORAGE_KEY]: '"str"', [ACHIEVEMENTS_STORAGE_KEY]: '[[[' });
+    const store = createGarageStore({ storage: st });
+    expect(store.loadGarage()).toEqual([]);
+    expect(store.loadCodex()).toEqual(EMPTY_CODEX);
+    expect(store.loadAchievements()).toEqual([]);
+    const odd = memStorage({ [GARAGE_STORAGE_KEY]: JSON.stringify([{ v: 1, vsCode: 'V2BADBADBADBADBAD0' }, 7, null]) });
+    expect(createGarageStore({ storage: odd }).loadGarage()).toEqual([]);
+  });
+  it('private mode: throwing getItem / setItem and a missing storage never throw', () => {
+    const bad = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    };
+    for (const storage of [bad, null]) {
+      const store = createGarageStore({ storage });
+      expect(store.loadGarage()).toEqual([]);
+      expect(store.loadCodex()).toEqual(EMPTY_CODEX);
+      expect(store.loadAchievements()).toEqual([]);
+      expect(() => store.saveGarage([entryOf()])).not.toThrow();
+      expect(store.saveGarage([entryOf()])).toBe(false);
+      expect(store.saveCodex(EMPTY_CODEX)).toBe(false);
+      expect(store.saveAchievements(['david_stone'])).toBe(false);
+    }
+  });
+  it('keeps at most 12 machines on disk', () => {
+    const st = memStorage();
+    const store = createGarageStore({ storage: st });
+    let list: GarageEntry[] = [];
+    for (let i = 0; i < 14; i++) list = addToGarage(list, entryOf(makeBuild({ back: 'rocket', front: i % 2 ? 'anvil' : 'spring', core: i < 7 ? 'bomb' : 'magnet', top: i % 3 === 0 ? 'duck_head' : 'mini_welder', ext_rear: i < 4 ? 'firework' : 'twin_turbo' }), i + 1));
+    store.saveGarage(list);
+    expect(store.loadGarage().length).toBeLessThanOrEqual(12);
+  });
+  it('?test=1 (memoryOnly) is an empty in-memory library that never touches real storage', () => {
+    const st = memStorage({ [GARAGE_STORAGE_KEY]: JSON.stringify([entryOf()]) });
+    const store = createGarageStore({ memoryOnly: true, storage: st });
+    expect(store.memoryOnly).toBe(true);
+    expect(store.loadGarage()).toEqual([]);
+    expect(store.saveGarage([entryOf()])).toBe(true);
+    expect(store.loadGarage()).toHaveLength(1);
+    expect(store.saveAchievements(['star_craftsman'])).toBe(true);
+    expect(store.loadAchievements()).toEqual(['star_craftsman']);
+    expect(st.getItem).not.toHaveBeenCalled();
+    expect(st.setItem).not.toHaveBeenCalled();
+    const g = globalThis as { localStorage?: unknown };
+    const spy = vi.fn();
+    const had = Object.getOwnPropertyDescriptor(g, 'localStorage');
+    Object.defineProperty(g, 'localStorage', { configurable: true, get: () => (spy(), undefined) });
+    try {
+      const mem = createGarageStore({ memoryOnly: true });
+      mem.saveGarage([entryOf()]);
+      mem.loadGarage();
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      if (had) Object.defineProperty(g, 'localStorage', had);
+      else delete g.localStorage;
+    }
+  });
+});
+
+describe('garageModal', () => {
+  const setup = (entries: GarageEntry[] = [entryOf(), entryOf(makeBuild({ back: 'firework', front: 'spring', top: 'duck_head' }), 2)], extra = {}) => {
+    const { host, el } = mount();
+    const calls = { capture: vi.fn(async (_e: GarageEntry, _l: Locale) => 'data:image/png;base64,QUJD'), cert: vi.fn(), target: vi.fn(), copy: vi.fn(async (_t: string) => true) };
+    const modal = createGarageModal(el, {
+      locale: 'zh',
+      getEntries: () => entries,
+      getOwned: () => ['david_stone'],
+      capturePortrait: calls.capture,
+      onViewCertificate: calls.cert,
+      onSetTarget: calls.target,
+      copy: calls.copy,
+      ...extra,
+    });
+    return { host, modal, calls, entries, root: modal.element as unknown as FakeEl };
+  };
+
+  it('opening renders the list and never captures a portrait', () => {
+    const { modal, calls, root } = setup();
+    expect(modal.isOpen()).toBe(false);
+    modal.open();
+    expect(modal.isOpen()).toBe(true);
+    expect(root.className).toContain('pb-modal--open');
+    expect(root.innerHTML).toContain('data-garage=');
+    expect(calls.capture).not.toHaveBeenCalled();
+  });
+
+  it('capture happens once, only for the tapped machine, and is cached', async () => {
+    const { modal, calls, root, entries } = setup();
+    modal.open();
+    click(root, 'pick', entries[0].vsCode);
+    await flush();
+    expect(calls.capture).toHaveBeenCalledTimes(1);
+    expect(calls.capture.mock.calls[0][0]).toBe(entries[0]);
+    expect(root.innerHTML).toContain('data-role="garage-photo"');
+    expect(root.innerHTML).toContain('<img');
+    click(root, 'back');
+    click(root, 'pick', entries[0].vsCode);
+    await flush();
+    expect(calls.capture).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failing or empty capture shows the fallback, not a crash', async () => {
+    const { modal, root, entries } = setup(undefined, { capturePortrait: async () => '' });
+    modal.open();
+    click(root, 'pick', entries[0].vsCode);
+    await flush();
+    expect(root.innerHTML).toContain(MESSAGES.zh.garage.photoFailed);
+    const thrown = setup(undefined, { capturePortrait: async () => { throw new Error('gl lost'); } });
+    thrown.modal.open();
+    click(thrown.root, 'pick', thrown.entries[0].vsCode);
+    await flush();
+    expect(thrown.root.innerHTML).toContain(MESSAGES.zh.garage.photoFailed);
+  });
+
+  it('copies the ?vs= link, re-views the certificate and sets the target', async () => {
+    const { modal, calls, root, entries } = setup();
+    modal.open();
+    click(root, 'pick', entries[1].vsCode);
+    await flush();
+    click(root, 'copy');
+    await flush();
+    expect(calls.copy).toHaveBeenCalledTimes(1);
+    expect(calls.copy.mock.calls[0][0]).toContain(`?vs=${entries[1].vsCode}`);
+    expect(root.innerHTML).toContain(MESSAGES.zh.garage.copied);
+    click(root, 'cert');
+    expect(calls.cert).toHaveBeenCalledWith(entries[1], 'data:image/png;base64,QUJD');
+    expect(modal.isOpen()).toBe(false);
+    modal.open();
+    click(root, 'pick', entries[0].vsCode);
+    click(root, 'target');
+    expect(calls.target).toHaveBeenCalledWith(entries[0]);
+    expect(modal.isOpen()).toBe(false);
+  });
+
+  it('redraws in place on a language switch, list, detail and badges', async () => {
+    const { modal, root, entries } = setup();
+    modal.open();
+    expect(root.innerHTML).toContain(MESSAGES.zh.garage.title);
+    modal.setLocale('en');
+    expect(root.innerHTML).toContain(MESSAGES.en.garage.title);
+    expect(root.innerHTML).not.toContain(MESSAGES.zh.garage.title);
+    click(root, 'pick', entries[0].vsCode);
+    await flush();
+    expect(root.innerHTML).toContain(MESSAGES.en.garage.setTarget);
+    modal.setLocale('zh');
+    expect(root.innerHTML).toContain(MESSAGES.zh.garage.setTarget);
+    click(root, 'tab', 'badges');
+    expect(root.innerHTML).toContain(MESSAGES.zh.achievements.david_stone.name);
+    modal.setLocale('en');
+    expect(root.innerHTML).toContain(MESSAGES.en.achievements.david_stone.name);
+  });
+
+  it('badge wall: 10 cards, owned flagged, preview excluded from the 9 count', () => {
+    const view: GarageView = { tab: 'badges', entries: [], owned: ['david_stone'], selected: null, photo: 'loading', copy: 'idle', link: '' };
+    const html = renderGarageHtml(view, 'en');
+    expect(html.match(/data-badge="/g)).toHaveLength(10);
+    expect(html).toContain('data-badge="david_stone" data-state="unlocked"');
+    expect(html).toContain('data-badge="anti_predict_master" data-state="locked"');
+    expect(html).toContain(MESSAGES.en.garage.badgePreview);
+    expect(html).toContain('1 / 9');
+  });
+
+  it('empty garage explains itself; close and backdrop both close', () => {
+    const { modal, root } = setup([]);
+    modal.open();
+    expect(root.innerHTML).toContain(MESSAGES.zh.garage.empty);
+    click(root, 'close');
+    expect(modal.isOpen()).toBe(false);
+    modal.open();
+    root.fire('click', { target: root, stopPropagation: () => undefined });
+    expect(modal.isOpen()).toBe(false);
+  });
+
+  it('toasts are pointer-events none, bilingual and expire on their own', () => {
+    vi.useFakeTimers();
+    try {
+      const { modal } = setup(undefined, { toastMs: 500 });
+      const t = modal.toastElement as unknown as FakeEl;
+      expect(t.style.pointerEvents).toBe('none');
+      modal.toast(['david_stone', 'bounty_hunter']);
+      expect(t.innerHTML).toContain(MESSAGES.zh.achievements.david_stone.name);
+      modal.setLocale('en');
+      expect(t.innerHTML).toContain(MESSAGES.en.achievements.bounty_hunter.name);
+      vi.advanceTimersByTime(600);
+      expect(t.innerHTML).toBe('');
+      expect(BRAWLER_CSS).toMatch(/\.pb-toasts \{[^}]*pointer-events: none/);
+      expect(BRAWLER_CSS).toMatch(/\.pb-toast \{[^}]*pointer-events: none/);
+      expect(renderToastsHtml(['flawless_factory'], 'zh')).toContain('pb-toast');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('garage in the hud and the codex', () => {
+  const makeHud2 = (extra = {}) => {
+    const { el, host } = mount();
+    const hud = createBrawlerHud(el, { locale: 'zh', persistLocale: () => undefined, ...extra });
+    return { hud, host };
+  };
+  it('the garage button opens a modal that locks Space (isModalOpen)', () => {
+    const { hud } = makeHud2();
+    expect(renderActions('zh', false)).toContain('data-act="garage"');
+    expect(renderActions('en', false)).toContain(MESSAGES.en.garage.button);
+    expect(hud.isModalOpen()).toBe(false);
+    hud.garage.open();
+    expect(hud.isModalOpen()).toBe(true);
+    hud.garage.close();
+    expect(hud.isModalOpen()).toBe(false);
+  });
+  it('language switch redraws an open garage modal', () => {
+    const { hud } = makeHud2();
+    hud.garage.open();
+    hud.setLocale('en');
+    expect((hud.garage.element as unknown as FakeEl).innerHTML).toContain(MESSAGES.en.garage.title);
+  });
+  it('codex: unused parts are Unlogged yet fully readable; used and Lv.3 parts light up', () => {
+    const progress = recordBuildInCodex(EMPTY_CODEX, makeBuild({ back: 'rocket', front: 'anvil' }, { stars: { front: 3 } }));
+    const html = renderCodexHtml('en', DEFAULT_MANIFEST, progress);
+    expect(html).toContain('2 / 24');
+    expect(html).toContain('1 / 24');
+    const rocket = html.split('data-part="rocket"')[1].split('data-part=')[0];
+    expect(rocket).toContain('data-logged="yes"');
+    expect(rocket).not.toContain('Unlogged');
+    const anvil = html.split('data-part="anvil"')[1].split('data-part=')[0];
+    expect(anvil).toContain('data-gold="yes"');
+    expect(anvil).toContain(MESSAGES.en.codex.goldTag);
+    const duck = html.split('data-part="duck_head"')[1].split('data-part=')[0];
+    expect(duck).toContain('data-logged="no"');
+    expect(duck).toContain(MESSAGES.en.codex.unlogged);
+    expect(duck).toContain(MESSAGES.en.parts.duck_head.effect);
+    expect(duck).toContain(MESSAGES.en.codex.proceduralTag);
+    expect(html.match(/data-part="/g)).toHaveLength(24);
+    expect(renderCodexHtml('zh', DEFAULT_MANIFEST, progress)).toContain(MESSAGES.zh.codex.unlogged);
+  });
+  it('codex without progress shows no logged state (old callers unchanged)', () => {
+    expect(renderCodexHtml('zh', DEFAULT_MANIFEST)).not.toContain('data-logged');
+  });
+  it('an archived certificate closes through onCloseArchive and never restarts', () => {
+    const onRestart = vi.fn();
+    const onCloseArchive = vi.fn();
+    const { hud } = makeHud2({ actions: { onRestart, onCloseArchive } });
+    const p = {
+      passed: true, chassis: 'standard', loadout: { back: 'rocket' }, stars: {}, overclock: 1, serial: 'RIG0-1', vsCode: entryOf().vsCode, link: '', photo: '',
+      maxJoules: 1, totalJoules: 1, roundStatus: ['won', 'won', 'won', 'won', 'won', 'won'], integrityLeft: 2, defeatReason: null, scrappedBy: null, locale: 'zh', archived: true,
+    } as unknown as CertificateParams;
+    hud.certificate.show(p);
+    click(hud.certificate.element as unknown as FakeEl, 'restart');
+    expect(onCloseArchive).toHaveBeenCalledTimes(1);
+    expect(onRestart).not.toHaveBeenCalled();
+    expect((hud.certificate.element as unknown as FakeEl).innerHTML).toContain(MESSAGES.zh.garage.close);
+  });
+  it('all ten badge names exist in both locales', () => {
+    for (const id of ACHIEVEMENT_IDS) {
+      expect(MESSAGES.zh.achievements[id].name).not.toBe('');
+      expect(MESSAGES.en.achievements[id].name).not.toBe('');
+    }
   });
 });

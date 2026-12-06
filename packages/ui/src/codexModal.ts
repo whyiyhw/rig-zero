@@ -7,6 +7,7 @@
  */
 
 import manifestJson from '../../assets/manifest.json';
+import { codexCounts, type CodexProgress } from '@core/achievements';
 import { CHASSIS_IDS, PART_IDS, SYNERGY_IDS } from '@core/clashTypes';
 import type { AssetEntry, ManifestV2 } from '@core/contracts';
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
@@ -38,15 +39,24 @@ function originMarkup(locale: Locale, entry: AssetEntry | undefined): string {
   );
 }
 
-export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST): string {
+export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST, progress?: CodexProgress): string {
   const M = MESSAGES[locale];
   const byId = new Map(manifest.assets.map((a) => [a.id, a] as const));
   const parts = PART_IDS.map((id) => {
     const spec = PART_SPECS[id];
     const text = M.parts[id];
+    const used = progress ? progress.usedPartIds.includes(id) : true;
+    const gold = progress ? progress.goldStarPartIds.includes(id) : false;
+    const state = progress ? ` data-logged="${used ? 'yes' : 'no'}"${gold ? ' data-gold="yes"' : ''}` : '';
+    const cls = `pb-entry${progress && !used ? ' pb-entry--unlogged' : ''}${gold ? ' pb-entry--gold' : ''}`;
+    const tag =
+      progress && (gold || !used)
+        ? `<span class="pb-origin ${gold ? 'pb-origin--gold' : 'pb-origin--unlogged'}">${esc(gold ? M.codex.goldTag : M.codex.unlogged)}</span>`
+        : '';
     return (
-      `<div class="pb-entry" data-part="${id}">` +
+      `<div class="${cls}" data-part="${id}"${state}>` +
       `<span class="pb-entry__name">${esc(text.name)}</span>` +
+      tag +
       `<span class="pb-note">${esc(M.rarity[spec.rarity])} · ${esc(M.family[spec.family])} · ${esc(M.slot[spec.slot])} · ${esc(M.synergy[spec.synergy].name)}</span>` +
       `<span>${esc(text.effect)}</span>` +
       `<span class="pb-note">${esc(M.star[2])}: ${esc(text.perk)}</span>` +
@@ -77,21 +87,25 @@ export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_M
       `</div>`
     );
   }).join('');
+  const counts = progress ? codexCounts(progress) : null;
+  const bar = counts
+    ? `<div class="pb-note" data-role="codex-progress">${esc(formatMessage(M.codex.progressUsed, { n: counts.used, total: counts.total }))} · ${esc(formatMessage(M.codex.progressGold, { n: counts.gold, total: counts.total }))}</div>`
+    : '';
   return (
-    `<div class="pb-section">${esc(M.codex.title)} · ${formatMessage('{n}', { n: PART_IDS.length })}</div><div class="pb-grid">${parts}</div>` +
+    `<div class="pb-section">${esc(M.codex.title)} · ${formatMessage('{n}', { n: PART_IDS.length })}</div>${bar}<div class="pb-grid">${parts}</div>` +
     `<div class="pb-section">${esc(M.codex.chassisTitle)}</div><div class="pb-grid">${chassis}</div>` +
     `<div class="pb-section">${esc(M.codex.synergyTitle)}</div><div class="pb-grid">${synergies}</div>`
   );
 }
 
-export function renderCodexHtml(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST): string {
+export function renderCodexHtml(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST, progress?: CodexProgress): string {
   const t = MESSAGES[locale].codex;
   return (
     `<div class="pb-modal__card" role="dialog" aria-modal="true" aria-label="${esc(t.title)}">` +
     `<div class="pb-modal__head"><div><div class="pb-modal__title">${esc(t.title)}</div><div class="pb-modal__sub">${esc(t.subtitle)}</div></div>` +
     `<button class="pb-btn" type="button" data-act="close">${esc(t.close)}</button></div>` +
     `<div class="pb-note">${esc(t.originNote)}</div>` +
-    renderCodexBody(locale, manifest) +
+    renderCodexBody(locale, manifest, progress) +
     `</div>`
   );
 }
@@ -108,6 +122,8 @@ export interface CodexOptions {
   readonly locale: Locale;
   readonly manifest?: ManifestV2;
   readonly onClose?: () => void;
+  /** Lighting progress; without it the codex shows no logged / unlogged state. */
+  readonly getProgress?: () => CodexProgress;
 }
 
 export function createCodexModal(parent: HostElement, options: CodexOptions): CodexModal {
@@ -121,7 +137,7 @@ export function createCodexModal(parent: HostElement, options: CodexOptions): Co
   const paint = (): void => {
     el.className = `pb-modal pb-modal--codex${open ? ' pb-modal--open' : ''}`;
     if (!open) return;
-    const html = renderCodexHtml(locale, manifest);
+    const html = renderCodexHtml(locale, manifest, options.getProgress?.());
     if (html !== lastHtml) {
       lastHtml = html;
       el.innerHTML = html;

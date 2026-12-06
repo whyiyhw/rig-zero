@@ -13,6 +13,8 @@ import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
 import { installedParts, ROUND_COUNT } from '@core/parts';
 import { createCertificateModal, type CertificateModal } from './certificateModal';
 import { createCodexModal, type CodexModal } from './codexModal';
+import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
+import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
 import { getLocale, setLocale as setSharedLocale } from './locale';
 import { actionOf, ensureStyles, esc, isTextFieldFocused, localeButtonLabel, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
@@ -26,6 +28,8 @@ export interface BrawlerHudActions {
   onChooseBounty?(mode: BountyMode): void;
   onRepairReshuffle?(): void;
   onRepairRetry?(): void;
+  /** Close button of a garage certificate re-view. */
+  onCloseArchive?(): void;
 }
 
 export interface BrawlerHudOptions {
@@ -35,6 +39,10 @@ export interface BrawlerHudOptions {
   readonly copy?: (text: string) => Promise<boolean | void>;
   /** Persist language choices (default: shared store with safe localStorage). */
   readonly persistLocale?: (locale: Locale) => void;
+  /** Garage / badge data and the on-demand actions behind its buttons. */
+  readonly garage?: GarageBindings;
+  /** UNIT CODEX lighting; absent = no logged / unlogged state. */
+  readonly getCodexProgress?: () => CodexProgress;
 }
 
 /** Build details the entry may pass along on `HudState` for the star pills; all optional. */
@@ -102,6 +110,7 @@ export function renderActions(locale: Locale, muted: boolean): string {
   return (
     `<button class="pb-btn" type="button" data-act="mute">${esc(muted ? M.hud.unmute : M.hud.mute)}</button>` +
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
+    `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
     `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
   );
 }
@@ -191,6 +200,7 @@ export interface BrawlerHud extends HudController {
   readonly element: HostElement;
   readonly codex: CodexModal;
   readonly certificate: CertificateModal;
+  readonly garage: GarageModal;
   getLocale(): Locale;
   dispose(): void;
 }
@@ -251,8 +261,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     el.innerHTML = markup;
   };
 
-  const codex = createCodexModal(root, { locale, manifest: options.manifest });
-  const certificate = createCertificateModal(root, { onRestart: () => actions.onRestart?.(), copy: options.copy });
+  const codex = createCodexModal(root, { locale, manifest: options.manifest, getProgress: options.getCodexProgress ?? (() => EMPTY_CODEX) });
+  const garage = createGarageModal(root, {
+    locale,
+    getEntries: () => [],
+    getOwned: () => [],
+    ...options.garage,
+  });
+  const certificate = createCertificateModal(root, { onRestart: () => actions.onRestart?.(), onClose: () => actions.onCloseArchive?.(), copy: options.copy });
 
   const paint = (): void => {
     const s = state;
@@ -294,6 +310,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const setLocale = (next: Locale): void => {
     locale = next;
     codex.setLocale(next);
+    garage.setLocale(next);
     certificate.setLocale(next);
     paint();
   };
@@ -321,6 +338,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         break;
       case 'codex':
         codex.open();
+        break;
+      case 'garage':
+        garage.open();
         break;
       case 'restart':
         actions.onRestart?.();
@@ -368,12 +388,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     element: root,
     codex,
     certificate,
+    garage,
     getLocale: () => locale,
     render(next) {
       state = next;
       if (next.locale !== locale) {
         locale = next.locale;
         codex.setLocale(locale);
+        garage.setLocale(locale);
         certificate.setLocale(locale);
       }
       paint();
@@ -400,13 +422,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       ticker.style.display = 'none';
       if (clearPops) pops.innerHTML = '';
     },
-    isModalOpen: () => codex.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
+    isModalOpen: () => codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();
       certificate.hide();
       codex.close();
+      garage.dispose();
       root.remove();
       codex.element.remove();
       certificate.element.remove();

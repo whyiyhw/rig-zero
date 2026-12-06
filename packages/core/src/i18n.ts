@@ -11,6 +11,7 @@
  *   trees and fails on the first key that exists in one language only.
  */
 
+import type { AchievementId } from './achievements';
 import type {
   ChassisId,
   GhostSource,
@@ -183,7 +184,44 @@ export interface ClashMessages {
     readonly rarityTitle: string;
     readonly synergyTitle: string;
     readonly chassisTitle: string;
+    readonly progressUsed: string;
+    readonly progressGold: string;
+    readonly unlogged: string;
+    readonly goldTag: string;
   };
+  readonly garage: {
+    readonly button: string;
+    readonly title: string;
+    readonly subtitle: string;
+    readonly tabGarage: string;
+    readonly tabBadges: string;
+    readonly empty: string;
+    readonly wallNote: string;
+    readonly slots: string;
+    readonly model: string;
+    readonly chassis: string;
+    readonly synergy: string;
+    readonly noSynergy: string;
+    readonly shield: string;
+    readonly savedAt: string;
+    readonly serial: string;
+    readonly photoLoading: string;
+    readonly photoFailed: string;
+    readonly viewCertificate: string;
+    readonly copyCode: string;
+    readonly copied: string;
+    readonly copyFailed: string;
+    readonly setTarget: string;
+    readonly setTargetNote: string;
+    readonly back: string;
+    readonly close: string;
+    readonly badgeProgress: string;
+    readonly badgeLocked: string;
+    readonly badgeUnlocked: string;
+    readonly badgePreview: string;
+    readonly toastTitle: string;
+  };
+  readonly achievements: Readonly<Record<AchievementId, { readonly name: string; readonly desc: string }>>;
   readonly certificate: {
     readonly factoryTitle: string;
     readonly scrapTitle: string;
@@ -527,6 +565,54 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       rarityTitle: '稀有度',
       synergyTitle: '羁绊',
       chassisTitle: '底盘',
+      progressUsed: '已入库 {n} / {total}',
+      progressGold: '镀金 Lv.3 {n} / {total}',
+      unlogged: '未入库',
+      goldTag: 'Lv.3 镀金',
+    },
+    garage: {
+      button: '车库',
+      title: '冠军车库',
+      subtitle: 'GARAGE · 质检勋章',
+      tabGarage: '车库',
+      tabBadges: '勋章',
+      empty: '车库还是空的。打通 6 轮拿到出厂证，整机会自动入库。',
+      wallNote: '最多保留最近 {n} 台，只存挑战码，不存截图。',
+      slots: '{n} / {total} 台',
+      model: '型号',
+      chassis: '底盘',
+      synergy: '主羁绊',
+      noSynergy: '无',
+      shield: '剩余完整性',
+      savedAt: '入库时间',
+      serial: '编号',
+      photoLoading: '定妆照拍摄中…',
+      photoFailed: '定妆照暂不可用',
+      viewCertificate: '重看出厂证',
+      copyCode: '复制挑战链接',
+      copied: '已复制',
+      copyFailed: '复制失败，请手动选择',
+      setTarget: '设为靶车自测',
+      setTargetNote: '会立刻重开一局，第 6 轮由这台车守关。',
+      back: '返回车库',
+      close: '关闭',
+      badgeProgress: '已解锁 {n} / {total}',
+      badgeLocked: '未解锁',
+      badgeUnlocked: '已解锁',
+      badgePreview: 'v0.2 预告',
+      toastTitle: '质检勋章解锁',
+    },
+    achievements: {
+      david_stone: { name: '大卫之石', desc: '己方总质量比对手轻 15 kg 以上，仍然反杀获胜。' },
+      supercritical_miracle: { name: '超临界奇迹', desc: '在超临界红区（2.05x 以上）发车获胜，且没有零件被震脱。' },
+      flawless_factory: { name: '零损出厂', desc: '2 格完整性一格没丢，一局通关 6 轮。' },
+      star_craftsman: { name: '金星工匠', desc: '单局合出任意一件 Lv.3 质变零件。' },
+      bounty_hunter: { name: '悬赏猎人', desc: '单局击败 2 个以上越级悬赏目标。' },
+      master_trickster: { name: '鬼手制霸', desc: '以「轻盈鬼手」羁绊激活 3 件零件，通关 6 轮。' },
+      master_juggernaut: { name: '压路机制霸', desc: '以「重装压路机」羁绊激活 3 件零件，通关 6 轮。' },
+      master_thermo: { name: '灾难制霸', desc: '以「热力学灾难」羁绊激活 3 件零件，通关 6 轮。' },
+      master_toybox: { name: '玩具箱制霸', desc: '以「荒诞玩具箱」羁绊激活 3 件零件，通关 6 轮。' },
+      anti_predict_master: { name: '反预判大师', desc: '击败 ⚡ JEV 宿敌。v0.2 上线后开放，不计入 9/9。' },
     },
     certificate: {
       factoryTitle: '出厂证',
@@ -880,6 +966,54 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       rarityTitle: 'Rarity',
       synergyTitle: 'Synergy',
       chassisTitle: 'Chassis',
+      progressUsed: 'Logged {n} / {total}',
+      progressGold: 'Gilded Lv.3 {n} / {total}',
+      unlogged: 'Unlogged',
+      goldTag: 'Lv.3 gilded',
+    },
+    garage: {
+      button: 'Garage',
+      title: 'Champion garage',
+      subtitle: 'GARAGE · QC BADGES',
+      tabGarage: 'Garage',
+      tabBadges: 'Badges',
+      empty: 'The garage is empty. Clear all 6 rounds for a Factory Release and the machine is filed here.',
+      wallNote: 'Keeps the latest {n} machines. Only the challenge code is stored, never a screenshot.',
+      slots: '{n} / {total} units',
+      model: 'Model',
+      chassis: 'Chassis',
+      synergy: 'Lead synergy',
+      noSynergy: 'None',
+      shield: 'Integrity left',
+      savedAt: 'Filed',
+      serial: 'Serial',
+      photoLoading: 'Taking the studio photo…',
+      photoFailed: 'Studio photo unavailable',
+      viewCertificate: 'View release certificate',
+      copyCode: 'Copy challenge link',
+      copied: 'Copied',
+      copyFailed: 'Copy failed, select it by hand',
+      setTarget: 'Set as target for self-test',
+      setTargetNote: 'Restarts the run right away; this machine guards round 6.',
+      back: 'Back to garage',
+      close: 'Close',
+      badgeProgress: 'Unlocked {n} / {total}',
+      badgeLocked: 'Locked',
+      badgeUnlocked: 'Unlocked',
+      badgePreview: 'v0.2 preview',
+      toastTitle: 'QC badge unlocked',
+    },
+    achievements: {
+      david_stone: { name: 'David Stone', desc: 'Win while your machine is at least 15 kg lighter than the opponent.' },
+      supercritical_miracle: { name: 'Supercritical Miracle', desc: 'Win a launch in the supercritical red zone (2.05x and up) without losing a single part to shake-off.' },
+      flawless_factory: { name: 'Flawless Factory', desc: 'Clear all 6 rounds without losing either integrity cell.' },
+      star_craftsman: { name: 'Star Craftsman', desc: 'Merge any part up to Lv.3 in a single run.' },
+      bounty_hunter: { name: 'Bounty Hunter', desc: 'Beat 2 or more over-level bounty targets in a single run.' },
+      master_trickster: { name: 'Trickster Master', desc: 'Clear 6 rounds with 3 Trickster synergy parts active.' },
+      master_juggernaut: { name: 'Juggernaut Master', desc: 'Clear 6 rounds with 3 Juggernaut synergy parts active.' },
+      master_thermo: { name: 'Thermo Master', desc: 'Clear 6 rounds with 3 Thermo synergy parts active.' },
+      master_toybox: { name: 'Toybox Master', desc: 'Clear 6 rounds with 3 Toybox synergy parts active.' },
+      anti_predict_master: { name: 'Anti-Predict Master', desc: 'Defeat the ⚡ JEV Nemesis. Opens with v0.2 and does not count toward 9/9.' },
     },
     certificate: {
       factoryTitle: 'FACTORY CERTIFICATE',

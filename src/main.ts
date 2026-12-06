@@ -31,6 +31,18 @@ import {
   INTEGRITY_CELLS,
   roundPlan,
   type AiTag,
+  type AchievementId,
+  type ClashRecord,
+  type CodexProgress,
+  type GarageEntry,
+  type RoundStatus,
+  type RunSummary,
+  addToGarage,
+  isJevNemesisTag,
+  makeGarageEntry,
+  massOfBuild,
+  recordBuildInCodex,
+  settleAchievements,
   type BuildView,
   type CertificateParams,
   type ChassisId,
@@ -52,6 +64,7 @@ import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
 import { createBrawlerHud } from '@ui/brawlerHud';
 import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
+import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
 
 /** Strictly read-only bridge mounted only under `?test=1` (AGENTS.md hard line 3): no method may mutate state. */
@@ -63,6 +76,10 @@ export interface Rig0TestBridge {
   isPortrait(): boolean;
   isModalOpen(): boolean;
   getReadyAssets(): ClashSceneHandle['readyAssets'];
+  /** Read-only snapshots of the cross-run collections (copies; nothing here can write). */
+  getGarage(): readonly GarageEntry[];
+  getAchievements(): readonly AchievementId[];
+  getCodex(): CodexProgress;
 }
 
 export interface Rig0TestState {
@@ -137,7 +154,22 @@ function bootstrap(): void {
   const loader = createAssetLoader();
   void loader.preloadReady();
 
-  let draft: DraftState = createDraft(baseSeed(), { vs: q.vs });
+  // ---- cross-run collections (v0.1.5): in-memory under ?test=1, never real storage there ----
+  const store = createGarageStore({ memoryOnly: q.testMode });
+  let garage: readonly GarageEntry[] = store.loadGarage();
+  let codexProgress: CodexProgress = store.loadCodex();
+  let owned: readonly AchievementId[] = store.loadAchievements();
+  /** The machine waiting in round 6; `?vs=` at boot, or a garage machine set as target. */
+  let vsMachine: MachineBuild | null = q.vs;
+  let vsCodeLabel: string | null = q.vsCode;
+  let archivedCert: CertificateParams | null = null;
+  let runClashes: ClashRecord[] = [];
+  let reachedLv3 = false;
+  let defeatedJev = false;
+  let playerShakeoffs = 0;
+  let settled = false;
+
+  let draft: DraftState = createDraft(baseSeed(), { vs: vsMachine });
   let uiPhase: Phase = 'build';
   let banner: HudState['banner'] = null;
   let muted = false;
@@ -259,13 +291,13 @@ function bootstrap(): void {
       integrity: d.integrity,
       integrityMax: INTEGRITY_CELLS,
       muted,
-      vsLabel: q.vsCode,
+      vsLabel: vsCodeLabel,
       opponent: d.target.kind === 'ghost' ? d.target.name : null,
       intel: intelNow(),
       bountyChosen: d.bounty === 'bounty',
       synergies: activeSynergies(synergyOf(d.build)),
       banner,
-      certificate,
+      certificate: certificate ?? archivedCert,
       hint: hintFor(),
       consoleHeight: scene.getConsoleHeight(),
       locale,
@@ -351,6 +383,42 @@ function bootstrap(): void {
 
   const handleName = (): string => `UNIT_${(draft.seed % 10000).toString().padStart(4, '0')}`;
 
+  // ---- run settlement: garage, codex lighting and QC badges ------------------------
+  const settleRun = (final: DraftState): void => {
+    if (settled) return;
+    settled = true;
+    const factory = final.outcome === 'factory';
+    const summary: RunSummary = {
+      outcome: factory ? 'factory' : 'scrap',
+      integrityLeft: final.integrity,
+      finalBuild: final.build,
+      bountiesWon: final.bountiesWon,
+      reachedLv3,
+      clashes: runClashes.slice(),
+      defeatedJevNemesis: defeatedJev,
+    };
+    const settledBadges = settleAchievements(owned, summary);
+    owned = settledBadges.owned;
+    store.saveAchievements(owned);
+    if (factory) {
+      const entry = makeGarageEntry({
+        build: final.build,
+        shield: final.integrity,
+        at: Date.now(),
+        maxJoules,
+        totalJoules,
+        serial: serialOf(),
+        rounds: final.roundStatus.map((st) => (st === 'avenged' ? 'a' : 'w')).join(''),
+      });
+      if (entry) {
+        garage = addToGarage(garage, entry);
+        store.saveGarage(garage);
+      }
+    }
+    hud.garage.refresh();
+    if (settledBadges.fresh.length > 0) hud.garage.toast(settledBadges.fresh);
+  };
+
   // ---- clash lifecycle -----------------------------------------------------------
   const finishClash = (result: ClashResult, seconds: number, token: number): void => {
     if (token === 0 || token !== clashToken || uiPhase !== 'clash') return;
@@ -364,9 +432,21 @@ function bootstrap(): void {
     const resolved = resolveClash(before, result, seconds, clashSeed);
     const M = MESSAGES[localeStore.get()];
     const won = result.winner === 'player';
+    runClashes.push({
+      round: before.round,
+      won,
+      playerMass: massOfBuild(before.build),
+      enemyMass: fought.kind === 'ghost' ? massOfBuild(fought.build) : null,
+      overclock: before.build.overclock,
+      shakeoffs: playerShakeoffs,
+    });
+    if (won && fought.kind === 'ghost' && isJevNemesisTag(aiTagOf(before))) defeatedJev = true;
     draft = resolved;
     uiPhase = 'roundEnd';
-    if (resolved.phase === 'done') scrappedBy = !won && fought.kind === 'ghost' ? fought.name : null;
+    if (resolved.phase === 'done') {
+      scrappedBy = !won && fought.kind === 'ghost' ? fought.name : null;
+      settleRun(resolved);
+    }
     if (won) {
       banner = { kind: 'clear', text: resolved.phase === 'done' ? M.banner.finalClear : M.banner.clear };
       if (before.round >= 2 && before.round < ROUND_COUNT) {
@@ -396,6 +476,10 @@ function bootstrap(): void {
     const d = withGhost(draft);
     draft = d;
     launchedThisRound = true;
+    playerShakeoffs = 0;
+    codexProgress = recordBuildInCodex(codexProgress, d.build);
+    store.saveCodex(codexProgress);
+    if (Object.values(d.build.stars).some((lv) => lv === 3)) reachedLv3 = true;
     clashSeed = q.testMode ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0 : randomSeed();
     liveToken = ++clashToken;
     uiPhase = 'clash';
@@ -451,6 +535,7 @@ function bootstrap(): void {
         synth.roar(level, pitch);
       },
       onClashEvent(ev, _side, screen) {
+        if (ev.type === 'shakeoff' && ev.car === 'player') playerShakeoffs++;
         if (ev.type === 'hit' && ev.joules > 0) {
           const M = MESSAGES[localeStore.get()];
           hud.popup(`${Math.round(ev.joules)} ${M.units.joules}`, screen.x, screen.y, ev.crit ? 'crit' : 'joule');
@@ -477,7 +562,13 @@ function bootstrap(): void {
     hud.hideTicker(true);
     ghostByRound.clear();
     pendingGhost.clear();
-    draft = createDraft(baseSeed(), { vs: q.vs });
+    draft = createDraft(baseSeed(), { vs: vsMachine });
+    archivedCert = null;
+    runClashes = [];
+    reachedLv3 = false;
+    defeatedJev = false;
+    playerShakeoffs = 0;
+    settled = false;
     uiPhase = 'build';
     banner = null;
     certificate = null;
@@ -491,7 +582,62 @@ function bootstrap(): void {
   const hud = createBrawlerHud(hudRoot, {
     locale: localeStore.get(),
     persistLocale: (l) => localeStore.set(l),
+    getCodexProgress: () => codexProgress,
+    garage: {
+      getEntries: () => garage,
+      getOwned: () => owned,
+      // One machine, only when the player taps it; never a batch render.
+      async capturePortrait(entry, locale) {
+        const decoded = decodeVsCode(entry.vsCode);
+        if (!decoded) return '';
+        await Promise.race([loader.preloadReady(), timeout(1500)]);
+        return scene.capturePortrait({ loadout: decoded.build.loadout, chassis: decoded.build.chassis, stars: decoded.build.stars, locale });
+      },
+      onViewCertificate(entry, photo) {
+        const decoded = decodeVsCode(entry.vsCode);
+        if (!decoded) return;
+        const roundStatus: RoundStatus[] = Array.from({ length: ROUND_COUNT }, (_, i) => (entry.rounds[i] === 'a' ? 'avenged' : 'won'));
+        archivedCert = {
+          passed: true,
+          chassis: decoded.build.chassis,
+          loadout: decoded.build.loadout,
+          stars: decoded.build.stars,
+          overclock: decoded.build.overclock,
+          serial: entry.serial || `RIG0-${entry.vsCode.slice(-6)}`,
+          vsCode: entry.vsCode,
+          link: challengeLink(window.location.origin, window.location.pathname, entry.vsCode),
+          photo,
+          maxJoules: entry.maxJoules,
+          totalJoules: entry.totalJoules,
+          roundStatus,
+          integrityLeft: entry.shield,
+          defeatReason: null,
+          scrappedBy: null,
+          locale: localeStore.get(),
+          archived: true,
+        };
+        render();
+      },
+      onSetTarget(entry) {
+        const decoded = decodeVsCode(entry.vsCode);
+        if (!decoded || !isLegalBuildForRound(decoded, ROUND_COUNT)) return;
+        vsMachine = decoded.build;
+        vsCodeLabel = entry.vsCode;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('vs', entry.vsCode);
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+        } catch {
+          /* the address bar is a nicety; the run restarts either way */
+        }
+        restart();
+      },
+    },
     actions: {
+      onCloseArchive() {
+        archivedCert = null;
+        render();
+      },
       onToggleMute() {
         muted = !muted;
         synth.setMuted(muted);
@@ -555,7 +701,7 @@ function bootstrap(): void {
     outcome: draft.outcome,
     locale: localeStore.get(),
     seed: draft.seed,
-    vs: q.vsCode,
+    vs: vsCodeLabel,
     certificate: certificate !== null,
     assets: scene.readyAssets,
   });
@@ -569,6 +715,9 @@ function bootstrap(): void {
       isPortrait: () => scene.isPortrait(),
       isModalOpen: () => hud.isModalOpen(),
       getReadyAssets: () => scene.readyAssets,
+      getGarage: () => garage.slice(),
+      getAchievements: () => owned.slice(),
+      getCodex: () => ({ v: 1, usedPartIds: codexProgress.usedPartIds.slice(), goldStarPartIds: codexProgress.goldStarPartIds.slice() }),
     };
   }
 
