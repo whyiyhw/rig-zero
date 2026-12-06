@@ -4,6 +4,10 @@
 
 （空）
 
+## 已上线 v0.2.1 · 2026-12-06（部署提交 adac854）
+
+- c_qilulf：Jev 异步预算 + 分桶缓存（后台 waitUntil，默认 minimax/minimax-m3.1-flash），线上 source=jev 已实测命中
+
 ## 已上线 v0.2 · 2026-12-06（部署提交 a62173b）
 
 - c_xhxcpu：Batch 4A CF Pages Functions + KV 异步幽灵池（/api/ghosts）+ 可选 Jev AI（OpenRouter；同步预算下暂不可用，异步化见后续卡）
