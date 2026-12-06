@@ -49,7 +49,7 @@ function bootstrap(): void {
     },
     onToggleMute: () => {
       muted = !muted;
-      rigScene.setMuted(muted);
+      synth.setMuted(muted);
       renderHud();
     },
   });
@@ -99,6 +99,28 @@ function bootstrap(): void {
         estimate = est;
         renderHud();
       },
+      onAudioEvent(ev) {
+        switch (ev.type) {
+          case 'unlock':
+            synth.unlock();
+            break;
+          case 'snap':
+            synth.playSnap();
+            break;
+          case 'detach':
+            synth.playDetach();
+            break;
+          case 'lever_pull':
+            synth.playLeverPull();
+            break;
+          case 'reel_tick':
+            synth.playReelTick(ev.reelIndex);
+            break;
+          case 'reel_stop':
+            synth.playReelStop(ev.reelIndex, ev.isZero);
+            break;
+        }
+      },
       onSpinComplete(result) {
         lastResult = result;
         spinsLeft = Math.max(0, spinsLeft - 1);
@@ -116,7 +138,6 @@ function bootstrap(): void {
         renderHud();
       },
     },
-    synth,
     testMode,
   );
 

@@ -8,11 +8,18 @@ import {
   type ProbabilityEstimate,
   type SpinResult,
 } from '@core/types';
-import { IndustrialSynth } from '@audio/synth';
 import { createDragSnapController, type DragSnapController } from './dragSnap';
 import { buildMachineGreybox, type MachineRig } from './machineGreybox';
 import type { ProbWorkerResponse } from './probWorker';
 import { PALETTE, updateOutlineResolution } from './toonOutline';
+
+export type SceneAudioEvent =
+  | { readonly type: 'unlock' }
+  | { readonly type: 'snap' }
+  | { readonly type: 'detach' }
+  | { readonly type: 'lever_pull' }
+  | { readonly type: 'reel_tick'; readonly reelIndex: number }
+  | { readonly type: 'reel_stop'; readonly reelIndex: number; readonly isZero: boolean };
 
 export interface SceneCallbacks {
   getLevel(): LevelSpec;
@@ -20,6 +27,7 @@ export interface SceneCallbacks {
   onPlacementChanged(next: PlacementMap): void;
   onSpinComplete(result: SpinResult): void;
   onProbUpdate(estimate: ProbabilityEstimate): void;
+  onAudioEvent(event: SceneAudioEvent): void;
   canSpin(): boolean;
   consumeSpinSeed(): number;
 }
@@ -42,7 +50,6 @@ export interface RigSceneHandle {
   requestProbEstimate(): void;
   syncPlacement(placement: PlacementMap): void;
   flashWin(): void;
-  setMuted(muted: boolean): void;
   getTestBridge(): RigTestBridge;
   dispose(): void;
 }
@@ -50,7 +57,6 @@ export interface RigSceneHandle {
 export function createRigScene(
   canvas: HTMLCanvasElement,
   callbacks: SceneCallbacks,
-  synth: IndustrialSynth,
   testMode: boolean,
 ): RigSceneHandle {
   const renderer = new THREE.WebGLRenderer({
@@ -155,8 +161,8 @@ export function createRigScene(
 
   const triggerPull = (): void => {
     if (activeSpin || !callbacks.canSpin()) return;
-    synth.unlock();
-    synth.playLeverPull();
+    callbacks.onAudioEvent({ type: 'unlock' });
+    callbacks.onAudioEvent({ type: 'lever_pull' });
 
     const seed = callbacks.consumeSpinSeed();
     const result = runSpin(callbacks.getLevel(), callbacks.getPlacement(), seed, true);
@@ -174,10 +180,9 @@ export function createRigScene(
     getPlacement: () => callbacks.getPlacement(),
     getMaxPerSide: () => callbacks.getLevel().maxPerSide,
     isBusy: () => activeSpin !== null,
-    onUserGesture: () => synth.unlock(),
+    onUserGesture: () => callbacks.onAudioEvent({ type: 'unlock' }),
     onPlacementChanged(next, eventKind) {
-      if (eventKind === 'snap') synth.playSnap();
-      else synth.playDetach();
+      callbacks.onAudioEvent({ type: eventKind });
       callbacks.onPlacementChanged(next);
       requestProbEstimate();
     },
@@ -247,11 +252,15 @@ export function createRigScene(
           anyMoving = true;
           if (approxSlot !== activeSpin.lastTickSlot[r]) {
             activeSpin.lastTickSlot[r] = approxSlot;
-            synth.playReelTick(r);
+            callbacks.onAudioEvent({ type: 'reel_tick', reelIndex: r });
           }
         } else if (!activeSpin.stopped[r]) {
           activeSpin.stopped[r] = true;
-          synth.playReelStop(r, activeSpin.result.slots[r] === TARGET_SLOT);
+          callbacks.onAudioEvent({
+            type: 'reel_stop',
+            reelIndex: r,
+            isZero: activeSpin.result.slots[r] === TARGET_SLOT,
+          });
         }
       }
 
@@ -311,9 +320,6 @@ export function createRigScene(
           rig.probScreens[r].update(lastEstimate.reelDist[r], true);
         }
       }
-    },
-    setMuted(muted) {
-      synth.setMuted(muted);
     },
     getTestBridge(): RigTestBridge {
       return {

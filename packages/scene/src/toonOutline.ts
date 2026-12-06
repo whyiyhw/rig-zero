@@ -139,6 +139,7 @@ export function createOutlinedMesh(
   const outline = new THREE.Mesh(geometry, createOutlineMaterial(thicknessPx));
   outline.name = '__outline';
   outline.renderOrder = -1;
+  outline.raycast = () => {};
   mesh.add(outline);
   return mesh;
 }

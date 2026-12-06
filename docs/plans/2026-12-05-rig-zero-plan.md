@@ -81,7 +81,7 @@
 
 1. **角度坐标系与 8 格精确环形排布**：
    - `θ = 0` 定义为**正前方观测窗中心线**；每根滚轮均布 `N = 8` 格（每格 `45°`，槽中心 `φ_k = k·π/4`，`k ∈ {0..7}`）：
-     - `k = 0`：**主目标标靶**（暂定 `7` 或待拍板 `0`，高磁导核心 `μ_mag = 1.0`，也是默认校准目标）；
+     - `k = 0`：**主目标标靶**（已拍板 **`0` 归零校准标靶 ZERO LOCK**，高磁导核心 `μ_mag = 1.0`）；
      - `k = 2, 6`：**次级铁质齿轮**（低磁导干扰槽 `μ_mag = 0.25`，与主目标呈 4:1 磁响应差——单磁铁即可把主目标显著拉出波峰，同时保留次级尖峰供 `repulsor_block` 进一步提纯）；
      - `k = 1, 3, 4, 5, 7`：**普通/干扰槽**（`μ_mag = 0`，其中 `k = 4` 为对面重干扰叉号，受 `repulsor_block` 强排斥）。
 2. **力矩方程与停机硬保护**：
@@ -188,52 +188,52 @@
 
 #### 步骤 1：仓库骨架、依赖锁定与无人值守合并闸
 - `docs/plans/2026-12-05-rig-zero-plan.md`
-  - [ ] 评审收敛后写入批准记录与第 3 关摘要
+  - [x] 评审收敛后写入批准记录与第 3 关摘要
 - `.gitignore`
-  - [ ] 忽略 `node_modules/`、`dist/`、`.butler-commit.md`、`.butler-verify.md`、`.butler-persona.md`、`test-results/`、`playwright-report/`
-- `AGENTS.md`
-  - [ ] 定义目录所有权、worktree 依赖口径、`?test=1&seed=N` 契约、去博彩红线与自检命令
+  - [x] 忽略 `node_modules/`、`dist/`、`.butler-commit.md`、`.butler-verify.md`、`.butler-persona.md`、`test-results/`、`playwright-report/`
+- `AGENTS.md` / `README.md`
+  - [x] 定义目录所有权、worktree 依赖口径、`?test=1&seed=N` 契约、去博彩红线与自检命令
 - `scripts/run-gate.sh`
-  - [ ] 自动加载 `$HOME/.nvm` 节点 PATH；校验 `package-lock.json` sha256 与 `node_modules/.lock-hash`（缺或漂移时执行 `npm ci --prefer-offline`）；分发 `typecheck` / `test` / `balance` / `build-budget`
+  - [x] 自动加载 `$HOME/.nvm` 节点 PATH；校验 `package-lock.json` sha256 与 `node_modules/.lock-hash`（缺或漂移时执行 `npm ci --prefer-offline`）；分发 `typecheck` / `test` / `balance` / `build-budget`
 - `.butler/merge-gates.json`
-  - [ ] 声明合并闸：`typecheck`、`test`、`build-budget`（均走 `bash scripts/run-gate.sh ...`）
+  - [x] 声明合并闸：`typecheck`、`test`、`build-budget`（均走 `bash scripts/run-gate.sh ...`）
 - `scripts/check-budget.mjs`
-  - [ ] 校验产包首屏 JS ≤ 500KB gzip、`manifest.json` 中 `preload` GLB ≤ 1.5MB、总 GLB ≤ 3MB、运行态目录零博彩词（精确正则）与零外网 CDN
+  - [x] 校验产包首屏 JS ≤ 500KB gzip、`manifest.json` 中 `preload` GLB ≤ 1.5MB、总 GLB ≤ 3MB、运行态目录零博彩词（精确正则）与零外网 CDN
 - `package.json` / `package-lock.json` / `tsconfig.json` / `vite.config.ts` / `index.html` / `src/main.ts`
-  - [ ] 一次性锁定 Vite、TypeScript、Three.js、Vitest、Playwright、meshopt/gltf-transform 依赖与 `packages/*` 路径别名
+  - [x] 一次性锁定 Vite、TypeScript、Three.js、Vitest、Playwright、meshopt/gltf-transform 依赖与 `packages/*` 路径别名；提前搭建 `packages/assets/{manifest.json,scripts/optimize.mjs,src/placeholders.ts}`、`packages/audio/src/synth.ts`、`packages/ui/src/hud.ts` 骨架
 - **完成标志**：`env -i HOME="$HOME" PATH="/usr/bin:/bin:/opt/homebrew/bin" bash scripts/run-gate.sh typecheck` 与 `test`、`build-budget` 全绿
 - **依赖**：无
 
 #### 步骤 2：极简灰盒闭环 + 双探针（先验好玩度与技术底线）
 - `packages/core/src/rng.ts`
-  - [ ] 实现 Mulberry32 Seeded PRNG
+  - [x] 实现 Mulberry32 Seeded PRNG
 - `packages/core/src/types.ts`
-  - [ ] 一次性定型完整版锚点拓扑、8 格符号表、`RigModifier` 接口、5 关/反制/肉鸽三选一事件数据结构
+  - [x] 一次性定型完整版锚点拓扑、8 格符号表、`RigModifier` 接口、5 关/反制/肉鸽三选一事件数据结构
 - `packages/core/src/torque.ts`
-  - [ ] 实现 Symplectic Euler 1D 积分器、256 格静态力矩 LUT、`MAX_TICKS=600` 停机护栏与同步/逐列耦合规则
+  - [x] 实现 Symplectic Euler 1D 积分器、256 格静态力矩 LUT、`MAX_TICKS=600` 停机护栏与同步/逐列耦合规则
 - `packages/core/src/modifiers.ts`
-  - [ ] 实现 2 个初始模块：`wedge_yellow`（软漏斗减速带）与 `magnet_orange`（主目标 `μ=1.0` / 铁齿轮 `μ=0.25`）
+  - [x] 实现 2 个初始模块：`wedge_yellow`（软漏斗减速带）与 `magnet_orange`（主目标 `μ=1.0` / 铁齿轮 `μ=0.25`）
 - `packages/core/src/sim.ts`
-  - [ ] 实现纯 TS `runSpin` 与 `estimateProbabilities`（256 格 LUT + 512 次分层采样，零 WebWorker/DOM 依赖）
+  - [x] 实现纯 TS `runSpin` 与 `estimateProbabilities`（256 格 LUT + 512 次分层采样，零 WebWorker/DOM 依赖）
 - `packages/core/src/levels.ts`
-  - [ ] 配置 L1（双目标引导，限 5 杆，按引导 ≥95%）与 L2（双目标×2 或三连×1，限 4 杆）
+  - [x] 配置 L1（双目标引导，限 5 杆，按引导 ≥95%）与 L2（双目标×2 或三连×1，限 4 杆）
 - `packages/core/src/__tests__/torque.test.ts`
-  - [ ] 单测：同种子零偏差、`MAX_TICKS` 零触顶、纯函数 `estimateProbabilities` 与 `runSpin`（LUT 核 10,000 次）TVD < 0.03、磁铁/楔子方向性、L1 按引导 5 杆 ≥95%、非违禁单件单轮命中率 ≤ 55%
+  - [x] 单测：同种子零偏差、`MAX_TICKS` 零触顶、纯函数 `estimateProbabilities` 与 `runSpin`（LUT 核 10,000 次）TVD < 0.03、磁铁/楔子方向性、L1 按引导 5 杆 ≥95%、非违禁单件单轮命中率 ≤ 55%
 - `packages/scene/src/probWorker.ts`
-  - [ ] 浏览器侧 Web Worker 异步封装 `packages/core/src/sim.ts`（latest-only 去抖，单次预览 < 8ms）
-- `packages/scene/src/ledCanvas.ts`
-  - [ ] 实现 `256×128` 圆点阵列 LED 滚轮与概率柱状图 `CanvasTexture`（脏标记刷新）
+  - [x] 浏览器侧 Web Worker 异步封装 `packages/core/src/sim.ts`（latest-only 去抖，单次预览 < 8ms）
+- `packages/scene/src/toonOutline.ts` / `packages/scene/src/ledCanvas.ts`
+  - [x] 实现风格 4 哑光 Toon+平滑法线描边管线（描边禁射线检测）与 `256×128` 圆点阵列 LED 滚轮/概率柱状图 `CanvasTexture`（脏标记刷新）
 - `packages/scene/src/machineGreybox.ts`
-  - [ ] 实现精准内框架白盒三滚轮机台（风格 4 色板、红球拉杆、侧窗占位齿轮、全量锚点高亮）
+  - [x] 实现精准内框架白盒三滚轮机台（风格 4 色板、红球拉杆、侧窗占位齿轮、全量锚点高亮）
 - `packages/scene/src/dragSnap.ts`
-  - [ ] 实现 **Pointer Events（`pointerdown/move/up` + `setPointerCapture` + `touch-action: none`）** 拖拽吸附，固定相机无 `OrbitControls`
+  - [x] 实现 **Pointer Events（`pointerdown/move/up` + `setPointerCapture` + `touch-action: none`）** 拖拽吸附，固定相机无 `OrbitControls`
 - `packages/scene/src/scene.ts` + `src/main.ts`
-  - [ ] 串联核心、Worker 概率屏与灰盒场景；在 `?test=1` 暴露只读 `window.__RIG0_TEST__.getScreenPoints()`
-- **双前置探针（步骤 2 末顺手验证，不留到第 2/3 批爆雷）**：
-  - 探针 A（Tripo 着色探针）：用刚注册的 Tripo 账号试生 1 个工业磁铁 GLB，走通 `optimize.mjs -> MeshToonMaterial(NearestFilter) + aSmoothNormal Outline` 实机渲染，确认无非水密破面；
-  - 探针 B（托管探针）：把灰盒版直接推到目标托管平台（Cloudflare Pages），实测国内外加载速度与 iframe 音频解锁。
+  - [x] 串联核心、Worker 概率屏与灰盒场景；在 `?test=1` 暴露只读 `window.__RIG0_TEST__.getScreenPoints()`；通过事件回调桥接 `packages/audio/src/synth.ts`（零跨包耦合）
+- **双前置探针（待跑）**：
+  - [ ] 探针 A（Tripo 着色探针）：用刚注册的 Tripo 账号试生 1 个工业磁铁 GLB，走通 `optimize.mjs -> MeshToonMaterial(NearestFilter) + aSmoothNormal Outline` 实机渲染，确认无非水密破面；
+  - [ ] 探针 B（托管探针）：把灰盒版直接推到目标托管平台（Cloudflare Pages），实测国内外加载速度与 iframe 音频解锁。
 - **完成标志**：快速单测全绿；本机与线上灰盒可拖黄楔/橙磁铁看点阵实时变绿、拉杆通关 L1→L2
-- **🛑 人工止损闸（第 1 批收尾）**：用户亲自试玩 10 分钟灰盒，确认核心循环上头后再批第 2 批。
+- **🛑 人工止损闸（第 1 批收尾｜待用户试玩）**：用户亲自试玩 10 分钟灰盒，确认核心循环上头后再批第 2 批。
 
 ### 第 2 批：Tripo 资产入库 + butler 多仓并行量产（8–10 天｜按 WIP=2 排期｜另批）
 - **步骤 3（资产与契约冻结，约 2–3 天）**：
@@ -259,8 +259,6 @@
 
 ---
 
-## 8. 待拍板决策点
-1. **核心目标符号选择（红队强烈建议讨论）**：
-   - **选项 A（倾向）**：把三滚轮目标符号从 `7-7-7` 升级为高对比度工业校准标靶 **`0-0-0`（归零校准 / ZERO LOCK）**——既保留三连对齐 5 秒看懂的爽感，又把 `RIG-0` / `UNIT-00` / `Chapter Zero` 主题三位一体，从视觉根源切断博彩联想；
-   - **选项 B**：保留 **`7-7-7`**（视觉钩子更熟悉，依靠哑光玩具风 + 红队质检语境去博彩）。
-2. **线上托管平台**：倾向 **Cloudflare Pages**（第 1 批步骤 2 末直接跑探针验国内访问与 iframe 兼容），备选 itch.io（参赛曝光好但需测国内速度）——也可两者双发。
+## 8. 决策记录（已拍板）
+1. **核心目标符号（2026-12-05 已拍板）**：采用选项 A —— 高对比度工业校准标靶 **`0-0-0`（归零校准 / ZERO LOCK）**。
+2. **线上托管探针平台（2026-12-05 已拍板）**：采用 **Cloudflare Pages**（第 1 批末探针 B 实测国内外访问与 iframe 音频解锁）。

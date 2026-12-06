@@ -63,6 +63,10 @@ case "${gate}" in
     npm run test
     ;;
   balance)
+    if [ ! -f "${ROOT}/packages/core/src/__tests__/balance.balance.test.ts" ]; then
+      echo "[run-gate] SKIP: balance suite activates in Batch 2 (packages/core/src/__tests__/balance.balance.test.ts not yet created)." >&2
+      exit 0
+    fi
     npm run test:balance
     ;;
   build-budget)

@@ -353,13 +353,14 @@ export function buildMachineGreybox(): MachineRig {
   trayGroup.add(trayRim);
 
   // Two starter draggable modules on tray
-  const wedgeGroup = createModulePlaceholder('wedge_yellow');
+  const placeholderFactory = { createOutlinedMesh, palette: PALETTE };
+  const wedgeGroup = createModulePlaceholder('wedge_yellow', placeholderFactory);
   const wedgeTrayPos = new THREE.Vector3(3.55, 0.15, 1.25);
   wedgeGroup.position.copy(wedgeTrayPos);
   wedgeGroup.rotation.set(0, -0.25, 0);
   root.add(wedgeGroup);
 
-  const magGroup = createModulePlaceholder('magnet_orange');
+  const magGroup = createModulePlaceholder('magnet_orange', placeholderFactory);
   const magTrayPos = new THREE.Vector3(3.55, 0.15, 0.18);
   magGroup.position.copy(magTrayPos);
   magGroup.rotation.set(0, -0.35, 0);
