@@ -59,10 +59,12 @@ function normalizeGeometry(doc, entry) {
       : (min[1] + max[1]) * 0.5;
   const cz = (min[2] + max[2]) * 0.5;
 
+  const scaled = new Set();
   for (const mesh of root.listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       const pos = prim.getAttribute('POSITION');
-      if (!pos) continue;
+      if (!pos || scaled.has(pos)) continue;
+      scaled.add(pos);
       const v = [0, 0, 0];
       for (let i = 0; i < pos.getCount(); i++) {
         pos.getElement(i, v);
@@ -142,11 +144,11 @@ async function main() {
     processed++;
   }
 
-  fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
   if (failures.length > 0) {
     console.error(`[optimize] BUDGET ERROR:\n${failures.join('\n')}`);
     process.exit(1);
   }
+  fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`[optimize] done, processed ${processed} raw GLB(s).`);
 }
 
