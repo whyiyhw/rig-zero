@@ -119,11 +119,32 @@ const DESK_Y = -0.35;
 
 /** Part anchor positions in chassis-local space (+x = nose) */
 export const SLOT_OFFSETS: Readonly<Record<SlotId, readonly [number, number]>> = {
-  front: [0.74, 0.42],
-  top: [-0.28, 0.86],
-  back: [-0.78, 0.5],
-  core: [0.24, 0.86],
+  front: [0.74, 0.46],
+  top: [-0.26, 0.86],
+  back: [-0.8, 0.5],
+  core: [0.26, 0.86],
 };
+
+export interface WallBlockLayout {
+  readonly id: number;
+  readonly col: number;
+  readonly row: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Static grid of the 18 dummy blocks; column 0 is the face the player hits first. */
+export function wallLayout(): readonly WallBlockLayout[] {
+  const out: WallBlockLayout[] = [];
+  let id = 0;
+  for (let col = 0; col < WALL_COLUMNS; col++) {
+    for (let row = 0; row < WALL_ROWS; row++) {
+      out.push({ id, col, row, x: WALL_X0 + col * WALL_COL_GAP, y: BLOCK_H / 2 + row * BLOCK_H });
+      id++;
+    }
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // Deterministic PRNG (Mulberry32)
@@ -521,6 +542,8 @@ export interface CarSnapshot {
   readonly name: string;
   readonly x: number;
   readonly y: number;
+  readonly vx: number;
+  readonly vy: number;
   readonly pitch: number;
   readonly hp: number;
   readonly maxHp: number;
@@ -771,23 +794,8 @@ class ClashSim {
         : null;
 
     if (cfg.target.kind === 'wall') {
-      let id = 0;
-      for (let col = 0; col < WALL_COLUMNS; col++) {
-        for (let row = 0; row < WALL_ROWS; row++) {
-          this.blocks.push({
-            id,
-            col,
-            row,
-            x: WALL_X0 + col * WALL_COL_GAP,
-            y: BLOCK_H / 2 + row * BLOCK_H,
-            alive: true,
-            falling: false,
-            vx: 0,
-            vy: 0,
-            tilt: 0,
-          });
-          id++;
-        }
+      for (const b of wallLayout()) {
+        this.blocks.push({ ...b, alive: true, falling: false, vx: 0, vy: 0, tilt: 0 });
       }
     }
   }
@@ -867,6 +875,8 @@ class ClashSim {
       name: car.name,
       x: car.x,
       y: car.y,
+      vx: car.vx,
+      vy: car.vy,
       pitch: car.pitch,
       hp: car.hp,
       maxHp: car.maxHp,
