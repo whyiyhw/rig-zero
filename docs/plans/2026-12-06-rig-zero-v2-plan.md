@@ -3,7 +3,7 @@
 - **创建日期**：2026-12-06
 - **状态**：`approved`
 - **定档**：`pipeline`（核心物理/道具/羁绊重铸 + 主入口升格 + 中英双语 + Tripo 3D 资产管线 + Cloudflare Pages Functions/KV 异步 PvP）
-- **批准记录**：2026-12-06 用户批准全案（Batch 0–Batch 4，采纳全部 5 项默认推荐决策：1A 单一主入口清理旧原型 / 2 六轮+2格完整性 / 3A `pointerdown` 秒发 / 4 先离线 20 种子+`V2` 挑战码后 Batch 4 接 KV / 5 Batch 0 同步 `rig-zero/AGENTS.md`）；2026-12-06 增量补充：批准将可选 Jev System-1 智能匹配导演与记仇宿敌 AI（⚡ JEV AI）记入 v0.2（Batch 4A），v0.1（Batch 1–3）保持纯前端零外部依赖不变。
+- **批准记录**：2026-12-06 用户批准全案（Batch 0–Batch 4，采纳全部 5 项默认推荐决策：1A 单一主入口清理旧原型 / 2 六轮+2格完整性 / 3A `pointerdown` 秒发 / 4 先离线 20 种子+`V2` 挑战码后 Batch 4 接 KV / 5 Batch 0 同步 `rig-zero/AGENTS.md`）；2026-12-06 增量补充：批准将可选 Jev System-1 智能匹配导演与记仇宿敌 AI（⚡ JEV AI）记入 v0.2（Batch 4A），v0.1（Batch 1–3）保持纯前端零外部依赖不变；2026-12-06 增量补充 #2：批准将纯前端「冠军车库收藏墙 + UNIT CODEX 点亮 + 10 枚工业质检勋章」记入 v0.1.5（Batch 3.5，位于 Batch 3 上线之后、Batch 4 之前），零后端、不影响 v0.1 发布。
 
 ## 八关进度表
 
@@ -47,7 +47,7 @@
 1. **去博彩红线**：`src/`、`packages/`、`public/`、`index.html`、`functions/`（第 3 步扫描统一跳过 `**/__tests__/**` 构造用串）严禁出现匹配 `FORBIDDEN_GAMBLING_RE` 的词汇。`functions/api/ghosts.ts` 的昵称拦截正则采用字符编码或分段拼接动态构造 `RegExp`，不在源码中明文写出违禁词。金色稀有度统一命名为 **金阶 / `legendary`（`L`）**，高风险超频统一命名 **超临界过载 / 越级悬赏**。
 2. **全量包体与零外网 CDN**：`check-budget.mjs` 按 `dist/` 下**全部 JS chunks 合计 gzip `<= 500KB`** 校验（含动态 import 分包，如 `GLTFLoader` + `meshoptimizer/meshopt_decoder.module.js`）；`preload: true` GLB `<= 1.5MB`、磁盘及 manifest 全部 GLB 之和 `<= 3.0MB`（单件 `<= 95KB`、`<= 2500` 三角面）；零外部 CDN URL（第 3 步**严禁**做 `//` 去注释以免吞掉 `https://`）。
 3. **纯物理核隔离**：`packages/core/src/`（非 `__tests__` 文件）严禁 import `three`、DOM 或 WebWorker API；为避免注释/文案误杀，`check-budget.mjs` 第 4 步先用原始文本拦截实际 `/(?:from|import)\s*['"]three['"]/`，再在剥离注释后的文本（对 `i18n.ts` 并额外剥离字符串字面量）中校验 `three` / `window` / `document` / `Worker` / `self.postMessage` 代码引用，同时核心非词典文件与注释中仍避免出现相关词，绝不放漏任何真依赖或 DOM 访问。
-4. **交互与测试契约**：固定机位禁 `OrbitControls`；Pointer Events（含杠杆 `lever`）全量调用 `setPointerCapture` + `touch-action: none`；**任一弹窗（`UNIT CODEX`、R3 底盘选择、悬赏详情、返修重选、出厂/报废证）打开或焦点位于输入框时强制锁定 `Space` 发射与画面触控**；手机竖屏 `390×844` 零横向溢出（`scrollWidth <= clientWidth`）；保留 `?test=1&seed=<int>` 及只读 `window.__RIG0_TEST__`（含 `getScreenPoints()`、`getStatus()` 与资产就绪摘要 `assets: { readyExpected, readyLoaded, failedIds }`）。
+4. **交互与测试契约**：固定机位禁 `OrbitControls`；Pointer Events（含杠杆 `lever`）全量调用 `setPointerCapture` + `touch-action: none`；**任一弹窗（`UNIT CODEX`、车库/勋章、R3 底盘选择、悬赏详情、返修重选、出厂/报废证）打开或焦点位于输入框时强制锁定 `Space` 发射与画面触控**；手机竖屏 `390×844` 零横向溢出（`scrollWidth <= clientWidth`）；保留 `?test=1&seed=<int>` 及只读 `window.__RIG0_TEST__`（含 `getScreenPoints()`、`getStatus()` 与资产就绪摘要 `assets: { readyExpected, readyLoaded, failedIds }`）。
 5. **多语言（i18n）硬约束**：默认中文 `zh`，界面显眼位置常驻 `EN / 中文` 实时切换（`z-index` 高于任何弹窗），支持 `?lang=zh|en` 与 `localStorage`（key `rig0.lang`）；HUD、弹窗、3D 铭牌/传送带标签、证书与图鉴全部走 `packages/core/src/i18n.ts` 纯数据词典。
 6. **门禁、编译与并行约束**：
    - 根 [tsconfig.json](file:///Users/whyiyhw/code/github/rig-zero/tsconfig.json) 须补充 `"resolveJsonModule": true`，[vite.config.ts](file:///Users/whyiyhw/code/github/rig-zero/vite.config.ts) 须补充 `assetsInclude: ['**/*.glb']`；
@@ -62,21 +62,22 @@
 先在 **Batch 1（Card 1）** 确立纯核与跨模块共享契约，再释放 Batch 2（`Card 2A ∥ Card 2B`）零共享文件并行开发：
 - `packages/core/src/`（纯 TS，零 DOM/three，与 v1 既有文件无重名）：
   - `clashTypes.ts`：24 `PartId`、6 `SlotId`（含 `ext_front`/`ext_rear`）、3 `ChassisId`、4 `SynergyId`、`StarLevel`（1|2|3）、`EnemyIntel`（Batch 3/4A 以可选字段 `aiTag?` 向后兼容扩展）、`ClashEvent`
-  - `contracts.ts`：**前置冻结跨包接口**——`ManifestV2`、`TripoMeta`、`ClashSceneHandle`（含 `setLocale`、`readyAssets`、`capturePortrait(params: { loadout, chassis, stars, locale })`）、`BuildView`、`CertificateParams`（结构化参数，支持弹窗开着时动态重绘双语）、`HudController`（含 `isModalOpen(): boolean` 供 `Space` 门锁判断）、以及跨批 API DTO（`GhostRecord`、`GhostFeedResponse` 含 `source: 'kv' | 'empty' | 'unbound' | 'disabled'`、`GhostSubmitPayload`；Batch 1 冻结契约供 v0.1 消费，Batch 3/4A 以严格向后兼容的可选字段扩展 `GhostRecord.aiTag?: { provider: 'jev'; intentKey: JevIntentKey }`、可选摘要入参 `GhostFeedContext` 与 `GhostFeedResponse.source` 增量值 `'jev'`，不破坏进行中的 Batch 1）
+  - `contracts.ts`：**前置冻结跨包接口**——`ManifestV2`、`TripoMeta`、`ClashSceneHandle`（含 `setLocale`、`readyAssets`、`capturePortrait(params: { loadout, chassis, stars, locale })`）、`BuildView`、`CertificateParams`（结构化参数，支持弹窗开着时动态重绘双语）、`HudController`（含 `isModalOpen(): boolean` 供 `Space` 门锁判断）、以及跨批 API DTO（`GhostRecord`、`GhostFeedResponse` 含 `source: 'kv' | 'empty' | 'unbound' | 'disabled'`、`GhostSubmitPayload`；Batch 1 冻结契约供 v0.1 消费，Batch 3/3.5/4A 以严格向后兼容的可选字段扩展 `GhostRecord.aiTag?: { provider: 'jev'; mode?: 'matchmaker' | 'nemesis'; intentKey: JevIntentKey }`、可选摘要入参 `GhostFeedContext` 与 `GhostFeedResponse.source` 增量值 `'jev'`，不破坏进行中的 Batch 1）
   - `parts.ts`：24 件零件数值规格、Lv.1–Lv.3 成长规则（含轻系升星不增重）、3 底盘及扩槽表
   - `synergy.ts`：4 大流派羁绊（按去重 `PartId` 计数 2/3 件激活）与标签反制查询
   - `clash.ts`：120Hz 确定性 2.5D 单轨对撞求解器（同帧共享 `stepChargeKinematics` 推进与预测、严格保序双车不交叉 + 双向出界判定、同归两阶段提交、借力反噬、铺油、偷件、越甲、过载）
   - `draft.ts`：6 轮赛程、R3 解锁的"常规 vs 越级悬赏"双选、加权 3 选 1、第 3 轮底盘改装、同名自动/手动叠星
   - `codec.ts`：`V2` `?vs=CODE` 18 字符编解码 + `isLegalBuildForRound(decoded, round)` 合法性校验 + 独立固化 `V1_PART_IDS` 向下兼容 6 位旧码
   - `i18n.ts`：中英双语全量词典（24 道具、4 羁绊、3 底盘、悬赏标签、UI/图鉴/证书模板）
-  - `__tests__/clashV2.test.ts` & `__tests__/balance.balance.test.ts`（显式 `{ timeout: 30000 }`）
+  - `achievements.ts` *(Batch 3.5)*：纯 TS 跨局留存与成就评估纯计算（冠军车库记录归一化、`UNIT CODEX` 使用/`Lv.3` 点亮计算、10 枚工业质检勋章含 `summary.defeatedJevNemesis` 条件判定，严格零 DOM/`window`/`localStorage`）
+  - `__tests__/clashV2.test.ts` & `__tests__/balance.balance.test.ts`（显式 `{ timeout: 30000 }`）& `__tests__/achievements.test.ts` *(Batch 3.5)*
 - `packages/assets/`：
   - `manifest.json`（Batch 1 先落 v2 24+3+杂物骨架；Batch 4B 填充真 GLB 与实测 `tripoMeta`）
   - `scripts/optimize.mjs`（Batch 1 同步升级正确顺序：烘焙缩放归一化 → 动态减面 → `sharp` 纹理压缩 ≤256px WebP → `meshopt` 压缩 → 校验 `<=95KB` & `<=2500` 面）
   - `src/proceduralParts.ts` & `src/loader.ts`（`import.meta.glob('../glb/*.glb', { query: '?url', import: 'default' })` + `meshoptimizer/meshopt_decoder.module.js` + `preloadReady()` + 热替换）
 - `packages/scene/src/`：`stageLayout.ts`、`consoleDeck.ts`、`clashVfx.ts`、`clashScene.ts`
 - `packages/audio/src/`：`brawlerSynth.ts`
-- `packages/ui/src/`：`locale.ts`、`brawlerHud.ts`、`codexModal.ts`、`certificateModal.ts`、`ghostClient.ts`
+- `packages/ui/src/`：`locale.ts`、`brawlerHud.ts`、`codexModal.ts`、`certificateModal.ts`、`ghostClient.ts`、`garageStorage.ts` *(Batch 3.5，`localStorage` 持久化 + `?test=1` 内存隔离)*、`garageModal.ts` *(Batch 3.5，冠军车库收藏墙/勋章双页签弹窗)*
 - `functions/api/ghosts.ts` + `functions/lib/jevClient.ts` + `functions/tsconfig.json` + `functions/__tests__/ghosts.test.ts`
 
 ### 3.2 首批 24 件高差异道具 + 叠星升阶 + 特化底盘扩槽
@@ -177,6 +178,31 @@
 - **Vite 打包与同版解码对齐**：`loader.ts` 使用 `import.meta.glob('../glb/*.glb', { query: '?url', import: 'default' })` 让 Vite 将所有已生成 GLB 正式打进 `dist/assets/`，并使用同版本 **`meshoptimizer/meshopt_decoder.module.js`（0.22.0）**；对加载 PBR 贴图的 Tripo 模型在**主 `scene` 与 `capturePortrait` 独立离屏 `stage` 均附加轻量 `RoomEnvironment` `envMap`**避免发黑；提供 `preloadReady()` 与场景热替换钩子，防止 `capturePortrait` 拍到旧白模。
 - **诚实分层与预算核算**：Batch 4B 优先替换 **12–16 件核心高露脸零件 + 3 底盘 + 杂物墙（每件 `<= 90KB`，`preload` 底盘+火箭+杂物 `<= 400KB << 1.5MB`，全部磁盘 GLB `<= 2.4MB << 3.0MB`）**。`UNIT CODEX` 如实展示 `assetOrigin: 'tripo' | 'procedural'` 标签——**只为真实存在的 Tripo GLB 展示 Prompt / 模型版本 / 三角面数 / 生成耗时，程序化潮玩部件如实标为 `Procedural Toy Geometry`，绝不造假 metadata**。
 
+### 3.8.1 v0.1.5 跨局留存：冠军车库收藏墙 + 图鉴点亮 + 工业质检勋章（Batch 3.5，纯前端）
+在 **v0.1（Batch 3）上线之后、v0.2（Batch 4）之前**，通过纯前端增强小包补齐跨局收集感与玩法引导（零后端接口、零新依赖、不阻塞 v0.1 发布）：
+1. **冠军车库 / 出厂档案柜（Trophy Wall / Garage）**：
+   - 玩家赢通 6 轮后自动收录进本地档案（FIFO 上限 12 辆），`localStorage` 键 `rig0.garage.v1` 仅保存轻量化 JSON（`v: 1`、18 位 `V2` `vsCode`、型号、底盘、主羁绊、剩余护盾、时间戳，总量 `< 4KB`），**严禁在 `localStorage` 中存入任何 base64 截图**；
+   - 打开「车库 / 勋章」弹窗时不批量离屏渲染 12 台车，仅在玩家点击某辆收藏车时**单次按需调用 `capturePortrait` 现场拍摄 3D 定妆照**（防移动端内存/帧率卡顿），并支持重看《出厂证》、一键复制 `?vs=CODE` 与**「一键设为靶车自测」**（直接复用 `?vs=CODE` 本地靶车挑战流程）。
+2. **`UNIT CODEX` 图鉴点亮进度**：
+   - `rig0.codex.v1` 持久化记录 `usedPartIds`（`X/24` 已装车使用）与 `goldStarPartIds`（`Y/24` 合出过 `Lv.3` 质变，卡片展示镀金边）；
+   - 未曾用过的零件轻灰标注「未入库 / Unlogged」，**仍保持随时可点开查全部参数与诚实来源（`Tripo GLB` / `Procedural`）**，绝不藏锁阻断构筑学习。
+3. **工业质检勋章（10 枚跨局成就）**：
+   - `rig0.achievements.v1` 持久存储已解锁勋章集合，全部 10 枚 ID 与条件由纯函数统一判定：
+     - `david_stone`（大卫之石）：己方总质量比对手轻 `>= 15 kg` 反杀获胜；
+     - `supercritical_miracle`（超临界奇迹）：红区过载 `>= 2.05x` 且零零件震脱获胜；
+     - `flawless_factory`（零损出厂）：满 `2` 格完整性护盾一局通关；
+     - `star_craftsman`（金星工匠）：单局合出任意 `Lv.3` 质变零件；
+     - `bounty_hunter`（悬赏猎人）：单局击败 `>= 2` 个越级悬赏目标；
+     - `master_trickster` / `master_juggernaut` / `master_thermo` / `master_toybox`（四大流派制霸）：分别以对应流派激活 3 件羁绊通关 6 轮；
+     - `anti_predict_master`（反预判大师，**v0.1.5 标 `v0.2` 预告且不阻塞 v0.1.5 `9/9` 全清统计**）：击败 `⚡ JEV 宿敌`（Batch 4A 上线后凭可选 `aiTag?.provider === 'jev' && aiTag?.mode === 'nemesis'` 自动联动解锁）。
+   - 解锁瞬间仅在屏幕顶部/角落弹出轻量非阻塞双语 Toast（`pointer-events: none`，不中断物理或手势）。
+4. **隔离与健壮性硬契约**：
+   - 全部判定与归一化纯计算放入 `packages/core/src/achievements.ts`，严格零 DOM / 浏览器存储 API 引用（守住 `AGENTS.md` L6 与 `check-budget.mjs` 第 4 步）；
+   - 浏览器持久化封装在 `packages/ui/src/garageStorage.ts`，读写全包 `try/catch`（隐私模式/配额异常静默降级）并通过 `decodeVsCode` 校验入库/读取的 `vsCode` 合法性；**`?test=1` 模式下强制切为纯内存空库，绝不读写浏览器 `localStorage`**，防止污染 Playwright 确定性测试。
+5. **交互与全量双语硬契约**：
+   - 车库/勋章弹窗纳入 `hud.isModalOpen()` 统一门锁，打开期间严格锁定 `Space` 发射；`.pb-modal` 沿用 `align-items: flex-start` 且满足手机 `390×844` 零横向溢出（`scrollWidth <= clientWidth`）；
+   - 车库按钮/列表、图鉴进度标签、10 枚勋章标题与条件说明、解锁 Toast **全部进入 `packages/core/src/i18n.ts` 双语词典**，支持打开弹窗时点击右上角 `EN / 中文` 实时无刷新重绘。
+
 ### 3.9 异步玩家对抗后端（Cloudflare Pages Functions + KV）
 - **端点契约（`functions/api/ghosts.ts`）**：
   - 熔断开关环境变量 **`GHOSTS_MODE = 'on' | 'readonly' | 'off'`**（默认 `'on'`；Dashboard 秒切无需发版）。
@@ -193,7 +219,7 @@
 3. **双玩法模式与单源种子 / 防 N+1 外呼**：
    - **智能匹配导演（Smart Matchmaker，R2–R6）**：服务端从 KV 分片桶 + **`packages/core/src/` 单源 20 种子池**（严禁 `functions/` 导入 `packages/ui/`）取出合法候选，**优先使用 1 次批量 HTTP 请求调用 Jev `Score`**（若上游接口仅支持单项则硬限预筛候选 `<= 4` 个，严禁循环 N+1 外呼触撞 CF Workers 6 并发出站限制），挑出「纸面战力略高于玩家、但留有以弱克强破局点、且贴合当前剩余盾数紧张度」的对局。
    - **记仇宿敌 AI（`⚡ JEV NEMESIS`，R4 / R6 且无 `?vs=CODE`）**：在玩家本轮改装开始**之前**，由 Jev 依据玩家前几轮暴露套路从当轮预设合法模板/候选中以单次 `Choice` 构造 1 台针对性对手车（严禁逐槽位/逐件循环外呼）；产出必须通过纯核 `isLegalBuildForRound(decoded, round)` 硬校验，不合格即丢弃并回退 KV/种子。
-4. **全量双语可感知呈现（零聊天弹窗，符合硬红线 #5）**：仅通过可选字段 `GhostRecord.aiTag`（`intentKey: 'anti_heavy' | 'anti_trickster' | 'anti_overclock' | 'anti_toybox' | 'balanced_rival'`）在对手名牌旁渲染紧凑徽标与极简 4 字战术意图标签（如 `针对重甲` / `Anti-Heavy`）；**`⚡ JEV AI`、`⚡ JEV 宿敌 / ⚡ JEV NEMESIS` 徽标文案与 5 个 `intentKey` 全部纳入 `packages/core/src/i18n.ts` 双语词典**，严禁在 `brawlerHud.ts` 硬编码单语字符串。
+4. **全量双语可感知呈现（零聊天弹窗，符合硬红线 #5）**：仅通过可选字段 `GhostRecord.aiTag`（`{ provider: 'jev'; mode?: 'matchmaker' | 'nemesis'; intentKey: 'anti_heavy' | 'anti_trickster' | 'anti_overclock' | 'anti_toybox' | 'balanced_rival' }`）在对手名牌旁渲染紧凑徽标与极简 4 字战术意图标签（如 `针对重甲` / `Anti-Heavy`）；**`⚡ JEV AI`、`⚡ JEV 宿敌 / ⚡ JEV NEMESIS` 徽标文案与 5 个 `intentKey` 全部纳入 `packages/core/src/i18n.ts` 双语词典**，严禁在 `brawlerHud.ts` 硬编码单语字符串。
 5. **零新依赖与零 GET 写 KV 控本防刷**：`functions/lib/jevClient.ts` 仅用 Workers 原生 `fetch` + `AbortSignal.timeout(320)`，不改 `package-lock.json`；**严禁在 `GET /api/ghosts` 中触发 `KV.put`（守住免费层 `1k writes/day` 给 `POST`）**——改用 Edge `caches.default` 对 `(round, summaryBucket)` 做 `30–60s` 响应缓存与按 `CF-Connecting-IP` 限频（零 KV 写消耗），全局日调用预算硬上限交由 Jev 侧 Key 配额限制与 Dashboard `JEV_MODE=off` 熔断兜底。
 
 ### 3.10 已知取舍
@@ -229,6 +255,7 @@
   - 顶部 `EN / 中文` 按钮在主屏、打开弹窗与《出厂证/报废证》态均可实时无刷新重绘，含 `?lang=en` 初始化；**打开 `UNIT CODEX`、底盘改装或《出厂证》等任一弹窗期间按 `Space` 不得触发发射**；
   - 《出厂证》含 3D 定妆照与 `V2` `?vs=CODE`，新开带该 `?vs=` 参数页能正确加载作为 R6 对手；`UNIT CODEX` 诚实区分 `Tripo GLB` 与 `Procedural`。
 - [ ] `functions/__tests__/ghosts.test.ts` + `wrangler pages functions build` 校验通过（合法 `POST` 写入、`round=2` 越界毒包返回 `400`、`GHOSTS_MODE=off` 熔断、断网/HTML 响应无报错无缝回退种子库），并含 `jevClient` mock 单测（无 `JEV_API_KEY` 静默降级、`320ms` 服务端超时降级回 KV 且不触发前端 `900ms` 中断、`JEV_MODE=off` 熔断、`?test=1` 跳过 Jev/KV、R6 存在合法 `?vs=CODE` 时跳过 Jev、Jev 返回非法配装被 `isLegalBuildForRound` 拦截回退、日志/响应零 Secret 或上游 body 泄露、`aiTag` 徽标与 `intentKey` 全入 `i18n` 双语键核对、零 `GET` 触发 `KV.put`）。
+- [ ] **v0.1.5（Batch 3.5）验收**：`achievements.test.ts` 覆盖 10 枚勋章条件（含 `summary.defeatedJevNemesis`）与图鉴/车库 FIFO 归一化；`garageStorage` 单测覆盖隐私模式/脏 JSON 降级（零 base64 落盘）与 `?test=1` 内存隔离；Playwright 验证「6 轮通关入库 → 勋章 Toast/解锁 → 点开收藏车按需拍 3D 定妆照与 `?vs=CODE` 一键设为靶车 → 弹窗打开按 `Space` 不发射 → `EN / 中文` 实时重绘弹窗 → `390×844` 零溢宽」。
 
 ### ④ 文档同步与边界清理
 - [ ] Batch 3 清理前已打保护 tag 并添加 `public/_redirects`，`manifest.json` 无旧 v1 ID 残留（已在 Batch 1 替换），源码与 `index.html` 零旧符号悬挂。
@@ -292,8 +319,8 @@
 
 ---
 
-### Batch 3 · Card 3：主入口汇流升格 + 保护标签与重定向 + v1/原型清理 + 全链路真机上线（独占 `src/`、`index.html`、`public/`、`vite.config.ts`、`README.md` 及废旧文件清理）
-- [src/main.ts](file:///Users/whyiyhw/code/github/rig-zero/src/main.ts)、[index.html](file:///Users/whyiyhw/code/github/rig-zero/index.html)、[public/_redirects](file:///Users/whyiyhw/code/github/rig-zero/public/_redirects) *(new)*、[vite.config.ts](file:///Users/whyiyhw/code/github/rig-zero/vite.config.ts)、[README.md](file:///Users/whyiyhw/code/github/rig-zero/README.md)
+### Batch 3 · Card 3：主入口汇流升格 + 保护标签与重定向 + v1/原型清理 + 全链路真机上线（独占 `src/`、`index.html`、`public/`、`vite.config.ts`、`README.md` 及废旧文件清理；若 Batch 1 尚未预置可选 `aiTag?`/`GhostFeedContext`，授权本串行卡顺手在 `packages/core/src/{contracts,clashTypes}.ts` 向后兼容补齐）
+- [src/main.ts](file:///Users/whyiyhw/code/github/rig-zero/src/main.ts)、[index.html](file:///Users/whyiyhw/code/github/rig-zero/index.html)、[public/_redirects](file:///Users/whyiyhw/code/github/rig-zero/public/_redirects) *(new)*、[vite.config.ts](file:///Users/whyiyhw/code/github/rig-zero/vite.config.ts)、[README.md](file:///Users/whyiyhw/code/github/rig-zero/README.md)（按需同步 [packages/core/src/{contracts,clashTypes}.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/core/src/) 可选 `aiTag?`/`GhostFeedContext` 保障 `tsc --strict` 通过）
   - [ ] 打保护 tag `archive/v1-and-protos` 后，将 `src/main.ts` / `index.html` 重写为 v2 主入口（`keydown` 监听 `hud.isModalOpen()` 与输入框焦点锁 `Space`，并在 `src/main.ts` 预留极薄可选透传：非 `?test=1` 且 R6 无 `?vs=CODE` 时把前几轮已结算摘要传给 `ghostClient`、把可选 `aiTag` 透传给 `brawlerHud`，v0.1 无 Jev 调用零副作用，使 Batch 4A 无需触碰 `src/main.ts`）；配置 `/proto-a.html / 301` 与 `/proto-b.html / 301`；`vite.config.ts` 恢复单一 `main: index.html` 入口并清理 v1/原型文件（**保留共用 `packages/scene/src/toonOutline.ts`** 及按需保留 `ledCanvas.ts`），同步清理 `packages/core/src/index.ts` 中已删 v1 导出并复核 `manifest.json` 零旧 v1 ID。
 - **主会话本地验收与上线**：全闸通过 + Playwright 桌面/手机完整真机全链路验证通过 → `bash scripts/deploy-cf.sh` 部署上线 → 线上 `https://rig-zero.pages.dev/` 实测通过。
 - **验收双层标注**：
@@ -303,21 +330,34 @@
 
 ---
 
+### Batch 3.5 · Card 3.5（v0.1.5 首个纯前端增强小包）：冠军车库收藏墙 + 图鉴点亮 + 工业质检勋章（串行单卡，位于 Batch 3 上线之后、Batch 4 之前，无并行卡冲突）
+- [packages/core/src/achievements.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/core/src/achievements.ts) *(new)*、[packages/core/src/__tests__/achievements.test.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/core/src/__tests__/achievements.test.ts) *(new)*、[packages/core/src/i18n.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/core/src/i18n.ts)、[packages/core/src/index.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/core/src/index.ts)（若 Batch 1/3 尚未预置可选 `aiTag?` / `mode?`，授权本串行卡一并在 `packages/core/src/{contracts,clashTypes}.ts` 向后兼容补齐）
+  - [ ] 实现纯 TS 冠军车库记录归一化（12 辆 FIFO）、`UNIT CODEX` 使用/`Lv.3` 点亮纯计算及 10 枚工业质检勋章判定（**提前支持 `summary.defeatedJevNemesis` 判定并复用 Batch 3 预留的可选 `aiTag?.provider === 'jev' && aiTag?.mode === 'nemesis'`，使 Batch 4 Card 4A 仍无需触碰 `src/main.ts`**），全量双语进 `i18n.ts`，严格零 DOM/浏览器存储引用，配套单测。
+- [packages/ui/src/garageStorage.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/ui/src/garageStorage.ts) *(new)*、[packages/ui/src/garageModal.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/ui/src/garageModal.ts) *(new)*、[packages/ui/src/{brawlerHud,codexModal}.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/ui/src/)、[packages/ui/src/__tests__/ui.test.ts](file:///Users/whyiyhw/code/github/rig-zero/packages/ui/src/__tests__/ui.test.ts)、[src/main.ts](file:///Users/whyiyhw/code/github/rig-zero/src/main.ts)
+  - [ ] 实现 `rig0.garage.v1` / `rig0.codex.v1` / `rig0.achievements.v1` 安全读写（全 `try/catch` + `decodeVsCode` 校验、严禁 base64 截图落盘、`?test=1` 纯内存空库隔离）；实现车库/勋章双页签弹窗（单车点击按需 `capturePortrait`、重看《出厂证》、复制 `?vs=CODE`、「一键设为靶车自测」、非阻塞解锁 Toast、`isModalOpen()` 锁 `Space`）；`codexModal` 展示点亮进度与 `Lv.3` 镀金态；在 `src/main.ts` 接入局末入库、勋章结算与 `summary.defeatedJevNemesis` 透传。
+- **主会话本地验收与上线**：四闸全绿 + Playwright 桌面/手机验证（含通关入库、勋章解锁、点击单车按需定妆照与 `?vs=CODE`、弹窗锁 `Space`、实时双语重绘、`?test=1` 不污 storage）通过 → `bash scripts/deploy-cf.sh` 部署发布 **v0.1.5**。
+- **验收双层标注**：
+  - `{车道可跑:人工审计 packages/core/src/achievements.ts 零 DOM/window/localStorage/sessionStorage 引用（check-budget 仅自动检 window/document/Worker）、garageStorage 零 base64 落盘且 ?test=1 内存隔离、10 枚勋章与 Toast 全入 i18n.ts、FORBIDDEN_GAMBLING_RE 零命中}`
+  - `{not-in-lane:四闸 typecheck/test/balance/build-budget + Playwright 端到端留存流程 + deploy-cf.sh 上线 v0.1.5|merge:主会话实测全通后合并并部署 v0.1.5}`
+- **依赖**：Batch 3（v0.1）上线。
+
+---
+
 ### Batch 4（`WIP=2` 并行双卡：CF Functions/KV 真异步 PvP + Probe A 与核心 Tripo GLB 热替换）
-#### Card 4A：Cloudflare Pages Functions + KV 真异步 PvP + 可选 Jev AI 匹配/宿敌（独占 `functions/**`、`scripts/deploy-cf.sh` 探测段、`package.json`、`README.md` 环境变量段，及 Batch 3 合并后严格向后兼容的 `aiTag`/单源种子接线 `packages/core/src/{contracts,clashTypes,i18n,seedGhosts}.ts`、`packages/ui/src/{ghostClient,brawlerHud}.ts`、`packages/ui/src/__tests__/ui.test.ts`——**严禁触碰 `src/main.ts`**，与 Card 4B 独占的 `packages/assets/{raw,glb,manifest.json}` 100% 互斥）
+#### Card 4A：Cloudflare Pages Functions + KV 真异步 PvP + 可选 Jev AI 匹配/宿敌（独占 `functions/**`、`scripts/deploy-cf.sh` 探测段、`package.json`、`README.md` 环境变量段，及 Batch 3/3.5 合并后严格向后兼容的 `aiTag`/单源种子接线 `packages/core/src/{contracts,clashTypes,i18n,seedGhosts}.ts`、`packages/ui/src/{ghostClient,brawlerHud}.ts`、`packages/ui/src/__tests__/ui.test.ts`——**严禁触碰 `src/main.ts`**，与 Card 4B 独占的 `packages/assets/{raw,glb,manifest.json}` 100% 互斥）
 - [functions/tsconfig.json](file:///Users/whyiyhw/code/github/rig-zero/functions/tsconfig.json) *(new)*、[functions/lib/jevClient.ts](file:///Users/whyiyhw/code/github/rig-zero/functions/lib/jevClient.ts) *(new)*、[functions/api/ghosts.ts](file:///Users/whyiyhw/code/github/rig-zero/functions/api/ghosts.ts) *(new)*、[functions/__tests__/ghosts.test.ts](file:///Users/whyiyhw/code/github/rig-zero/functions/__tests__/ghosts.test.ts) *(new)*、[package.json](file:///Users/whyiyhw/code/github/rig-zero/package.json)（`typecheck` 补串联 `-p functions/tsconfig.json`）、[README.md](file:///Users/whyiyhw/code/github/rig-zero/README.md)（仅补 Cloudflare Pages 可选环境变量 `GHOSTS_MODE` / `JEV_API_KEY` / `JEV_MODE` / `JEV_API_URL` 说明）
   - [ ] 实现分片桶、Edge `caches.default` 15s 限频、`isLegalBuildForRound`、动态构造违禁词过滤正则（源码无明文）、`GHOSTS_MODE` 熔断、`source: 'unbound' | 'empty' | 'kv' | 'disabled' | 'jev'` 区分、`functions/tsconfig.json`（`["ES2022", "WebWorker"]` + 相对无后缀 `./codec` 导入）、单测及 `deploy-cf.sh` 去代理探针；若 Batch 1 `draft.ts` 未独立导出 20 种子池则下沉单源 `packages/core/src/seedGhosts.ts`（仅 `./` 相对路径）供 `packages/ui` 与 `functions/` 共同消费；实现 `functions/lib/jevClient.ts`（`JEV_API_KEY` + `JEV_MODE` + `AbortSignal.timeout(320)` + 单次批量/`<=4` 预筛或预设模板 `Choice` + Smart Matchmaker / `⚡ JEV NEMESIS` + `isLegalBuildForRound` 硬校验 + 零 `GET` 写 `KV.put` + 脱敏错误枚举）及 `aiTag` 双语徽标/胶囊展示（`⚡ JEV AI` / `⚡ JEV 宿敌` / 5 个 `intentKey` 全入 `i18n.ts`，零新 npm 依赖，不改 `src/main.ts`）。
 - **验收双层标注**：
   - `{车道可跑:核查相对导入 ../../packages/core/src/codec、functions/tsconfig.json lib 配置、源码无明文违禁词、expirationTtl>=60、无内存 IP Map 幻觉、isLegalBuildForRound 完整、JEV_API_KEY/Authorization/上游body不泄露不进前端、AbortSignal.timeout(320)、零 GET 写 KV.put、单次批量/<=4外呼、?test=1 与 ?vs=CODE 跳过 Jev、徽标全入 i18n.ts、零新 npm 依赖、未触碰 src/main.ts}`
   - `{not-in-lane:functions 与 jevClient/ui mock 单测 + wrangler pages functions build + Dashboard 绑定 RIG0_GHOSTS 及配/未配 JEV_API_KEY 双态线上探针|merge:主会话与人工一次绑 KV 后验证}`
-- **依赖**：Batch 3 上线。
+- **依赖**：Batch 3.5（v0.1.5）上线（Batch 4A 返回 `aiTag?.provider === 'jev' && aiTag?.mode === 'nemesis'` 时自动联动解锁 `anti_predict_master`，无需触碰 `src/main.ts`）。
 
 #### Card 4B：Tripo 3D Probe A 真机实测 + 12–16 核心零件 & 底盘 GLB 批量入库（独占 `packages/assets/raw/**`、`packages/assets/glb/**`、`packages/assets/manifest.json`）
 - 先用首枚 Tripo `.glb` 执行 **Probe A**：跑升级版 `optimize.mjs` 实测几何尺度、纹理压缩后 `<= 95KB`、PBR + 轮廓光影与 `__RIG0_TEST__.getStatus().assets` 加载成功；再分批接入 12–16 核心零件 + 底盘 + 杂物壁，总 GLB 严格控在 `<= 2.4MB`（`preload <= 400KB`），回填真实 `tripoMeta`。
 - **验收双层标注**：
   - `{车道可跑:校验 manifest.json 每项 ready 文件存在、tripoMeta 字段只写给真实 GLB 模型、非真实模型标注 procedural}`
   - `{not-in-lane:npm run optimize:assets + check-budget.mjs + Playwright 验证 assets.failedIds === []|merge:主会话实机截图目检 Tripo 材质与轮廓后合入}`
-- **依赖**：Batch 3 上线 + Tripo `.glb` 素材就位（`optimize.mjs` 已在 Batch 1 备好）。
+- **依赖**：Batch 3.5（v0.1.5）上线 + Tripo `.glb` 素材就位（`optimize.mjs` 已在 Batch 1 备好）。
 
 ---
 
@@ -328,9 +368,10 @@
 | Batch 0 | 前置小改 + 配置准备 | 主会话即时落地 | ~10m | `AGENTS.md` / `tsconfig` / `vite.config` / `scripts` |
 | Batch 1 | Card 1（Core + Contracts + ManifestV2 + 10k 探针） | 串行基石 | 40–55m / 55m | 含 24 零件平衡调参与 `optimize.mjs` 升级 |
 | Batch 2 | Card 2A（Assets/Scene/Audio） ∥ Card 2B（UI/i18n/Codex） | **Butler 双卡并行** | 各 35–50m / ~50m | 严格实现冻结契约，无共享文件 |
-| Batch 3 | Card 3（主入口汇流 + 清理 + 真机全验 + 部署） | 单卡 + 主会话验 | 30m + 15m | 上线全量 24 道具主线版至 `https://rig-zero.pages.dev/` |
-| Batch 4 | Card 4A（CF KV PvP + Jev AI 匹配/宿敌） ∥ Card 4B（Probe A & Tripo GLB） | **Butler 双卡并行** | 4A `35–50m` / 4B `25–40m` / 墙钟 `~50m` | 完成云端联机、可选 Jev 对手大脑与赛事 Tripo 3D 真机证明 |
-| **合计** | **6 张卡 / 4 批 + Batch 0** | — | **总墙钟约 3.3–3.9 小时**（不含 Tripo 生模） | Batch 3 即可直接试玩正式主线 |
+| Batch 3 | Card 3（主入口汇流 + 清理 + 真机全验 + 部署） | 单卡 + 主会话验 | 30m + 15m | 上线全量 24 道具主线版 **v0.1** 至 `https://rig-zero.pages.dev/` |
+| Batch 3.5 | Card 3.5（v0.1.5 冠军车库 + 图鉴点亮 + 质检勋章） | **串行单卡** | 30–40m / ~40m | v0.1 上线后首个纯前端留存增强小包并发布 **v0.1.5** |
+| Batch 4 | Card 4A（CF KV PvP + Jev AI 匹配/宿敌） ∥ Card 4B（Probe A & Tripo GLB） | **Butler 双卡并行** | 4A `35–50m` / 4B `25–40m` / 墙钟 `~50m` | 完成云端联机、可选 Jev 对手大脑与赛事 Tripo 3D 真机证明（**v0.2**） |
+| **合计** | **7 张卡 / 5 批 + Batch 0** | — | **总墙钟约 3.9–4.6 小时**（不含 Tripo 生模） | Batch 3 即可试玩 v0.1，Batch 3.5 升级 v0.1.5 |
 
 ---
 
@@ -363,3 +404,6 @@
 6. **【v0.2 增量功能】Jev System-1 智能匹配导演与记仇宿敌 AI（2026-12-06 用户拍板记入 Batch 4A）**：
    - **范围边界**：v0.1（Batch 1–3）零外网 AI 变更、继续维持纯前端零外部依赖率先上线（仅由 Batch 3 在 `src/main.ts` 预留薄透传，Card 4A 不碰 `src/main.ts`）；Batch 4A 新增 `functions/lib/jevClient.ts`（共享 `packages/core/src/` 单源 20 种子池），并按严格向后兼容的可选字段扩展 `GhostRecord.aiTag` 与 `GhostFeedResponse.source = 'jev'`（徽标与 `intentKey` 全入 `i18n.ts`）。
    - **默认保护策略**：仅靠 Cloudflare Secret `JEV_API_KEY` + 环境变量 `JEV_MODE` 激活（Key 不进前端、零新 npm 依赖、脱敏日志）；强制「先亮牌不偷看本轮未锁配装 + `?test=1` 与 R6 `?vs=CODE` 跳过 Jev + `isLegalBuildForRound` 硬校验 + 服务端 `320ms` / 前端 `900ms` 协同超时静默降级至 KV/20 种子池 + 零 `GET` 写 `KV.put`」。
+7. **【v0.1.5 增强小包】冠军车库收藏墙 + 图鉴点亮 + 10 枚工业质检勋章（2026-12-06 用户拍板记入 Batch 3.5）**：
+   - **定位与隔离**：插在 Batch 3（v0.1）上线之后、Batch 4（v0.2）之前以**串行单卡（Card 3.5）**执行，零后端、不阻塞 v0.1；`packages/core/src/achievements.ts` 严格纯 TS 零 DOM/存储，并预先支持 `summary.defeatedJevNemesis` 判定（复用 Batch 3 预留可选 `aiTag`），使后续 Card 4A 仍无需修改 `src/main.ts`。
+   - **性能与测试硬护栏**：`localStorage` 仅存轻量化 JSON + 18 位 `V2` 码（FIFO 12 辆，**严禁落盘 base64 截图**，单车点击按需 `capturePortrait`），全包 `try/catch` + `decodeVsCode` 校验；`?test=1` 走纯内存空库不污染存储；全套弹窗/Toast/`i18n` 纳入 `isModalOpen()` 锁 `Space` 与 `390×844` 零溢宽。
