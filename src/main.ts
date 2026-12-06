@@ -1,160 +1,610 @@
-import { GREYBOX_LEVELS, isLevelComplete } from '@core/levels';
-import type { PlacementMap, ProbabilityEstimate, SpinResult } from '@core/types';
-import { IndustrialSynth } from '@audio/synth';
-import { createRigScene, type RigTestBridge } from '@scene/scene';
-import { createHud } from '@ui/hud';
+/**
+ * RIG-0 v2 unified entry. A thin assembly layer: every rule lives in `@core`,
+ * every pixel in `@scene` / `@ui`, every sound in `@audio`. This file only wires
+ * them together and exposes the read-only-ish `?test=1` bridge.
+ */
+import {
+  CHASSIS_ROUND,
+  KNOB_UNLOCK_ROUND,
+  ROUND_CLEAR_MS,
+  chooseBounty,
+  chooseChassis,
+  createClash,
+  createDraft,
+  currentIntel,
+  decodeVsCode,
+  encodeVsCode,
+  installOffer,
+  isLegalBuildForRound,
+  isRedZone,
+  leverLocked,
+  movePart,
+  predictImpactEnergy,
+  repairReshuffle,
+  resolveClash,
+  retryRound,
+  runClash,
+  setOverclock,
+  synergyOf,
+  activeSynergies,
+  challengeLink,
+  MESSAGES,
+  ROUND_COUNT,
+  INTEGRITY_CELLS,
+  roundPlan,
+  type AiTag,
+  type BountyMode,
+  type BuildView,
+  type CertificateParams,
+  type ChassisId,
+  type Clash,
+  type ClashResult,
+  type ClashSceneHandle,
+  type ClashScreenPoints,
+  type ClashTarget,
+  type DraftState,
+  type GhostRecord,
+  type HudState,
+  type Locale,
+  type MachineBuild,
+  type Phase,
+  type SlotId,
+} from '@core/index';
+import { createAssetLoader } from '@assets/loader';
+import { BrawlerSynth } from '@audio/brawlerSynth';
+import { createClashScene } from '@scene/clashScene';
+import { createBrawlerHud } from '@ui/brawlerHud';
+import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
+import { createLocaleStore } from '@ui/locale';
+
+/** Read-only-ish bridge mounted only under `?test=1` (see AGENTS.md hard line 3). */
+export interface Rig0TestBridge {
+  getStatus(): Rig0TestState;
+  getState(): Rig0TestState;
+  getScreenPoints(): ClashScreenPoints;
+  getConsoleHeight(): number;
+  isPortrait(): boolean;
+  isModalOpen(): boolean;
+  getReadyAssets(): ClashSceneHandle['readyAssets'];
+  setLocale(locale: Locale): void;
+  setOverclock(value: number): boolean;
+  installOffer(uid: string, slot: SlotId | null): boolean;
+  movePart(from: SlotId, to: SlotId): boolean;
+  chooseChassis(chassis: ChassisId): boolean;
+  chooseBounty(mode: BountyMode): boolean;
+  launch(): boolean;
+  repairReshuffle(): boolean;
+  retryRound(): boolean;
+  capturePortrait(): string;
+  restart(): void;
+  /** Deterministically finish the running clash without waiting for the animation. */
+  fastFinishClash(): boolean;
+}
+
+export interface Rig0TestState {
+  readonly phase: Phase;
+  readonly draftPhase: DraftState['phase'];
+  readonly round: number;
+  readonly integrity: number;
+  readonly roundStatus: DraftState['roundStatus'];
+  readonly build: MachineBuild;
+  readonly unlockedSlots: readonly SlotId[];
+  readonly conveyor: readonly { uid: string; part: string }[];
+  readonly leverLocked: boolean;
+  readonly bounty: DraftState['bounty'];
+  readonly target: ClashTarget;
+  readonly outcome: DraftState['outcome'];
+  readonly locale: Locale;
+  readonly seed: number;
+  readonly vs: string | null;
+  readonly certificate: boolean;
+  readonly assets: ClashSceneHandle['readyAssets'];
+}
 
 declare global {
   interface Window {
-    __RIG0_TEST__?: RigTestBridge;
+    __RIG0_TEST__?: Rig0TestBridge;
   }
 }
 
-function parseQuery(): { testMode: boolean; seed: number } {
-  const params = new URLSearchParams(window.location.search);
+interface Query {
+  readonly search: string;
+  readonly testMode: boolean;
+  readonly seed: number;
+  readonly vsCode: string | null;
+  readonly vs: MachineBuild | null;
+}
+
+function parseQuery(): Query {
+  const search = window.location.search;
+  const params = new URLSearchParams(search);
   const testMode = params.get('test') === '1';
   const rawSeed = Number(params.get('seed'));
   const seed = Number.isFinite(rawSeed) && rawSeed !== 0 ? Math.floor(rawSeed) : 42;
-  return { testMode, seed };
+  const raw = params.get('vs');
+  const decoded = raw ? decodeVsCode(raw) : null;
+  // Poison guard: only a machine a real player could field by round 6 may wait there.
+  const valid = decoded && isLegalBuildForRound(decoded, ROUND_COUNT) ? decoded : null;
+  return { search, testMode, seed, vsCode: valid && raw ? raw.trim().toUpperCase() : null, vs: valid ? valid.build : null };
 }
+
+function randomSeed(): number {
+  try {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] || 1;
+  } catch {
+    return (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0 || 1;
+  }
+}
+
+const timeout = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function bootstrap(): void {
   const canvas = document.getElementById('rig-canvas') as HTMLCanvasElement | null;
   const hudRoot = document.getElementById('hud-root');
   if (!canvas || !hudRoot) throw new Error('Missing #rig-canvas or #hud-root');
 
-  const { testMode, seed: baseSeed } = parseQuery();
-  const synth = new IndustrialSynth();
+  const q = parseQuery();
+  const baseSeed = (): number => (q.testMode ? q.seed : randomSeed());
 
-  let levelIdx = 0;
-  let spinsLeft = GREYBOX_LEVELS[0].maxSpins;
-  let dualHits = 0;
-  let tripleHits = 0;
-  let status: 'calibrating' | 'cleared' | 'failed' = 'calibrating';
-  let placement: PlacementMap = {};
-  let estimate: ProbabilityEstimate | null = null;
-  let lastResult: SpinResult | null = null;
-  let spinCounter = 0;
+  const localeStore = createLocaleStore();
+  const synth = new BrawlerSynth();
+  const loader = createAssetLoader();
+  void loader.preloadReady();
+
+  let draft: DraftState = createDraft(baseSeed(), { vs: q.vs });
+  let uiPhase: Phase = 'build';
+  let banner: HudState['banner'] = null;
   let muted = false;
+  let launchedThisRound = false;
+  let clash: Clash | null = null;
+  let clashToken = 0;
+  let clashSeed = 0;
+  let certificate: CertificateParams | null = null;
+  let maxJoules = 0;
+  let totalJoules = 0;
+  let scrappedBy: string | null = null;
+  let certToken = 0;
 
-  let rigScene!: ReturnType<typeof createRigScene>;
+  // ---- ghost feed (async, never blocks; local seeds on every failure) --------
+  const ghostByRound = new Map<number, { record: GhostRecord }>();
+  const pendingGhost = new Map<number, Promise<void>>();
 
-  const hud = createHud(hudRoot, {
-    onPull: () => rigScene.triggerPull(),
-    onReset: () => resetLevel(levelIdx),
-    onNextLevel: () => {
-      if (levelIdx < GREYBOX_LEVELS.length - 1) {
-        resetLevel(levelIdx + 1);
-      }
-    },
-    onToggleMute: () => {
-      muted = !muted;
-      synth.setMuted(muted);
-      renderHud();
-    },
-  });
+  const historySummary = (): { round: number; won: boolean }[] =>
+    draft.history.map((h) => ({ round: h.round, won: h.won }));
 
-  const renderHud = (): void => {
-    hud.render({
-      level: GREYBOX_LEVELS[levelIdx],
-      spinsLeft,
-      dualHits,
-      tripleHits,
-      status,
-      estimate,
-      placement,
-      lastResult,
-      hasNextLevel: levelIdx < GREYBOX_LEVELS.length - 1,
+  const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null => {
+    if (pool.length === 0) return null;
+    return pool[((draft.seed >>> 0) + round * 7919) % pool.length];
+  };
+
+  const ensureGhost = (round: number): Promise<void> => {
+    if (round < 2 || round >= ROUND_COUNT) return Promise.resolve();
+    const known = pendingGhost.get(round);
+    if (known) return known;
+    const job = (async () => {
+      const options = q.testMode || q.vsCode ? { search: q.search } : { search: q.search, historySummary: historySummary() };
+      const feed = await fetchGhostFeed(round, options);
+      const record = pickGhost(feed.ghosts, round);
+      if (record) ghostByRound.set(round, { record });
+      if (uiPhase === 'build' || uiPhase === 'repair') refresh();
+      else render();
+    })().catch(() => undefined);
+    pendingGhost.set(round, job);
+    return job;
+  };
+
+  /** Regular-shift opponent: the picked ghost replaces the preset target. */
+  const withGhost = (d: DraftState): DraftState => {
+    if (d.phase === 'done' || d.bounty !== 'regular' || d.round < 2 || d.round >= ROUND_COUNT) return d;
+    const hit = ghostByRound.get(d.round);
+    if (!hit) return d;
+    const g = hit.record;
+    const target: ClashTarget = {
+      kind: 'ghost',
+      name: g.name,
+      build: { chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock },
+    };
+    return { ...d, target };
+  };
+
+  const aiTagOf = (d: DraftState): AiTag | null => {
+    if (d.bounty !== 'regular') return null;
+    return ghostByRound.get(d.round)?.record.aiTag ?? null;
+  };
+
+  const intelNow = (): HudState['intel'] => {
+    const intel = currentIntel(withGhost(draft));
+    if (!intel) return null;
+    const ai = aiTagOf(draft);
+    return ai ? { ...intel, aiTag: ai } : intel;
+  };
+
+  // ---- build / hud views ----------------------------------------------------------
+  const locked = (): boolean => leverLocked(draft);
+
+  const buildView = (): BuildView => {
+    const d = withGhost(draft);
+    const belt = d.conveyors[0] ?? [];
+    return {
+      round: d.round,
+      chassis: d.build.chassis,
+      loadout: d.build.loadout,
+      stars: d.build.stars,
+      unlockedSlots: d.unlockedSlots,
+      target: d.target,
+      conveyor: belt.map((o) => ({ uid: o.uid, part: o.part, rarity: o.rarity, bonus: o.bonus })),
+      guidedUid: d.round === 1 && belt.length > 0 ? belt[0].uid : null,
+      overclock: d.build.overclock,
+      knobVisible: d.round >= KNOB_UNLOCK_ROUND,
+      leverLocked: locked(),
+      leverWiggle: !locked() && !launchedThisRound,
+      labelsVisible: d.round > 1,
+      spotlight: d.round === 1 && belt.length > 0,
+      repair: d.phase === 'repair',
+      locale: localeStore.get(),
+    };
+  };
+
+  const hintFor = (): string | null => {
+    const M = MESSAGES[localeStore.get()];
+    if (uiPhase !== 'build' && uiPhase !== 'repair') return null;
+    if (draft.phase === 'repair') return M.hint.repair;
+    if (draft.round === 1) return null;
+    if (draft.round === CHASSIS_ROUND) return M.hint.refit;
+    if (draft.round === ROUND_COUNT) return M.hint.finalRound;
+    if (roundPlan(draft.round).bountyChoice) return M.hint.bounty;
+    return M.hint.build;
+  };
+
+  const hudState = (): HudState & { loadout: DraftState['build']['loadout']; stars: DraftState['build']['stars']; chassis: ChassisId } => {
+    const d = withGhost(draft);
+    const locale = localeStore.get();
+    return {
+      phase: uiPhase,
+      round: d.round,
+      roundStatus: d.roundStatus,
+      integrity: d.integrity,
+      integrityMax: INTEGRITY_CELLS,
       muted,
+      vsLabel: q.vsCode,
+      opponent: d.target.kind === 'ghost' ? d.target.name : null,
+      intel: intelNow(),
+      bountyChosen: d.bounty === 'bounty',
+      synergies: activeSynergies(synergyOf(d.build)),
+      banner,
+      certificate,
+      hint: hintFor(),
+      consoleHeight: scene.getConsoleHeight(),
+      locale,
+      loadout: d.build.loadout,
+      stars: d.build.stars,
+      chassis: d.build.chassis,
+    };
+  };
+
+  const updatePrediction = (): void => {
+    const d = withGhost(draft);
+    try {
+      scene.setPrediction(predictImpactEnergy(d.build, d.target), isRedZone(d.build.overclock));
+    } catch {
+      /* the LED board is decorative */
+    }
+  };
+
+  function render(): void {
+    hud.render(hudState());
+  }
+
+  const refresh = (): void => {
+    scene.refreshBuild();
+    updatePrediction();
+    render();
+  };
+
+  /** Applies a draft transition; null = rejected, nothing changes. */
+  const apply = (next: DraftState | null): boolean => {
+    if (!next) return false;
+    const roundChanged = next.round !== draft.round;
+    draft = next;
+    if (roundChanged) {
+      launchedThisRound = false;
+      void ensureGhost(draft.round);
+    }
+    refresh();
+    return true;
+  };
+
+  // ---- certificate ---------------------------------------------------------------
+  const serialOf = (): string => `RIG0-${(draft.seed >>> 0).toString(16).toUpperCase().padStart(8, '0').slice(-6)}`;
+
+  const showCertificate = async (): Promise<void> => {
+    const token = ++certToken;
+    const passed = draft.outcome === 'factory';
+    const locale = localeStore.get();
+    uiPhase = 'certificate';
+    banner = null;
+    let photo = '';
+    try {
+      await Promise.race([loader.preloadReady(), timeout(1500)]);
+      photo = scene.capturePortrait({ loadout: draft.build.loadout, chassis: draft.build.chassis, stars: draft.build.stars, locale });
+    } catch {
+      photo = '';
+    }
+    if (token !== certToken) return; // restarted while the photo was being taken
+    const code = encodeVsCode(draft.build);
+    certificate = {
+      passed,
+      chassis: draft.build.chassis,
+      loadout: draft.build.loadout,
+      stars: draft.build.stars,
+      overclock: draft.build.overclock,
+      serial: serialOf(),
+      vsCode: code,
+      link: challengeLink(window.location.origin, window.location.pathname, code),
+      photo,
+      maxJoules,
+      totalJoules,
+      roundStatus: draft.roundStatus,
+      integrityLeft: draft.integrity,
+      defeatReason: passed ? null : draft.defeatReason,
+      scrappedBy: passed ? null : scrappedBy,
+      locale: localeStore.get(),
+    };
+    render();
+    if (passed) {
+      void submitGhost({ vsCode: code, name: handleName(), round: ROUND_COUNT, final: true }, { search: q.search });
+    }
+  };
+
+  const handleName = (): string => `UNIT_${(draft.seed % 10000).toString().padStart(4, '0')}`;
+
+  // ---- clash lifecycle -----------------------------------------------------------
+  const finishClash = (result: ClashResult, seconds: number, token: number): void => {
+    if (token !== clashToken || uiPhase !== 'clash') return;
+    clash = null;
+    hud.hideTicker(false);
+    maxJoules = Math.max(maxJoules, result.maxHitEnergy);
+    totalJoules += result.totalEnergy;
+    const before = withGhost(draft);
+    const fought = before.target;
+    const resolved = resolveClash(before, result, seconds, clashSeed);
+    const M = MESSAGES[localeStore.get()];
+    const won = result.winner === 'player';
+    draft = resolved;
+    uiPhase = 'roundEnd';
+    if (resolved.phase === 'done') scrappedBy = !won && fought.kind === 'ghost' ? fought.name : null;
+    if (won) {
+      banner = { kind: 'clear', text: resolved.phase === 'done' ? M.banner.finalClear : M.banner.clear };
+      if (before.round >= 2 && before.round < ROUND_COUNT) {
+        void submitGhost({ vsCode: encodeVsCode(before.build), name: handleName(), round: before.round, final: false }, { search: q.search });
+      }
+    } else {
+      banner = { kind: resolved.phase === 'done' ? 'scrap' : 'repair', text: resolved.phase === 'done' ? M.banner.scrap : M.banner.repair };
+    }
+    render();
+    const next = resolved;
+    void timeout(q.testMode ? 0 : ROUND_CLEAR_MS).then(() => {
+      if (token !== clashToken) return;
+      banner = null;
+      if (next.phase === 'done') {
+        void showCertificate();
+        return;
+      }
+      uiPhase = next.phase === 'repair' ? 'repair' : 'build';
+      launchedThisRound = false;
+      void ensureGhost(next.round);
+      refresh();
     });
   };
 
-  const resetLevel = (nextIdx = levelIdx): void => {
-    levelIdx = nextIdx;
-    spinsLeft = GREYBOX_LEVELS[levelIdx].maxSpins;
-    dualHits = 0;
-    tripleHits = 0;
-    status = 'calibrating';
-    placement = {};
-    lastResult = null;
-    rigScene.syncPlacement(placement);
-    renderHud();
+  const launch = (): boolean => {
+    if (uiPhase !== 'build' || locked()) return false;
+    const d = withGhost(draft);
+    draft = d;
+    launchedThisRound = true;
+    clashSeed = q.testMode ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0 : randomSeed();
+    clashToken++;
+    uiPhase = 'clash';
+    banner = null;
+    clash = createClash({ player: d.build, target: d.target, seed: clashSeed });
+    render();
+    scene.playClash(clash);
+    return true;
   };
 
-  rigScene = createRigScene(
+  // The scene hands over the lever pull; pending ghost answers get one short grace.
+  const requestLaunch = (): boolean => {
+    if (uiPhase !== 'build' || locked()) return false;
+    const pending = pendingGhost.get(draft.round);
+    if (q.testMode || !pending) return launch();
+    void Promise.race([pending, timeout(400)]).then(() => {
+      launch();
+    });
+    return true;
+  };
+
+  // ---- audio unlock: never create an AudioContext before a user gesture -----------
+  const unlockAudio = (): void => synth.unlock();
+
+  // ---- scene -------------------------------------------------------------------
+  const scene: ClashSceneHandle = createClashScene(
     canvas,
     {
-      getLevel: () => GREYBOX_LEVELS[levelIdx],
-      getPlacement: () => placement,
-      canSpin: () => status === 'calibrating' && spinsLeft > 0,
-      consumeSpinSeed: () => {
-        spinCounter++;
-        return testMode ? baseSeed + spinCounter * 131 : ((Date.now() ^ (spinCounter * 2654435761)) >>> 0);
+      getBuild: buildView,
+      onInstall(uid, slot) {
+        const next = installOffer(draft, uid, slot);
+        if (!next) {
+          scene.flashSlots();
+          return;
+        }
+        apply(next);
+        if (draft.conveyors.length === 0 && draft.phase === 'build') scene.kick(0.5);
       },
-      onPlacementChanged(next) {
-        placement = next;
-        renderHud();
+      onLeverPull() {
+        requestLaunch();
       },
-      onProbUpdate(est) {
-        estimate = est;
-        renderHud();
+      onOverclockChange(value) {
+        apply(setOverclock(draft, value));
       },
-      onAudioEvent(ev) {
-        switch (ev.type) {
-          case 'unlock':
-            synth.unlock();
-            break;
-          case 'snap':
-            synth.playSnap();
-            break;
-          case 'detach':
-            synth.playDetach();
-            break;
-          case 'lever_pull':
-            synth.playLeverPull();
-            break;
-          case 'reel_tick':
-            synth.playReelTick(ev.reelIndex);
-            break;
-          case 'reel_stop':
-            synth.playReelStop(ev.reelIndex, ev.isZero);
-            break;
+      onUserGesture: unlockAudio,
+      onAudio(cue, intensity, step) {
+        synth.play(cue, intensity, step);
+      },
+      onRoar(level, pitch) {
+        synth.roar(level, pitch);
+      },
+      onClashEvent(ev, _side, screen) {
+        if (ev.type === 'hit' && ev.joules > 0) {
+          const M = MESSAGES[localeStore.get()];
+          hud.popup(`${Math.round(ev.joules)} ${M.units.joules}`, screen.x, screen.y, ev.crit ? 'crit' : 'joule');
         }
       },
-      onSpinComplete(result) {
-        lastResult = result;
-        spinsLeft = Math.max(0, spinsLeft - 1);
-        if (result.isDualZero) dualHits++;
-        if (result.isTripleZero) tripleHits++;
-
-        if (isLevelComplete(GREYBOX_LEVELS[levelIdx], dualHits, tripleHits)) {
-          status = 'cleared';
-          synth.playWinChord();
-          rigScene.flashWin();
-        } else if (spinsLeft === 0) {
-          status = 'failed';
-          synth.playFailBuzz();
-        }
-        renderHud();
+      onClashFrame(snapshot) {
+        if (snapshot.combo > 0) hud.setTicker(snapshot.combo, snapshot.totalEnergy);
+      },
+      onClashDone(result, snapshot) {
+        finishClash(result, snapshot.time, clashToken);
       },
     },
-    testMode,
+    { locale: localeStore.get(), loader },
   );
 
-  window.addEventListener('keydown', (ev) => {
-    if (ev.code === 'Space' && !ev.repeat) {
-      ev.preventDefault();
-      rigScene.triggerPull();
-    } else if (ev.code === 'KeyR' && !ev.repeat) {
-      resetLevel(levelIdx);
-    }
+  // ---- hud ---------------------------------------------------------------------
+  const restart = (): void => {
+    clashToken++;
+    certToken++;
+    clash = null;
+    synth.roar(0, 0);
+    hud.hideTicker(true);
+    ghostByRound.clear();
+    pendingGhost.clear();
+    draft = createDraft(baseSeed(), { vs: q.vs });
+    uiPhase = 'build';
+    banner = null;
+    certificate = null;
+    launchedThisRound = false;
+    maxJoules = 0;
+    totalJoules = 0;
+    scrappedBy = null;
+    refresh();
+  };
+
+  const hud = createBrawlerHud(hudRoot, {
+    locale: localeStore.get(),
+    persistLocale: (l) => localeStore.set(l),
+    actions: {
+      onToggleMute() {
+        muted = !muted;
+        synth.setMuted(muted);
+        render();
+      },
+      onRestart: restart,
+      onPickChassis(chassis) {
+        apply(chooseChassis(draft, chassis));
+      },
+      onChooseBounty(mode) {
+        apply(chooseBounty(draft, mode));
+      },
+      onRepairReshuffle() {
+        apply(repairReshuffle(draft));
+      },
+      onRepairRetry() {
+        if (apply(retryRound(draft))) {
+          uiPhase = 'build';
+          refresh();
+        }
+      },
+    },
   });
 
-  if (testMode) {
-    window.__RIG0_TEST__ = rigScene.getTestBridge();
+  // Live language sync, also while the codex / certificate modals are open.
+  localeStore.subscribe((l) => {
+    scene.setLocale(l);
+    hud.setLocale(l);
+    scene.refreshBuild();
+    render();
+  });
+
+  // Keyboard: any key counts as a gesture; Space launches only when nothing else owns the keyboard.
+  window.addEventListener('keydown', (ev) => {
+    unlockAudio();
+    if (ev.code !== 'Space' || ev.repeat) return;
+    if (hud.isModalOpen()) return;
+    const el = ev.target as HTMLElement | null;
+    const tag = el?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+    if (uiPhase !== 'build' || locked()) return;
+    ev.preventDefault();
+    requestLaunch();
+  });
+
+  window.addEventListener('resize', () => render());
+
+  // ---- test bridge ----------------------------------------------------------------
+  const stateOf = (): Rig0TestState => ({
+    phase: uiPhase,
+    draftPhase: draft.phase,
+    round: draft.round,
+    integrity: draft.integrity,
+    roundStatus: draft.roundStatus,
+    build: draft.build,
+    unlockedSlots: draft.unlockedSlots,
+    conveyor: (draft.conveyors[0] ?? []).map((o) => ({ uid: o.uid, part: o.part })),
+    leverLocked: locked(),
+    bounty: draft.bounty,
+    target: withGhost(draft).target,
+    outcome: draft.outcome,
+    locale: localeStore.get(),
+    seed: draft.seed,
+    vs: q.vsCode,
+    certificate: certificate !== null,
+    assets: scene.readyAssets,
+  });
+
+  if (q.testMode) {
+    window.__RIG0_TEST__ = {
+      getStatus: stateOf,
+      getState: stateOf,
+      getScreenPoints: () => scene.getScreenPoints(),
+      getConsoleHeight: () => scene.getConsoleHeight(),
+      isPortrait: () => scene.isPortrait(),
+      isModalOpen: () => hud.isModalOpen(),
+      getReadyAssets: () => scene.readyAssets,
+      setLocale: (l) => localeStore.set(l),
+      setOverclock: (v) => apply(setOverclock(draft, v)),
+      installOffer: (uid, slot) => apply(installOffer(draft, uid, slot)),
+      movePart: (from, to) => apply(movePart(draft, from, to)),
+      chooseChassis: (c) => apply(chooseChassis(draft, c)),
+      chooseBounty: (m) => apply(chooseBounty(draft, m)),
+      launch: () => {
+        if (uiPhase !== 'build' || locked()) return false;
+        return launch();
+      },
+      repairReshuffle: () => apply(repairReshuffle(draft)),
+      retryRound: () => {
+        if (!apply(retryRound(draft))) return false;
+        uiPhase = 'build';
+        refresh();
+        return true;
+      },
+      capturePortrait: () =>
+        scene.capturePortrait({ loadout: draft.build.loadout, chassis: draft.build.chassis, stars: draft.build.stars, locale: localeStore.get() }),
+      restart,
+      fastFinishClash: () => {
+        if (uiPhase !== 'clash') return false;
+        const d = draft;
+        const run = runClash({ player: d.build, target: d.target, seed: clashSeed });
+        finishClash(run.result, run.snapshot.time, clashToken);
+        scene.refreshBuild();
+        return true;
+      },
+    };
   }
 
-  renderHud();
+  void ensureGhost(draft.round);
+  refresh();
 }
 
 bootstrap();

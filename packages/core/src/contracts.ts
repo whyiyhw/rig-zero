@@ -11,6 +11,7 @@
  */
 
 import type {
+  AiTag,
   ChassisId,
   Clash,
   ClashEvent,
@@ -318,6 +319,15 @@ export interface GhostRecord {
   readonly loadout: Loadout;
   readonly stars: StarMap;
   readonly overclock: number;
+  /** Optional AI-opponent tag (Batch 4A); older records simply omit it. */
+  readonly aiTag?: AiTag;
+}
+
+/** Optional context the entry passes along when asking for a ghost feed (Batch 4A). */
+export interface GhostFeedContext {
+  readonly round: number;
+  /** Settled prior rounds only; never the current round's build. */
+  readonly historySummary?: readonly { readonly round: number; readonly won: boolean; readonly vsCode?: string }[];
 }
 
 export interface GhostFeedResponse {

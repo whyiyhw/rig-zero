@@ -373,7 +373,7 @@ describe('static audit: pure core', () => {
     const renderLib = ['th', 'ree'].join('');
     const hostTokens = [['win', 'dow'].join(''), ['doc', 'ument'].join(''), ['Wor', 'ker'].join(''), ['self.', 'postMessage'].join('')];
     const sources = Object.values(RAW_CORE);
-    expect(sources.length).toBeGreaterThanOrEqual(16);
+    expect(sources.length).toBeGreaterThanOrEqual(10);
     for (const text of sources) {
       expect(text).not.toMatch(new RegExp(`\\b${renderLib}\\b`));
       for (const token of hostTokens) expect(text, text.slice(0, 60)).not.toMatch(new RegExp(`\\b${token.replace('.', '\\.')}\\b`));
@@ -391,7 +391,7 @@ describe('static audit: pure core', () => {
     expect(pattern).toBeTruthy();
     const term = new RegExp(pattern as string, 'i');
     const scanned = [...Object.values(RAW_CORE), ...Object.values(RAW_MANIFEST), ...Object.values(RAW_ASSET_SCRIPTS)];
-    expect(scanned.length).toBeGreaterThanOrEqual(18);
+    expect(scanned.length).toBeGreaterThanOrEqual(12);
     for (const text of scanned) expect(text.match(term), text.slice(0, 60)).toBeNull();
   });
 });

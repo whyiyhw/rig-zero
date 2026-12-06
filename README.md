@@ -1,18 +1,16 @@
 # RIG-0（零号调机台 / Calibrator Zero）
 
-面向 **Tripothon S1.5 Game Jam（Chapter Zero）** 的哑光工业玩具风 3D 轻肉鸽概率调机游戏。
+面向 **Tripothon S1.5 Game Jam** 的潮玩工业风 2.5D 单轨对撞轻肉鸽。界面默认 **中文（`zh`）**，右上角常驻 `EN / 中文` 切换，支持 `?lang=zh|en` 与 `localStorage` 记忆。
 
-你是一名第零批原型机（Batch #000）出厂前夜的红队质检工程师：把物理改装模块（校准楔、安全橙磁铁、配重圆柱、联动齿轮等）吸附到机台锚点上，亲眼把顶部红绿 LED 点阵概率曲线掰向归零标靶 **`0-0-0`（ZERO LOCK）**，再拉下拉杆完成验收。
+## 玩法一览
 
-## 线上试玩与部署
-
-- 线上地址（Cloudflare Pages）：https://rig-zero.pages.dev
-- 线上确定性测试模式：https://rig-zero.pages.dev/?test=1&seed=42
-- 一键重新构建并部署上线（先过 `build-budget` 门禁）：
-
-```bash
-npm run deploy:cf
-```
+- **24 种零件 / 6 个槽位 / 3 种底盘 / 4 套羁绊 / 6 轮**：每轮从传送带 3 选 1 装机，拧旋钮超频（黄区起可能震脱零件，红区为工业超临界过载），拉红杆发车与对手单轨对撞。
+- 第 1 轮是撞墙教学；第 3 轮起可换底盘、选择常规班次或越级悬赏（奖励紫金零件与扩展槽）；第 6 轮是终局对手。
+- 完整性 2 格：输一轮扣 1 格并进入返修台（重洗传送带换件，或自由挪动零件与改超频），再复仇重战；2 格耗尽即报废。
+- 通关颁发《出厂证》，失败颁发《报废证》，均带 4:3 机台照片与 18 位挑战码。
+- **`?vs=CODE`**：打开他人的挑战链接，对方的机台会在第 6 轮等你（非法或伪造的码会被忽略）。
+- 异步幽灵：第 2 轮起从 `/api/ghosts` 拉取其他玩家的机台，超时或离线时自动退回本地 20 台种子对手。
+- `UNIT CODEX`（零件图鉴）展示每个模型的来源与 Tripo 生成记录。
 
 ## 快速开始
 
@@ -21,18 +19,38 @@ npm install
 npm run dev
 ```
 
-打开浏览器后即可拖拽桌面右侧的 **黄色校准楔** 与 **安全橙磁铁** 到机台高亮锚点，观察上方红绿 LED 点阵概率柱实时变绿，点击/拖拽右侧红球拉杆（或按 `Space`）执行校准测试。
+- 确定性测试模式：`http://localhost:5173/?test=1&seed=42`（不访问外网；仅此模式挂载只读 `window.__RIG0_TEST__`）
 
-- 确定性测试模式：`http://localhost:5173/?test=1&seed=42`
+## 验证与门禁
 
-## 验证与门禁命令
+所有验证统一走 `run-gate.sh`（自动加载 nvm，并在依赖变化时执行 `npm ci`）：
 
 ```bash
 bash scripts/run-gate.sh typecheck
 bash scripts/run-gate.sh test
+bash scripts/run-gate.sh balance
 bash scripts/run-gate.sh build-budget
 ```
 
+`build-budget` 校验：全量 JS gzip ≤ 500KB、首屏 GLB ≤ 1.5MB、总 GLB ≤ 3MB、零博彩术语、零外网 CDN、`packages/core` 不引用 Three / DOM / Worker。
+
+## 部署
+
+```bash
+bash scripts/deploy-cf.sh
+```
+
+构建并发布到 Cloudflare Pages（`rig-zero`）。`public/_redirects` 将旧原型地址 `/proto-a`、`/proto-b` 301 到首页；旧版本与原型保存在 git 标签 `archive/v1-and-protos`。
+
+## 目录
+
+- `packages/core`：纯 TS 确定性物理、道具 / 羁绊、挑战码、`i18n` 词典与契约
+- `packages/scene`：Three.js 渲染、卡通描边、操纵台与拖拽
+- `packages/audio`：纯 Web Audio 合成音效（零音频文件）
+- `packages/assets`：模型清单、GLB 加载器与程序化零件
+- `packages/ui`：原生 DOM HUD、图鉴、证书与幽灵客户端
+- `src/main.ts`：唯一入口，只负责装配
+
 ## 文档
-- 工程实施方案：[docs/plans/2026-12-05-rig-zero-plan.md](docs/plans/2026-12-05-rig-zero-plan.md)
+- 当前方案：[docs/plans/2026-12-06-rig-zero-v2-plan.md](docs/plans/2026-12-06-rig-zero-v2-plan.md)
 - 仓库协作契约：[AGENTS.md](AGENTS.md)

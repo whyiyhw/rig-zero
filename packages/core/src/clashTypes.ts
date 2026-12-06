@@ -91,6 +91,13 @@ export function starOf(stars: StarMap | undefined, slot: SlotId): StarLevel {
 /** Two-character weakness badges shown on the folded bounty capsule. */
 export type WeaknessTag = 'oil' | 'wedge' | 'steal' | 'saw' | 'blast';
 
+/** Optional AI-opponent tag a ghost may carry (Batch 4A). Language neutral keys only. */
+export interface AiTag {
+  readonly provider?: string;
+  readonly mode?: string;
+  readonly intentKey?: string;
+}
+
 export interface EnemyIntel {
   /** Handle such as `@UNIT_00_PRIME`; language neutral. */
   readonly name: string;
@@ -99,6 +106,8 @@ export interface EnemyIntel {
   readonly weakness: readonly WeaknessTag[];
   /** Synergy the opponent leans on hardest, for the capsule icon. */
   readonly family: SynergyId | null;
+  /** Set when the opponent came from an AI-assisted ghost; absent otherwise. */
+  readonly aiTag?: AiTag;
 }
 
 // ---------------------------------------------------------------------------
