@@ -1,0 +1,1279 @@
+/**
+ * RIG-0 v2 stage: fixed-camera 2.5D rail, gantry sockets, console deck and the
+ * clash replay. Implements the frozen `ClashSceneHandle` from `@core/contracts`.
+ *
+ * Everything lives in the instance returned by `createClashScene`: the part
+ * pool, VFX, textures, render loop and pointer listeners are all released by
+ * `dispose()`. There are no module-level Three.js caches in this file.
+ */
+import * as THREE from 'three';
+import {
+  PART_IDS,
+  SLOT_IDS,
+  type ChassisId,
+  type Clash,
+  type ClashEvent,
+  type ClashSnapshot,
+  type DebrisState,
+  type PartId,
+  type Side,
+  type SlotId,
+  type StarLevel,
+} from '@core/clashTypes';
+import { CLASH_TICK_HZ, TRACK_END, TRACK_HALF } from '@core/clash';
+import { SLOT_OFFSETS } from '@core/parts';
+import { MESSAGES, formatMessage, type Locale } from '@core/i18n';
+import type {
+  AssetLoadReport,
+  BuildView,
+  ClashCue,
+  ClashSceneHandle,
+  ClashScreenPoints,
+  PortraitParams,
+  SceneCallbacks,
+  ScreenPoint,
+} from '@core/contracts';
+import { applyRoomEnvironment, createAssetLoader, type AssetLoader, type RoomEnvironmentHandle } from '@assets/loader';
+import { SHARED_ASSET_FLAG, STAR_DECOR_NAME, disposeObject3D } from '@assets/proceduralParts';
+import { PALETTE, updateOutlineResolution } from './toonOutline';
+import {
+  SNAP_RADIUS_PX,
+  applyFraming,
+  computeFraming,
+  consoleHeightFor,
+  isPortraitViewport,
+  nearestSlot,
+  projectToCanvasPx,
+  slotWorld,
+  type Framing,
+} from './stageLayout';
+import { createConsoleDeck, zoneOf, type ConsoleDeck } from './consoleDeck';
+import { ClashVfx, type Anchor } from './clashVfx';
+import { createTextLabel, type TextLabel } from './labelTexture';
+
+export interface ClashSceneOptions {
+  readonly locale?: Locale;
+  /** Share a loader (the entry owns it then). Omitted: the scene creates and frees its own. */
+  readonly loader?: AssetLoader;
+}
+
+type AudioTagCue = Readonly<Record<string, ClashCue>>;
+const TAG_CUE: AudioTagCue = {
+  quack: 'quack',
+  anvil: 'slam',
+  spring: 'spring',
+  bomb: 'bomb',
+  saw: 'saw',
+  oil: 'oil',
+  thief: 'thief',
+  mirror: 'mirror',
+  watch: 'watch',
+  toast: 'toast',
+  weld: 'weld',
+  hammer: 'hammer',
+  chicken: 'chicken',
+};
+
+interface PartSlotView {
+  readonly id: PartId;
+  readonly star: StarLevel;
+}
+
+// ---------------------------------------------------------------------------
+// Instance-scoped `part:star` pool
+// ---------------------------------------------------------------------------
+
+class ObjectPool {
+  private readonly templates = new Map<string, THREE.Object3D>();
+  private readonly free = new Map<string, THREE.Object3D[]>();
+
+  constructor(private readonly factory: (key: string) => THREE.Object3D) {}
+
+  /** Clones share geometry + materials with the template, so a pooled object costs no GPU memory. */
+  acquire(key: string): THREE.Object3D {
+    const spare = this.free.get(key)?.pop();
+    if (spare) {
+      spare.visible = true;
+      return spare;
+    }
+    let tpl = this.templates.get(key);
+    if (!tpl) {
+      tpl = this.factory(key);
+      this.templates.set(key, tpl);
+    }
+    const obj = tpl.clone(true);
+    obj.userData[SHARED_ASSET_FLAG] = true; // geometry belongs to the template
+    return obj;
+  }
+
+  release(key: string, obj: THREE.Object3D): void {
+    obj.removeFromParent();
+    obj.position.set(0, 0, 0);
+    obj.rotation.set(0, 0, 0);
+    obj.scale.set(1, 1, 1);
+    obj.visible = false;
+    let list = this.free.get(key);
+    if (!list) {
+      list = [];
+      this.free.set(key, list);
+    }
+    if (list.length < 12) list.push(obj);
+  }
+
+  /** Forgets every template (a real GLB replaced a procedural one). Live clones keep working. */
+  reset(): void {
+    for (const t of this.templates.values()) {
+      t.userData[SHARED_ASSET_FLAG] = false;
+      disposeObject3D(t);
+    }
+    this.templates.clear();
+    this.free.clear();
+  }
+
+  dispose(): void {
+    this.reset();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Car view
+// ---------------------------------------------------------------------------
+
+interface CarView {
+  readonly side: Side;
+  readonly facing: 1 | -1;
+  readonly root: THREE.Group;
+  readonly pivot: THREE.Group;
+  readonly inner: THREE.Group;
+  chassisKey: string | null;
+  chassisObj: THREE.Object3D | null;
+  readonly parts: Map<SlotId, { key: string; obj: THREE.Object3D }>;
+  spinners: THREE.Object3D[];
+}
+
+const PIVOT_Y = 0.35;
+
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (o.userData[SHARED_ASSET_FLAG]) return;
+    m.geometry.dispose();
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      const t = (mat as THREE.MeshBasicMaterial).map;
+      if (t) t.dispose();
+      mat.dispose();
+    }
+  });
+}
+
+export function createClashScene(
+  canvas: HTMLCanvasElement,
+  callbacks: SceneCallbacks,
+  options: ClashSceneOptions = {},
+): ClashSceneHandle {
+  let disposed = false;
+  let locale: Locale = options.locale ?? 'zh';
+  const ownLoader = !options.loader;
+  const loader = options.loader ?? createAssetLoader();
+
+  canvas.style.touchAction = 'none';
+  canvas.style.userSelect = 'none';
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
+  renderer.autoClear = false;
+  renderer.setClearColor(PALETTE.deskSurface, 1);
+
+  let W = Math.max(1, canvas.clientWidth || canvas.width || 390);
+  let H = Math.max(1, canvas.clientHeight || canvas.height || 844);
+  renderer.setSize(W, H, false);
+
+  // ---- scenes ----------------------------------------------------------
+  const stage = new THREE.Scene();
+  stage.background = new THREE.Color(0xe4e4df);
+  const env: RoomEnvironmentHandle = applyRoomEnvironment(renderer, stage);
+  stage.add(new THREE.HemisphereLight(0xffffff, 0xb8b8b0, 1.4));
+  const key = new THREE.DirectionalLight(0xffffff, 2.4);
+  key.position.set(-3, 6, 7);
+  stage.add(key);
+
+  const overlay = new THREE.Scene();
+  overlay.environment = env.texture;
+  overlay.add(new THREE.AmbientLight(0xffffff, 1.5));
+  const overlaySun = new THREE.DirectionalLight(0xffffff, 2.2);
+  overlaySun.position.set(-300, 500, 700);
+  overlay.add(overlaySun);
+  const overlayCam = new THREE.OrthographicCamera(0, W, H, 0, -2000, 2000);
+
+  const pool = new ObjectPool((k) => {
+    const [kind, a, b] = k.split(':');
+    if (kind === 'c') return loader.createChassis(a as ChassisId);
+    if (kind === 'j') return loader.createJunk(Number(a));
+    return loader.createPart(a as PartId, Number(b) as StarLevel);
+  });
+
+  const deck: ConsoleDeck = createConsoleDeck(W, H, {
+    locale,
+    makePart: (part) => loader.createPart(part, 1),
+  });
+  deck.scene.environment = env.texture;
+
+  const vfx = new ClashVfx(stage);
+
+  // ---- static stage dressing ------------------------------------------
+  const stageOwned: THREE.Object3D[] = [];
+  const mkBox = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): THREE.Mesh => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshToonMaterial({ color }));
+    m.position.set(x, y, z);
+    stage.add(m);
+    stageOwned.push(m);
+    return m;
+  };
+  mkBox(2 * TRACK_END, 0.1, 1.7, PALETTE.charcoal, 0, -0.05, 0);
+  mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, 0.82);
+  mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, -0.82);
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 4; i++) mkBox(0.12, 0.1, 1.7, i % 2 ? PALETTE.charcoal : PALETTE.safetyOrange, s * (TRACK_HALF + i * 0.12), 0.01, 0);
+  }
+  const floor = mkBox(60, 0.1, 14, PALETTE.deskSurface, 0, -0.16, -2.5);
+  void floor;
+  mkBox(60, 10, 0.2, 0xe9e9e4, 0, 4.4, -4);
+  mkBox(60, 0.3, 0.3, PALETTE.calibYellow, 0, 0.35, -3.8);
+  for (let i = -3; i <= 3; i++) mkBox(0.5, 3.4, 0.1, i % 2 ? 0xdcdcd6 : 0xe1e1db, i * 4.2, 1.7, -3.85);
+
+  // gantry (build mode only)
+  const gantry = new THREE.Group();
+  stage.add(gantry);
+  const gBeam = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.16, 0.3), new THREE.MeshToonMaterial({ color: PALETTE.charcoal }));
+  gBeam.position.set(0, 2.75, -0.3);
+  gantry.add(gBeam);
+  for (const s of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.8, 0.3), new THREE.MeshToonMaterial({ color: PALETTE.charcoal }));
+    post.position.set(s * 2.6, 1.4, -0.3);
+    gantry.add(post);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.6), new THREE.MeshToonMaterial({ color: PALETTE.safetyOrange }));
+    foot.position.set(s * 2.6, 0.05, -0.3);
+    gantry.add(foot);
+  }
+  const namePlate: TextLabel = createTextLabel(3.0, 0.46, 768, 118, {
+    color: '#ffd000',
+    background: 'rgba(20,21,24,0.92)',
+    border: '#ff5a1f',
+  });
+  namePlate.mesh.position.set(0, 2.38, -0.1);
+  gantry.add(namePlate.mesh);
+
+  // sockets
+  interface Socket {
+    readonly group: THREE.Group;
+    readonly ring: THREE.Mesh;
+    readonly ringMat: THREE.MeshBasicMaterial;
+    readonly cross: THREE.Group;
+  }
+  const sockets = new Map<SlotId, Socket>();
+  const socketGeo = new THREE.TorusGeometry(0.26, 0.022, 8, 36);
+  const crossGeo = new THREE.BoxGeometry(0.3, 0.025, 0.02);
+  const crossMat = new THREE.MeshBasicMaterial({ color: 0x555a63 });
+  for (const slot of SLOT_IDS) {
+    const ringMat = new THREE.MeshBasicMaterial({ color: PALETTE.calibYellow, toneMapped: false });
+    const ring = new THREE.Mesh(socketGeo, ringMat);
+    const group = new THREE.Group();
+    const [sx, sy] = SLOT_OFFSETS[slot];
+    group.position.set(sx, sy, 0.42);
+    group.add(ring);
+    const cross = new THREE.Group();
+    const a = new THREE.Mesh(crossGeo, crossMat);
+    a.rotation.z = Math.PI / 4;
+    const b = new THREE.Mesh(crossGeo, crossMat);
+    b.rotation.z = -Math.PI / 4;
+    cross.add(a, b);
+    group.add(cross);
+    gantry.add(group);
+    sockets.set(slot, { group, ring, ringMat, cross });
+  }
+
+  // spotlight dimmer sits behind the machine, in front of the backdrop
+  const dimMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false });
+  const dimMesh = new THREE.Mesh(new THREE.PlaneGeometry(80, 40), dimMat);
+  dimMesh.position.set(0, 2, -0.6);
+  dimMesh.renderOrder = -5;
+  stage.add(dimMesh);
+  let dimTarget = 0;
+
+  // ---- cars / debris / wall -------------------------------------------
+  const makeCar = (side: Side): CarView => {
+    const root = new THREE.Group();
+    const pivot = new THREE.Group();
+    const inner = new THREE.Group();
+    pivot.position.y = PIVOT_Y;
+    inner.position.y = -PIVOT_Y;
+    root.add(pivot);
+    pivot.add(inner);
+    root.rotation.y = side === 'player' ? 0 : Math.PI;
+    stage.add(root);
+    return { side, facing: side === 'player' ? 1 : -1, root, pivot, inner, chassisKey: null, chassisObj: null, parts: new Map(), spinners: [] };
+  };
+  const player = makeCar('player');
+  const enemy = makeCar('enemy');
+  enemy.root.visible = false;
+  const debris = new Map<number, { key: string; obj: THREE.Object3D }>();
+  const blocks = new Map<number, { key: string; obj: THREE.Object3D }>();
+
+  function collectSpinners(car: CarView): void {
+    const list: THREE.Object3D[] = [];
+    for (const { obj } of car.parts.values()) {
+      obj.traverse((o) => {
+        if (o.name === STAR_DECOR_NAME) list.push(o);
+        if (typeof o.userData.spin === 'number') list.push(o);
+      });
+    }
+    car.spinners = list;
+  }
+
+  function syncCar(car: CarView, chassis: ChassisId, parts: Partial<Record<SlotId, PartSlotView>>): void {
+    const ck = `c:${chassis}`;
+    if (car.chassisKey !== ck || !car.chassisObj) {
+      if (car.chassisObj && car.chassisKey) pool.release(car.chassisKey, car.chassisObj);
+      car.chassisObj = pool.acquire(ck);
+      car.chassisKey = ck;
+      car.inner.add(car.chassisObj);
+    }
+    let changed = false;
+    for (const slot of SLOT_IDS) {
+      const want = parts[slot];
+      const wantKey = want ? `p:${want.id}:${want.star}` : null;
+      const have = car.parts.get(slot);
+      if (have && have.key === wantKey) continue;
+      changed = true;
+      if (have) {
+        pool.release(have.key, have.obj);
+        car.parts.delete(slot);
+      }
+      if (want && wantKey) {
+        const obj = pool.acquire(wantKey);
+        const [x, y] = SLOT_OFFSETS[slot];
+        obj.position.set(x, y, 0);
+        car.inner.add(obj);
+        car.parts.set(slot, { key: wantKey, obj });
+      }
+    }
+    if (changed) collectSpinners(car);
+    let crownSlot: SlotId | null = null;
+    for (const slot of SLOT_IDS) if (parts[slot]?.id === 'crown_beacon') crownSlot = slot;
+    if (crownSlot) {
+      const s = crownSlot;
+      vfx.setCrown(car.side, () => slotWorld({ x: car.root.position.x, y: car.root.position.y }, s, car.facing));
+    } else {
+      vfx.setCrown(car.side, null);
+    }
+  }
+
+  function carAnchor(car: CarView, slot?: SlotId): Anchor {
+    return () => {
+      if (slot) return slotWorld({ x: car.root.position.x, y: car.root.position.y }, slot, car.facing);
+      return new THREE.Vector3(car.root.position.x, car.root.position.y + 0.55, 0);
+    };
+  }
+  const carOf = (side: Side): CarView => (side === 'player' ? player : enemy);
+
+  // ---- render state ----------------------------------------------------
+  type Mode = 'build' | 'clash';
+  let mode: Mode = 'build';
+  let build: BuildView | null = null;
+  let lastBuildLocale: Locale | null = null;
+  let lastOfferIds = '';
+  const stageCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
+  const buildCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
+  const camFrom: Framing = computeFraming(W, H, 'build');
+  const camNow = { x: camFrom.x, y: camFrom.y, z: camFrom.z, lookX: camFrom.lookX, lookY: camFrom.lookY };
+  let kickAmt = 0;
+  let slotFlash = 0;
+  let hoverSlot: SlotId | null = null;
+  let hitStop = 0;
+  let shakeT = 0;
+
+  function stageHeight(): number {
+    return Math.max(1, H - consoleHeightFor(W, H));
+  }
+
+  function resize(): void {
+    renderer.setSize(W, H, false);
+    overlayCam.right = W;
+    overlayCam.top = H;
+    overlayCam.updateProjectionMatrix();
+    deck.resize(W, H);
+    const f = computeFraming(W, H, 'build');
+    applyFraming(buildCam, f, W / stageHeight());
+    camNow.x = f.x;
+    camNow.y = f.y;
+    camNow.z = f.z;
+    camNow.lookX = f.lookX;
+    camNow.lookY = f.lookY;
+    refreshBuild();
+  }
+
+  // ---- labels ----------------------------------------------------------
+  function drawNamePlate(): void {
+    if (!build) return;
+    const m = MESSAGES[locale];
+    const round = formatMessage(m.hud.roundOf, { n: build.round, total: 6 });
+    const tail = build.target.kind === 'ghost' ? `  ${build.target.name}` : '';
+    namePlate.setText(`${m.chassis[build.chassis].name} | ${round}${tail}`);
+  }
+
+  // ---- build refresh ---------------------------------------------------
+  function refreshBuild(): void {
+    if (disposed) return;
+    const b = callbacks.getBuild();
+    build = b;
+    if (lastBuildLocale !== b.locale) {
+      locale = b.locale;
+      lastBuildLocale = b.locale;
+    }
+    mode = 'build';
+    stopRun(false);
+    clearBattlefield();
+    player.root.position.set(0, 0, 0);
+    player.pivot.rotation.z = 0;
+    player.root.scale.setScalar(1);
+    enemy.root.visible = false;
+    vfx.setCrown('enemy', null);
+    const parts: Partial<Record<SlotId, PartSlotView>> = {};
+    for (const slot of SLOT_IDS) {
+      const id = b.loadout[slot];
+      if (id) parts[slot] = { id, star: b.stars[slot] ?? 1 };
+    }
+    syncCar(player, b.chassis, parts);
+    const open = new Set<SlotId>(b.unlockedSlots);
+    for (const [slot, s] of sockets) {
+      const unlocked = open.has(slot);
+      s.cross.visible = !unlocked;
+      s.ringMat.color.setHex(unlocked ? PALETTE.calibYellow : 0x6a6e76);
+      s.ring.scale.setScalar(unlocked ? 1 : 0.8);
+    }
+    gantry.visible = true;
+    dimTarget = b.spotlight ? 0.62 : 0;
+    deck.setBuild(b);
+    deck.setLocale(locale);
+    deck.setPrediction(lastJoules, lastDanger);
+    drawNamePlate();
+    const ids = b.conveyor.map((o) => o.uid).join(',');
+    if (ids && ids !== lastOfferIds) callbacks.onAudio('offer');
+    lastOfferIds = ids;
+  }
+
+  let lastJoules = 0;
+  let lastDanger = false;
+
+  function clearBattlefield(): void {
+    vfx.clear();
+    for (const d of debris.values()) pool.release(d.key, d.obj);
+    debris.clear();
+    for (const bl of blocks.values()) pool.release(bl.key, bl.obj);
+    blocks.clear();
+  }
+
+  // ---- clash playback --------------------------------------------------
+  interface Run {
+    clash: Clash;
+    acc: number;
+    doneFired: boolean;
+  }
+  let run: Run | null = null;
+
+  function stopRun(emitSilence: boolean): void {
+    if (run && emitSilence) callbacks.onRoar(0, 0);
+    run = null;
+  }
+
+  function toScreen(x: number, y: number): ScreenPoint {
+    return projectToCanvasPx(stageCam, new THREE.Vector3(x, y, 0), W, stageHeight());
+  }
+
+  function playClash(clash: Clash): void {
+    if (disposed) return;
+    stopRun(false);
+    clearBattlefield();
+    mode = 'clash';
+    gantry.visible = false;
+    dimTarget = 0;
+    run = { clash, acc: 0, doneFired: false };
+    applySnapshot(clash.getSnapshot());
+  }
+
+  function applySnapshot(s: ClashSnapshot): void {
+    const sync = (car: CarView, snap: ClashSnapshot['player']): void => {
+      const parts: Partial<Record<SlotId, PartSlotView>> = {};
+      for (const slot of SLOT_IDS) {
+        const p = snap.parts[slot];
+        if (p) parts[slot] = { id: p.id, star: p.star };
+      }
+      syncCar(car, snap.chassis, parts);
+      car.root.visible = true;
+      car.root.position.set(snap.x, snap.y, 0);
+      car.pivot.rotation.z = snap.pitch;
+      const squash = 1 + Math.min(0.12, snap.hitFlash * 0.08);
+      car.root.scale.set(squash, 2 - squash, 1);
+      if (snap.destroyed) vfx.setCrown(car.side, null);
+    };
+    sync(player, s.player);
+    if (s.enemy) sync(enemy, s.enemy);
+    else enemy.root.visible = false;
+
+    // debris
+    const seen = new Set<number>();
+    for (const d of s.debris) {
+      seen.add(d.id);
+      let rec = debris.get(d.id);
+      if (!rec) {
+        const key = debrisKey(d);
+        rec = { key, obj: pool.acquire(key) };
+        stage.add(rec.obj);
+        debris.set(d.id, rec);
+      }
+      const junk = d.kind === 'junk';
+      rec.obj.position.set(d.x, d.y - (junk ? 0.21 : 0), d.z);
+      rec.obj.rotation.set(d.roll, 0, d.rot);
+    }
+    for (const [id, rec] of [...debris]) {
+      if (!seen.has(id)) {
+        pool.release(rec.key, rec.obj);
+        debris.delete(id);
+      }
+    }
+    // wall blocks
+    const seenB = new Set<number>();
+    for (const b of s.blocks) {
+      seenB.add(b.id);
+      let rec = blocks.get(b.id);
+      if (!rec) {
+        const key = `j:${b.row + b.col}`;
+        rec = { key, obj: pool.acquire(key) };
+        stage.add(rec.obj);
+        blocks.set(b.id, rec);
+      }
+      rec.obj.position.set(b.x, b.y - 0.21, 0);
+      rec.obj.rotation.z = b.tilt;
+    }
+    for (const [id, rec] of [...blocks]) {
+      if (!seenB.has(id)) {
+        pool.release(rec.key, rec.obj);
+        blocks.delete(id);
+      }
+    }
+    vfx.syncOil(s.oil, nowSec());
+  }
+
+  function debrisKey(d: DebrisState): string {
+    if (d.kind === 'part' && d.part && PART_IDS.includes(d.part)) return `p:${d.part}:1`;
+    return `j:${d.variant & 3}`;
+  }
+
+  const nowSec = (): number => performance.now() / 1000;
+
+  function audio(cue: ClashCue, intensity?: number, step?: number): void {
+    callbacks.onAudio(cue, intensity, step);
+  }
+
+  function handleEvent(ev: ClashEvent, snap: ClashSnapshot): void {
+    const pc = carOf('player');
+    const ec = carOf('enemy');
+    const pos = (side: Side): THREE.Vector3 => carAnchor(carOf(side))();
+    const dirOf = (side: Side): 1 | -1 => carOf(side).facing;
+    let side: Side = 'player';
+    let at: ScreenPoint = toScreen(pc.root.position.x, 0.6);
+    const point = (x: number, y: number): void => {
+      at = toScreen(x, y);
+    };
+    switch (ev.type) {
+      case 'shakeoff': {
+        side = ev.car;
+        const p = slotWorld(carOf(ev.car).root.position, ev.slot, dirOf(ev.car));
+        vfx.partBurst(p.x, p.y);
+        audio('break', 0.5);
+        point(p.x, p.y);
+        break;
+      }
+      case 'oil_spray': {
+        side = ev.car;
+        const other: Side = ev.car === 'player' ? 'enemy' : 'player';
+        vfx.oilSpray(pos(other).x + dirOf(other) * 0.9, ev.x0, ev.x1);
+        audio('oil', 0.7);
+        point((ev.x0 + ev.x1) / 2, 0.1);
+        break;
+      }
+      case 'oil_slip': {
+        side = ev.car;
+        const p = pos(ev.car);
+        vfx.oilSlip(p.x, 0.1);
+        audio('oil', 0.4);
+        point(p.x, p.y);
+        break;
+      }
+      case 'oil_ignite': {
+        side = ev.car;
+        vfx.burn(carAnchor(carOf(ev.car)), 1.6);
+        audio('ignition', 0.8);
+        const p = pos(ev.car);
+        point(p.x, p.y);
+        break;
+      }
+      case 'grapple': {
+        side = ev.car;
+        vfx.tether(carAnchor(carOf(ev.car), 'front'), carAnchor(carOf(ev.target)), 'grapple');
+        audio('grapple', 0.8);
+        const p = pos(ev.target);
+        point(p.x, p.y);
+        break;
+      }
+      case 'magnet_yank': {
+        side = ev.car;
+        vfx.tether(carAnchor(carOf(ev.car), 'core'), carAnchor(carOf(ev.target), ev.slot), 'magnet');
+        vfx.magnetPull(ev.x, ev.y);
+        audio('magnet', 0.9);
+        point(ev.x, ev.y);
+        break;
+      }
+      case 'thief_steal': {
+        side = ev.car;
+        vfx.thiefSwap(carAnchor(carOf(ev.car), 'core'), carAnchor(carOf(ev.target), ev.slot));
+        audio('thief', 0.9);
+        const p = pos(ev.target);
+        point(p.x, p.y);
+        break;
+      }
+      case 'hit': {
+        point(ev.x, ev.y);
+        vfx.impact(ev.x, ev.y, ev.energy, ev.crit);
+        const k = Math.min(1, ev.energy / 1200);
+        audio('hit', k, ev.combo);
+        for (const t of ev.tags) {
+          const cue = TAG_CUE[t];
+          if (cue) audio(cue, Math.max(0.5, k));
+        }
+        kick(Math.min(1, 0.25 + k));
+        if (ev.crit || ev.energy > 600) hitStop = 0.11;
+        break;
+      }
+      case 'reflect': {
+        side = ev.car;
+        const p = pos(ev.car);
+        vfx.reflectFlare(p.x, p.y + 0.1, dirOf(ev.car));
+        audio('mirror', Math.min(1, ev.amount / 40 + 0.4));
+        point(p.x, p.y);
+        break;
+      }
+      case 'lift': {
+        side = ev.car;
+        const p = pos(ev.target);
+        vfx.dust(p.x, 0.1, 10);
+        audio('spring', Math.min(1, ev.vy / 7 + 0.3));
+        point(p.x, p.y);
+        break;
+      }
+      case 'saw': {
+        side = ev.car;
+        const sp = slotWorld(carOf(ev.car).root.position, 'front', dirOf(ev.car));
+        vfx.sawSparks(sp.x + dirOf(ev.car) * 0.3, sp.y, dirOf(ev.car));
+        audio('saw', Math.min(1, 0.4 + ev.segments * 0.2));
+        point(sp.x, sp.y);
+        break;
+      }
+      case 'scream': {
+        side = ev.car;
+        const sp = slotWorld(carOf(ev.car).root.position, 'top', dirOf(ev.car));
+        vfx.sonicRing(sp.x, sp.y, dirOf(ev.car));
+        audio('chicken', 0.7);
+        point(sp.x, sp.y);
+        break;
+      }
+      case 'burn': {
+        side = ev.car;
+        vfx.burn(carAnchor(carOf(ev.car)), 0.5);
+        audio('ignition', 0.3);
+        const p = pos(ev.car);
+        point(p.x, p.y);
+        break;
+      }
+      case 'shrapnel': {
+        side = ev.car;
+        const p = pos(ev.car);
+        vfx.shrapnel(p.x, p.y);
+        audio('shrapnel', 0.7);
+        point(p.x, p.y);
+        break;
+      }
+      case 'cracker': {
+        side = ev.car;
+        const sp = slotWorld(carOf(ev.car).root.position, 'back', dirOf(ev.car));
+        vfx.crackers(sp, dirOf(ev.car), ev.count);
+        audio('shrapnel', 0.5);
+        point(sp.x, sp.y);
+        break;
+      }
+      case 'missile': {
+        side = ev.car;
+        const other: Side = ev.car === 'player' ? 'enemy' : 'player';
+        const sp = slotWorld(carOf(ev.car).root.position, 'back', dirOf(ev.car));
+        vfx.missile(sp, pos(other).x);
+        audio('missile', 0.8);
+        point(sp.x, sp.y);
+        break;
+      }
+      case 'stall': {
+        side = ev.car;
+        const p = pos(ev.car);
+        if (ev.cause === 'nitro') vfx.freezeRing(p.x, p.y);
+        else if (ev.cause === 'microwave') vfx.shockwave(p.x, p.y, 0.9, 0xff7a1a);
+        else if (ev.cause === 'hammer') vfx.impact(p.x, p.y + 0.4, 200, false);
+        else vfx.dust(p.x, 0.1, 6);
+        audio(ev.cause === 'hammer' ? 'hammer' : ev.cause === 'microwave' ? 'weld' : ev.cause === 'nitro' ? 'watch' : 'locked', 0.6);
+        point(p.x, p.y);
+        break;
+      }
+      case 'toast_block': {
+        side = ev.car;
+        vfx.toastShield(carAnchor(carOf(ev.car), 'top'));
+        audio('toast', 0.8);
+        const p = pos(ev.car);
+        point(p.x, p.y);
+        break;
+      }
+      case 'chrono_save': {
+        side = ev.car;
+        const p = pos(ev.car);
+        vfx.freezeRing(p.x, p.y);
+        audio('watch', 0.9);
+        point(p.x, p.y);
+        break;
+      }
+      case 'weld_plate': {
+        side = ev.car;
+        vfx.plateShimmer(carAnchor(carOf(ev.car), 'top'));
+        audio('weld', 0.7);
+        const p = pos(ev.car);
+        point(p.x, p.y);
+        break;
+      }
+      case 'wall_break': {
+        vfx.wallBreak(ev.x, ev.y);
+        audio('wall', Math.min(1, ev.joules / 800 + 0.3), ev.combo);
+        point(ev.x, ev.y);
+        kick(0.3);
+        break;
+      }
+      case 'break': {
+        side = ev.car;
+        const p = slotWorld(carOf(ev.car).root.position, ev.slot, dirOf(ev.car));
+        vfx.partBurst(p.x, p.y, ev.cause === 'burn' ? 0xff5a1f : 0xffd000);
+        audio(ev.cause === 'bomb' ? 'bomb' : ev.cause === 'saw' ? 'saw' : ev.cause === 'slam' ? 'slam' : 'break', 0.7);
+        point(p.x, p.y);
+        break;
+      }
+      case 'second_slam': {
+        side = ev.car;
+        vfx.shockwave(ev.x, 0.3, 1.2, 0xffffff);
+        audio('slam', Math.min(1, ev.joules / 800 + 0.4), ev.combo);
+        point(ev.x, 0.5);
+        kick(0.5);
+        break;
+      }
+      case 'bomb_blast': {
+        side = ev.car;
+        vfx.blast(ev.x, ev.y, ev.radius);
+        audio('bomb', Math.min(1, ev.energy / 800 + 0.5), ev.combo);
+        point(ev.x, ev.y);
+        kick(0.8);
+        hitStop = 0.14;
+        break;
+      }
+      case 'out_of_bounds': {
+        side = ev.car;
+        audio('out');
+        const p = pos(ev.car);
+        point(p.x, p.y);
+        break;
+      }
+      case 'core_destroyed': {
+        side = ev.car;
+        const p = pos(ev.car);
+        vfx.explosion(p.x, p.y);
+        audio('destroyed', 1);
+        point(p.x, p.y);
+        kick(1);
+        hitStop = 0.18;
+        break;
+      }
+      case 'end': {
+        side = ev.winner;
+        audio(ev.winner === 'player' ? 'win' : 'lose');
+        break;
+      }
+    }
+    void ec;
+    callbacks.onClashEvent(ev, side, at);
+    void snap;
+  }
+
+  function stepRun(dt: number): void {
+    if (!run) return;
+    const r = run;
+    const scale = hitStop > 0 ? 0.22 : 1;
+    hitStop = Math.max(0, hitStop - dt);
+    r.acc += dt * scale * CLASH_TICK_HZ;
+    let guard = 14;
+    while (r.acc >= 1 && guard-- > 0 && !r.clash.isDone()) {
+      const evs = r.clash.step();
+      r.acc -= 1;
+      const snap = r.clash.getSnapshot();
+      for (const ev of evs) handleEvent(ev, snap);
+    }
+    if (r.acc > 3) r.acc = 3;
+    const snap = r.clash.getSnapshot();
+    applySnapshot(snap);
+    callbacks.onClashFrame(snap);
+    const p = snap.player;
+    const alive = !p.destroyed && !p.out && !r.clash.isDone();
+    const level = alive && p.thrustMax > 0 ? Math.min(1, p.thrustNow / p.thrustMax) : 0;
+    callbacks.onRoar(level, Math.min(1, Math.abs(p.vx) / 10));
+    if (r.clash.isDone() && !r.doneFired) {
+      r.doneFired = true;
+      const result = r.clash.getResult();
+      callbacks.onRoar(0, 0);
+      if (result) callbacks.onClashDone(result, snap);
+    }
+  }
+
+  // ---- kick / flash ----------------------------------------------------
+  function kick(strength: number): void {
+    kickAmt = Math.max(kickAmt, Math.min(1, Math.max(0, strength)));
+    shakeT = 0;
+  }
+
+  // ---- input -----------------------------------------------------------
+  type Drag =
+    | { kind: 'part'; uid: string; pointerId: number; sx: number; sy: number; moved: boolean; ghost: THREE.Object3D }
+    | { kind: 'knob'; pointerId: number }
+    | null;
+  let drag: Drag = null;
+
+  const localPoint = (e: PointerEvent): ScreenPoint => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / Math.max(1, r.width)) * W, y: ((e.clientY - r.top) / Math.max(1, r.height)) * H };
+  };
+
+  function slotScreenPoints(): Record<SlotId, ScreenPoint> {
+    const out = {} as Record<SlotId, ScreenPoint>;
+    for (const slot of SLOT_IDS) out[slot] = projectToCanvasPx(buildCam, slotWorld({ x: 0, y: 0 }, slot), W, stageHeight());
+    return out;
+  }
+
+  function applyKnob(p: ScreenPoint): void {
+    const v = deck.knobFromPointer(p.x, p.y);
+    if (Math.abs(v - lastKnob) < 1e-6) return;
+    lastKnob = v;
+    deck.setKnobValue(v);
+    callbacks.onOverclockChange(v);
+    const idx = Math.round((v - 1) / 0.05);
+    const zone = zoneOf(v);
+    audio('knob', zone === 'red' ? 1 : zone === 'yellow' ? 0.6 : 0.3, idx);
+  }
+  let lastKnob = 1;
+
+  const onDown = (e: PointerEvent): void => {
+    if (disposed || drag || mode !== 'build' || !build) {
+      callbacks.onUserGesture();
+      return;
+    }
+    callbacks.onUserGesture();
+    const p = localPoint(e);
+    const hit = deck.hitTest(p.x, p.y);
+    if (!hit) return;
+    e.preventDefault();
+    if (hit.kind === 'lever') {
+      if (build.leverLocked) {
+        audio('locked');
+      } else {
+        deck.pullLever();
+        audio('lever');
+        callbacks.onLeverPull();
+      }
+      return;
+    }
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // synthetic pointers may not be capturable; the drag still works over the canvas
+    }
+    if (hit.kind === 'knob') {
+      drag = { kind: 'knob', pointerId: e.pointerId };
+      lastKnob = build.overclock;
+      applyKnob(p);
+      return;
+    }
+    const ghost = deck.beginDrag(hit.uid, overlay);
+    if (!ghost) return;
+    ghost.scale.setScalar(1.22);
+    ghost.position.set(p.x, H - p.y, 160);
+    drag = { kind: 'part', uid: hit.uid, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false, ghost };
+  };
+
+  const onMove = (e: PointerEvent): void => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const p = localPoint(e);
+    if (drag.kind === 'knob') {
+      applyKnob(p);
+      return;
+    }
+    if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) drag.moved = true;
+    drag.ghost.position.set(p.x, H - p.y, 160);
+    const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
+    hoverSlot = slot && build?.unlockedSlots.includes(slot) ? slot : null;
+  };
+
+  const endDrag = (e: PointerEvent, cancelled: boolean): void => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const d = drag;
+    drag = null;
+    hoverSlot = null;
+    try {
+      canvas.releasePointerCapture(e.pointerId);
+    } catch {
+      // already released
+    }
+    if (d.kind === 'knob') return;
+    const p = localPoint(e);
+    deck.endDrag(d.uid);
+    d.ghost.scale.setScalar(1);
+    if (cancelled || !build) return;
+    if (!d.moved) {
+      callbacks.onInstall(d.uid, null);
+      return;
+    }
+    const all = slotScreenPoints();
+    const near = nearestSlot(p, all, SNAP_RADIUS_PX);
+    if (near) {
+      if (build.unlockedSlots.includes(near)) {
+        audio('snap');
+        kick(0.35);
+        callbacks.onInstall(d.uid, near);
+      } else {
+        audio('locked');
+        flashSlots();
+      }
+    }
+  };
+  const onUp = (e: PointerEvent): void => endDrag(e, false);
+  const onCancel = (e: PointerEvent): void => endDrag(e, true);
+
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onCancel);
+
+  // ---- loader hot swap -------------------------------------------------
+  const offSwap = loader.onSwap(() => {
+    if (disposed) return;
+    pool.reset();
+    const rebuild = (car: CarView): void => {
+      for (const { key: k, obj } of car.parts.values()) {
+        obj.removeFromParent();
+        void k;
+      }
+      car.parts.clear();
+      car.chassisObj?.removeFromParent();
+      car.chassisObj = null;
+      car.chassisKey = null;
+    };
+    rebuild(player);
+    rebuild(enemy);
+    for (const d of debris.values()) d.obj.removeFromParent();
+    debris.clear();
+    for (const b of blocks.values()) b.obj.removeFromParent();
+    blocks.clear();
+    deck.rebuildModels();
+    if (mode === 'build') refreshBuild();
+  });
+  void loader.preloadReady().catch(() => undefined);
+
+  // ---- frame loop ------------------------------------------------------
+  let raf = 0;
+  let last = performance.now();
+  let elapsed = 0;
+
+  function frame(): void {
+    if (disposed) return;
+    raf = requestAnimationFrame(frame);
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    elapsed += dt;
+
+    const cw = Math.max(1, canvas.clientWidth);
+    const ch = Math.max(1, canvas.clientHeight);
+    if (cw !== W || ch !== H) {
+      W = cw;
+      H = ch;
+      resize();
+    }
+
+    stepRun(dt);
+    vfx.update(dt);
+
+    // camera
+    let f: Framing;
+    if (mode === 'build') {
+      f = computeFraming(W, H, 'build');
+    } else {
+      const px = player.root.position.x;
+      const ex = enemy.root.visible ? enemy.root.position.x : px + 3.2;
+      f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px));
+    }
+    const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * 5);
+    camNow.x += (f.x - camNow.x) * k;
+    camNow.y += (f.y - camNow.y) * k;
+    camNow.z += (f.z - camNow.z) * k;
+    camNow.lookX += (f.lookX - camNow.lookX) * k;
+    camNow.lookY += (f.lookY - camNow.lookY) * k;
+    kickAmt = Math.max(0, kickAmt - dt * 2.6);
+    shakeT += dt;
+    const shake = kickAmt * 0.05 * Math.sin(shakeT * 70);
+    applyFraming(
+      stageCam,
+      { ...f, x: camNow.x + shake, y: camNow.y + shake * 0.6, z: camNow.z - kickAmt * 0.32, lookX: camNow.lookX, lookY: camNow.lookY },
+      W / stageHeight(),
+    );
+
+    // sockets
+    slotFlash = Math.max(0, slotFlash - dt);
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4);
+    const open = new Set<SlotId>(build?.unlockedSlots ?? []);
+    for (const [slot, s] of sockets) {
+      s.group.visible = mode === 'build';
+      if (!open.has(slot)) continue;
+      const occupied = player.parts.has(slot);
+      let color = occupied ? 0xff8a2a : PALETTE.calibYellow;
+      let scale = 1 + pulse * 0.06;
+      if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
+      if (hoverSlot === slot) {
+        color = 0xffffff;
+        scale = 1.35;
+      }
+      s.ringMat.color.setHex(color);
+      s.ring.scale.setScalar(scale);
+    }
+    // spotlight
+    dimMat.opacity += (dimTarget - dimMat.opacity) * (1 - Math.exp(-dt * 8));
+    // star halos spin
+    for (const car of [player, enemy]) {
+      for (const o of car.spinners) o.rotation.z += dt * (typeof o.userData.spin === 'number' ? (o.userData.spin as number) : 0.5);
+    }
+
+    deck.update(dt, elapsed);
+
+    // ---- draw ----
+    const stageH = stageHeight();
+    const consoleH = H - stageH;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, W, H);
+    renderer.clear();
+    renderer.setScissorTest(true);
+
+    renderer.setViewport(0, consoleH, W, stageH);
+    renderer.setScissor(0, consoleH, W, stageH);
+    updateOutlineResolution(W, stageH);
+    renderer.render(stage, stageCam);
+
+    renderer.clearDepth();
+    renderer.setViewport(0, 0, W, consoleH);
+    renderer.setScissor(0, 0, W, consoleH);
+    updateOutlineResolution(W, consoleH);
+    deck.camera.top = consoleH;
+    deck.camera.updateProjectionMatrix();
+    renderer.render(deck.scene, deck.camera);
+
+    if (drag && drag.kind === 'part') {
+      renderer.clearDepth();
+      renderer.setViewport(0, 0, W, H);
+      renderer.setScissor(0, 0, W, H);
+      updateOutlineResolution(W, H);
+      renderer.render(overlay, overlayCam);
+    }
+  }
+
+  // ---- portrait --------------------------------------------------------
+  let portrait: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; env: RoomEnvironmentHandle } | null = null;
+
+  function ensurePortrait(): NonNullable<typeof portrait> {
+    if (portrait) return portrait;
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 480;
+    const r = new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true });
+    r.setPixelRatio(1);
+    r.setSize(640, 480, false);
+    r.setClearColor(0xe9e9e4, 1);
+    const sc = new THREE.Scene();
+    sc.background = new THREE.Color(0xe9e9e4);
+    const penv = applyRoomEnvironment(r, sc);
+    sc.add(new THREE.HemisphereLight(0xffffff, 0xb8b8b0, 1.5));
+    const dl = new THREE.DirectionalLight(0xffffff, 2.6);
+    dl.position.set(-3, 6, 7);
+    sc.add(dl);
+    portrait = { renderer: r, scene: sc, env: penv };
+    return portrait;
+  }
+
+  function capturePortrait(params: PortraitParams): string {
+    if (disposed) return '';
+    const p = ensurePortrait();
+    const root = new THREE.Group();
+    const rig = new THREE.Group();
+    root.add(rig);
+    const chassis = loader.createChassis(params.chassis);
+    rig.add(chassis);
+    let crown = false;
+    for (const slot of SLOT_IDS) {
+      const id = params.loadout[slot];
+      if (!id) continue;
+      const star = (params.stars[slot] ?? 1) as StarLevel;
+      const obj = loader.createPart(id, star);
+      const [x, y] = SLOT_OFFSETS[slot];
+      obj.position.set(x, y, 0);
+      rig.add(obj);
+      if (id === 'crown_beacon') crown = true;
+    }
+    rig.rotation.y = -0.38;
+    const extras: THREE.Object3D[] = [];
+    // studio floor
+    const floorMesh = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.08, 48), new THREE.MeshToonMaterial({ color: 0xcfcfca }));
+    floorMesh.position.y = -0.05;
+    root.add(floorMesh);
+    extras.push(floorMesh);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(2.2, 40), new THREE.MeshBasicMaterial({ color: PALETTE.calibYellow, transparent: true, opacity: 0.35 }));
+    disc.position.set(0, 1.0, -1.4);
+    root.add(disc);
+    extras.push(disc);
+    if (crown) {
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.05, 10, 60), new THREE.MeshBasicMaterial({ color: 0xffc21a }));
+      halo.position.set(0, 1.0, -1.3);
+      root.add(halo);
+      extras.push(halo);
+      const halo2 = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.03, 10, 60), new THREE.MeshBasicMaterial({ color: 0xfff1a8 }));
+      halo2.position.copy(halo.position);
+      root.add(halo2);
+      extras.push(halo2);
+    }
+    const badge = createTextLabel(2.5, 0.38, 640, 96, { color: '#ffd000', background: 'rgba(20,21,24,0.92)', border: '#ff5a1f' });
+    badge.setText(`${MESSAGES[params.locale].chassis[params.chassis].name}`);
+    badge.mesh.position.set(0, -0.32, 1.7);
+    root.add(badge.mesh);
+    p.scene.add(root);
+
+    const cam = new THREE.PerspectiveCamera(30, 4 / 3, 0.1, 60);
+    cam.position.set(0.5, 2.4, 7.4);
+    cam.lookAt(0, 0.75, 0);
+    cam.updateMatrixWorld(true);
+
+    updateOutlineResolution(640, 480);
+    p.renderer.render(p.scene, cam);
+    const url = p.renderer.domElement.toDataURL('image/png');
+    updateOutlineResolution(W, stageHeight());
+
+    p.scene.remove(root);
+    for (const o of rig.children) disposeObject3D(o);
+    for (const o of extras) disposeTree(o);
+    badge.dispose();
+    return url;
+  }
+
+  // ---- handle ----------------------------------------------------------
+  function flashSlots(): void {
+    slotFlash = 0.7;
+  }
+
+  function getScreenPoints(): ClashScreenPoints {
+    const d = deck.getPoints();
+    return { lever: d.lever, knob: d.knob, parts: d.parts, slots: slotScreenPoints() };
+  }
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    cancelAnimationFrame(raf);
+    canvas.removeEventListener('pointerdown', onDown);
+    canvas.removeEventListener('pointermove', onMove);
+    canvas.removeEventListener('pointerup', onUp);
+    canvas.removeEventListener('pointercancel', onCancel);
+    offSwap();
+    if (run) callbacks.onRoar(0, 0);
+    run = null;
+    clearBattlefield();
+    vfx.dispose();
+    deck.dispose();
+    for (const car of [player, enemy]) {
+      for (const { obj } of car.parts.values()) obj.removeFromParent();
+      car.parts.clear();
+      car.chassisObj?.removeFromParent();
+    }
+    pool.dispose();
+    namePlate.dispose();
+    stage.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) mat.dispose();
+    });
+    socketGeo.dispose();
+    crossGeo.dispose();
+    crossMat.dispose();
+    for (const s of sockets.values()) s.ringMat.dispose();
+    dimMat.dispose();
+    dimMesh.geometry.dispose();
+    env.dispose();
+    overlay.clear();
+    stage.clear();
+    if (portrait) {
+      portrait.env.dispose();
+      portrait.renderer.dispose();
+      portrait.renderer.forceContextLoss();
+      portrait = null;
+    }
+    renderer.dispose();
+    renderer.forceContextLoss();
+    if (ownLoader) loader.dispose();
+  }
+
+  // initial state
+  applyFraming(buildCam, computeFraming(W, H, 'build'), W / stageHeight());
+  refreshBuild();
+  raf = requestAnimationFrame(frame);
+
+  return {
+    refreshBuild,
+    setPrediction(joules, danger = false) {
+      lastJoules = joules;
+      lastDanger = danger;
+      deck.setPrediction(joules, danger);
+    },
+    playClash,
+    flashSlots,
+    kick,
+    getScreenPoints,
+    getConsoleHeight: () => consoleHeightFor(W, H),
+    isPortrait: () => isPortraitViewport(W, H),
+    setLocale(next) {
+      if (disposed) return;
+      locale = next;
+      deck.setLocale(next);
+      drawNamePlate();
+    },
+    get readyAssets(): AssetLoadReport {
+      return loader.report;
+    },
+    capturePortrait,
+    dispose,
+  };
+}
