@@ -68,7 +68,7 @@ interface ProtoBTestBridge {
 
 const TOTAL_ROUNDS = 5;
 const ROUND_CLEAR_MS = 1500;
-const HINT = '点零件自动安装 · 拖到槽位可指定位置或替换旧件 · 拧旋钮超频，红区发射可能震脱零件 · 拉红杆发射';
+const HINT = '传送带 3 选 1 · 点零件自动安装，拖到槽位可指定位置或替换旧件 · 拧旋钮超频，红区发射可能震脱零件 · 拉红杆发射';
 
 function parseQuery(): { testMode: boolean; seed: number; vs: VsCode | null } {
   const params = new URLSearchParams(window.location.search);
@@ -198,7 +198,8 @@ function bootstrap(): void {
       return;
     }
     state.loadout = { ...state.loadout, [targetSlot]: item.part };
-    state.conveyor = state.conveyor.filter((_, i) => i !== index);
+    // Round 1 offers a single part; rounds 2-5 are a 3-pick-1, so the two offers left on the belt withdraw
+    state.conveyor = [];
     state.firstInstallDone = true;
     if (state.round === 1) state.leverNag = true;
     scene.refreshBuild();

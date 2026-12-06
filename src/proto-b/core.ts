@@ -76,6 +76,8 @@ const BLOCK_W = 0.6;
 const BLOCK_H = 0.42;
 const WALL_X0 = 2.7;
 const WALL_COL_GAP = 0.64;
+/** Near face of the dummy wall's last column: a machine whose nose reaches it has broken through */
+const WALL_BRAKE_X = WALL_X0 + (WALL_COLUMNS - 1) * WALL_COL_GAP - BLOCK_W / 2;
 
 export const OVERCLOCK_MIN = 1;
 export const OVERCLOCK_MAX = 2;
@@ -390,8 +392,12 @@ export interface GhostPreset {
   readonly overclock: number;
 }
 
+/**
+ * Rounds 2-5 opponents. Their overclock is a real knob reading, so it stays inside 1.0x-2.0x
+ * (anything lower would silently be clamped back up to 1.0x by the car itself).
+ */
 export const GHOSTS: readonly GhostPreset[] = [
-  { name: '@DUCK_LORD', loadout: { back: 'rocket', top: 'duck_head' }, overclock: 0.6 },
+  { name: '@DUCK_LORD', loadout: { back: 'rocket', top: 'duck_head' }, overclock: 1 },
   { name: '@ANVIL_99', loadout: { back: 'rocket', front: 'anvil' }, overclock: 1 },
   { name: '@MAGNETO', loadout: { back: 'rocket', front: 'magnet', top: 'duck_head' }, overclock: 1.2 },
   { name: '@UNIT_00', loadout: { back: 'rocket', front: 'anvil', top: 'duck_head', core: 'bomb' }, overclock: 1.15 },
@@ -676,6 +682,8 @@ interface CarSim {
   thrust: number;
   thrustNow: number;
   thrustCut: number;
+  /** Punched through the dummy wall: engine off and braking for the rest of the round */
+  braked: boolean;
   parts: Partial<Record<SlotId, PartRuntime>>;
   readonly captured: PartId[];
   magnetDone: boolean;
@@ -734,6 +742,7 @@ function createCar(side: Side, loadout: Loadout, overclock: number, name: string
     thrust: stats.thrust,
     thrustNow: 0,
     thrustCut: 0,
+    braked: false,
     parts,
     captured: [],
     magnetDone: false,
@@ -964,12 +973,15 @@ class ClashSim {
     const onRail = Math.abs(car.x) <= TRACK_END;
     const grounded = onRail && car.y <= 1e-6 && car.vy <= 0;
     const ramp = Math.min(1, (this.tickCount * DT) / THRUST_RAMP_SEC);
-    const canThrust = grounded && !car.destroyed && !car.out && car.thrustCut <= 0;
+    // Engines cut at the verdict (and after a wall punch-through): the winner rolls to a stop
+    // on the rail instead of crawling on until it drops off the far end
+    const braking = car.braked || this.winner !== null;
+    const canThrust = grounded && !car.destroyed && !car.out && car.thrustCut <= 0 && !braking;
 
     car.thrustNow = canThrust ? car.thrust * ramp : 0;
-    if (canThrust) chargeTick(car, this.winner ? BRAKE_FRICTION : ROLL_FRICTION, ramp);
+    if (canThrust) chargeTick(car, ROLL_FRICTION, ramp);
     else {
-      car.vx -= car.vx * (this.winner ? BRAKE_FRICTION : ROLL_FRICTION) * DT;
+      car.vx -= car.vx * (braking ? BRAKE_FRICTION : ROLL_FRICTION) * DT;
       car.x += car.vx * DT;
     }
 
@@ -1016,6 +1028,10 @@ class ClashSim {
   // ----- dummy wall --------------------------------------------------------
   private updateWall(ev: ClashEvent[]): void {
     const car = this.player;
+    // Punch-through: the engine cuts once the nose reaches the last column (that column is
+    // struck on the same tick), so the machine rolls to a stop in the wreckage instead of
+    // driving off the end of the rail
+    if (car.x + CAR_HALF >= WALL_BRAKE_X) car.braked = true;
     if (!car.destroyed && car.vx > 0) {
       const front = car.x + CAR_HALF;
       const noseTop = CAR_TOP + Math.max(0, car.pitch) * CAR_HALF;

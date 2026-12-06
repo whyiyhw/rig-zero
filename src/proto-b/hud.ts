@@ -80,7 +80,9 @@ const CSS = `
   15% { opacity: 1; transform: translate(-50%, -62%) scale(1.18); }
   100% { opacity: 0; transform: translate(-50%, -190%) scale(1); }
 }
-.pb-banner { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); display: none; background: #1e1f22; color: #22e568; border: 2.5px solid #141416; border-radius: 8px; padding: 10px 20px; font-weight: 800; font-size: 15px; letter-spacing: 0.08em; box-shadow: 4px 4px 0 #141416; white-space: nowrap; }
+.pb-banner { position: absolute; top: 30vh; left: 50%; transform: translateX(-50%); display: none; background: #1e1f22; color: #22e568; border: 2.5px solid #141416; border-radius: 8px; padding: 10px 20px; font-weight: 800; font-size: 15px; letter-spacing: 0.08em; box-shadow: 4px 4px 0 #141416; white-space: nowrap; }
+/* Landscape: below the 3D joule board hanging from the gantry (its lower edge sits near 29vh) */
+@media (max-aspect-ratio: 1.05) { .pb-banner { top: 86px; } }
 .pb-banner--scrap { color: #ff4040; }
 .pb-hint { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(94vw, 780px); text-align: center; background: #1e1f22; color: #ededeb; border: 2px solid #141416; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 700; line-height: 1.5; display: none; }
 .pb-cert { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(20, 20, 22, 0.55); padding: 12px; pointer-events: auto; overflow: auto; }

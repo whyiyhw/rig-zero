@@ -1418,6 +1418,7 @@ export function createClashScene(
   let slowmoEase = 1;
   let firstImpact = true;
   let focusTrack = 0;
+  let focusAnchor = 0;
   let focusY = 0.5;
   let focusT = 0;
   let trauma = 0;
@@ -1482,13 +1483,17 @@ export function createClashScene(
   };
 
   // ---- console sync --------------------------------------------------------
+  /** Offers withdrawn after a pick (rounds 2-5 are 3-pick-1) shrink away instead of vanishing */
+  const leaving = new Map<string, { model: PartModel; t: number }>();
+
   const syncConveyor = (): boolean => {
     const keep = new Set(build.conveyor.map((i) => i.uid));
     for (const [uid, it] of items) {
       if (keep.has(uid)) continue;
       it.hit.removeFromParent();
       if (it.label) disposeSprite(it.label);
-      releasePart(overlayPool, it.model);
+      if (testMode) releasePart(overlayPool, it.model);
+      else leaving.set(uid, { model: it.model, t: 0 });
       items.delete(uid);
     }
     let added = false;
@@ -1505,7 +1510,18 @@ export function createClashScene(
         hit.userData.kind = 'item';
         model.group.add(hit);
         consoleRoot.add(model.group);
-        it = { uid: item.uid, part: item.part, model, hit, label: null, slide: 0, bob: Math.random() * 6.28, dragging: false };
+        // Test mode parks items on the belt at once: screen points read by a smoke test must be
+        // hittable the same frame they are sampled (the glide-in is up to 1900 px/s at its start)
+        it = {
+          uid: item.uid,
+          part: item.part,
+          model,
+          hit,
+          label: null,
+          slide: testMode ? 1 : 0,
+          bob: Math.random() * 6.28,
+          dragging: false,
+        };
         items.set(item.uid, it);
         added = true;
       }
@@ -1617,10 +1633,11 @@ export function createClashScene(
     if (!firstImpact && !force) return;
     firstImpact = false;
     hitstop = HITSTOP_SEC;
-    slowmo = SLOWMO_SEC;
-    slowmoEase = 0;
-    focusTrack = x;
-    focusY = y;
+      slowmo = SLOWMO_SEC;
+      slowmoEase = 0;
+      focusTrack = x;
+      focusAnchor = x;
+      focusY = y;
     focusT = HITSTOP_SEC + SLOWMO_SEC + 0.12;
   };
 
@@ -1918,6 +1935,17 @@ export function createClashScene(
       const gs = 150 + 26 * Math.sin(timeSec * 6);
       guidedGlow.scale.set(gs, gs * 0.5, 1);
     }
+
+    // Withdrawn offers pop out in place
+    for (const [uid, gone] of leaving) {
+      gone.t += dt * 5;
+      if (gone.t >= 1) {
+        releasePart(overlayPool, gone.model);
+        leaving.delete(uid);
+        continue;
+      }
+      gone.model.group.scale.setScalar(Math.max(0.02, itemScale * (1 - gone.t)));
+    }
   };
 
   const updateLever = (dt: number): void => {
@@ -1990,7 +2018,7 @@ export function createClashScene(
       out.cx = clamp((player.root.position.x + foeX) / 2, -limit, limit);
     }
     if (focusT > 0) {
-      const punch = portrait ? 0.5 : 0.42;
+      const punch = portrait ? 0.58 : 0.42;
       out.width = width * punch;
       const limit = Math.max(0, 6.6 - out.width / 2);
       out.cx = clamp(focusTrack, -limit, limit);
@@ -2015,8 +2043,10 @@ export function createClashScene(
     }
     if (focusT > 0) {
       focusT = Math.max(0, focusT - dtReal);
-      // Follow-through: the machine keeps ploughing on after the hit, so ride along with it
-      focusTrack += (player.root.position.x - focusTrack) * (1 - Math.exp(-22 * dtReal));
+      // Follow-through: ride partway with the machine as it ploughs on or is shoved back,
+      // while keeping the impact site (the wall, the opponent) in frame
+      const ride = focusAnchor * 0.6 + player.root.position.x * 0.4;
+      focusTrack += (ride - focusTrack) * (1 - Math.exp(-22 * dtReal));
     }
     if (trauma > 0) trauma = Math.max(0, trauma - dtReal * 1.9);
 

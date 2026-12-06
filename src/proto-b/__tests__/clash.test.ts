@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAR_HALF,
   CODE_ALPHABET,
   CRIT_MULT,
   GHOSTS,
@@ -9,6 +10,7 @@ import {
   RED_ZONE_OC,
   SHAKEOFF_CHANCE_MAX,
   SLOT_IDS,
+  TRACK_END,
   WALL_BLOCK_COUNT,
   clampOverclock,
   computeBuildStats,
@@ -118,6 +120,40 @@ describe('part bonuses and predicted impact energy', () => {
       expect(run.result.reason).toBe('wall_cleared');
       expect(run.result.blocksBroken).toBe(WALL_BLOCK_COUNT);
       expect(firstOf(run.events, 'wall_break')?.joules).toBe(predicted);
+    }
+  });
+
+  it('cuts the engine once the nose reaches the last column, so the machine stops on the rail', () => {
+    // The hero shot after the wall smash: no machine crawling off the far end of the rail,
+    // across the thrust range the API allows (round 1 itself is always one rocket at 1.0x)
+    const builds: [Loadout, number][] = [
+      [{}, 1],
+      [ROCKET, 1],
+      [ROCKET, OVERCLOCK_MAX],
+      [{ back: 'rocket', core: 'rocket' }, OVERCLOCK_MAX],
+    ];
+    for (const [loadout, oc] of builds) {
+      for (const seed of [1, 2, 3, 4, 5, 6]) {
+        const sim = createClash({ player: loadout, overclock: oc, target: WALL, seed });
+        const events: ClashEvent[] = [];
+        let cutAt: number | null = null;
+        while (!sim.isDone()) {
+          events.push(...sim.step());
+          const car = sim.getSnapshot().player;
+          // Still thrusting up to the last column, engine off from the tick after it is reached
+          if (cutAt === null && car.thrustNow === 0 && car.x > 2.4) cutAt = car.x;
+        }
+        const tag = `${JSON.stringify(loadout)} @${oc} seed ${seed}`;
+        const car = sim.getSnapshot().player;
+        expect(cutAt, tag).not.toBeNull();
+        expect(cutAt!, tag).toBeGreaterThanOrEqual(2.9);
+        expect(cutAt!, tag).toBeLessThan(3.2);
+        expect(car.x + CAR_HALF, tag).toBeLessThanOrEqual(TRACK_END);
+        expect(car.y, tag).toBe(0);
+        expect(car.thrustNow, tag).toBe(0);
+        expect(sim.getResult()?.blocksBroken, tag).toBe(WALL_BLOCK_COUNT);
+        expect(firstOf(events, 'wall_break')?.cause, tag).toBe('direct');
+      }
     }
   });
 
