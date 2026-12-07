@@ -1,0 +1,164 @@
+/**
+ * After-the-run block of the certificate (v0.3): what this run unlocked, the daily result with its
+ * server verdict, the play-again button (with the overload level) and the daily board.
+ *
+ * Pure markup builders; every label comes from `MESSAGES[locale].postgame`. Buttons carry
+ * `data-act` / `data-arg`; the certificate modal forwards them to the entry:
+ *
+ *   again <level>   start a free run at that level        olpick <level>  choose the level
+ *   daily           start (again) today's challenge       share / board   daily result actions
+ */
+
+import type { DailyResultStatus, PostgameView } from '@core/contracts';
+import type { RunReportAnswer } from './statsClient';
+import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
+import { overloadRuleOf } from '@core/overload';
+import { STAGE_CLEARED } from '@core/daily';
+import { esc } from './uiKit';
+
+const SHARE_STATE_LABEL = (locale: Locale, pg: PostgameView): string => {
+  const P = MESSAGES[locale].postgame;
+  if (pg.share === 'copied') return P.shareCopied;
+  if (pg.share === 'shared') return P.shareDone;
+  if (pg.share === 'failed') return P.shareFailed;
+  return P.share;
+};
+
+export function stageText(locale: Locale, stage: number): string {
+  const P = MESSAGES[locale].postgame;
+  return stage >= STAGE_CLEARED ? P.stageCleared : formatMessage(P.stageReached, { n: stage });
+}
+
+/** Unlock lines ("Overload 2 unlocked!", "New part unlocked: ..."). Empty when nothing new. */
+export function renderUnlocks(pg: PostgameView, locale: Locale): string {
+  const M = MESSAGES[locale];
+  const P = M.postgame;
+  const lines: string[] = [];
+  if (pg.newOverload !== null) lines.push(`<span data-unlock="overload">🔓 ${esc(formatMessage(P.newOverload, { n: pg.newOverload }))}</span>`);
+  for (const part of pg.newParts) lines.push(`<span data-unlock="part" data-part="${esc(part)}">🔓 ${esc(formatMessage(P.newPart, { part: M.parts[part].name }))}</span>`);
+  if (lines.length === 0) return '';
+  if (pg.newParts.length > 0) lines.push(`<small>${esc(P.newPartNote)}</small>`);
+  return `<div class="pb-pg__unlock" role="status">${lines.join('')}</div>`;
+}
+
+function statusLine(pg: PostgameView, locale: Locale): string {
+  const P = MESSAGES[locale].postgame;
+  const d = pg.daily;
+  if (!d) return '';
+  const text =
+    d.status === 'first'
+      ? P.first
+      : d.status === 'ranked'
+        ? // "ahead of 0%" reads as a put-down: below 1% the card cheers instead
+          d.percentile !== undefined && d.percentile > 0
+          ? formatMessage(P.beat, { p: d.percentile })
+          : P.keepGoing
+        : d.status === 'sending'
+          ? P.sending
+          : d.status === 'offline'
+            ? P.offline
+            : P.unverified;
+  return text ? `<div class="pb-pg__status" data-status="${d.status}" aria-live="polite">${esc(text)}</div>` : '';
+}
+
+/** Daily result card: day, per-round grid, rounds + J, and what the server made of it. */
+export function renderDailyResult(pg: PostgameView, locale: Locale): string {
+  const P = MESSAGES[locale].postgame;
+  const d = pg.daily;
+  if (pg.mode !== 'daily' || !d) return '';
+  const stage = d.cleared >= 6 ? P.dailyCleared : formatMessage(P.dailyStage, { n: d.cleared });
+  return (
+    `<div class="pb-pg__daily" data-role="daily-result">` +
+    `<div class="pb-pg__dtitle">${esc(formatMessage(P.dailyTitle, { day: d.day }))}</div>` +
+    `<div class="pb-pg__rule">${esc(P.dailyNote)}</div>` +
+    `<div class="pb-pg__grid" aria-hidden="true">${esc(d.grid)}</div>` +
+    `<div class="pb-pg__score">${esc(stage)} · <span data-j="${d.j}">${d.j} J</span></div>` +
+    statusLine(pg, locale) +
+    `</div>`
+  );
+}
+
+function renderBoard(pg: PostgameView, locale: Locale): string {
+  const P = MESSAGES[locale].postgame;
+  const b = pg.board;
+  if (!b) return '';
+  if (b.status === 'loading') return `<div class="pb-pg__board" data-role="board" data-status="loading">${esc(P.boardLoading)}</div>`;
+  if (b.status === 'offline') return `<div class="pb-pg__board" data-role="board" data-status="offline">${esc(P.boardOffline)}</div>`;
+  const rows = b.rows
+    .map(
+      (r) =>
+        `<div class="pb-pg__row${r.me ? ' is-me' : ''}" data-rank="${r.rank}"><b>${r.rank}</b><span>${esc(r.name)}${r.me ? ` · ${esc(P.boardYou)}` : ''}</span>` +
+        `<span>${esc(stageText(locale, r.stage))}</span><span>${r.j} J</span></div>`,
+    )
+    .join('');
+  const head = `<div class="pb-section">${esc(P.board)} · ${esc(formatMessage(P.boardTotal, { n: b.total }))}</div>`;
+  // My place: the rank when I am on the shown rows, the share of the field when it says something,
+  // otherwise a nudge (never "ahead of 0%").
+  const myRow = b.rows.find((r) => r.me);
+  const mineText = myRow
+    ? formatMessage(P.boardMineRank, { n: myRow.rank })
+    : b.percentile !== undefined && b.percentile > 0
+      ? formatMessage(P.boardMine, { p: b.percentile })
+      : P.keepGoing;
+  const mine = `<div class="pb-pg__status" data-role="board-mine">${esc(mineText)}</div>`;
+  return `<div class="pb-pg__board" data-role="board" data-status="ready">${head}${rows || `<div class="pb-note">${esc(P.boardEmpty)}</div>`}${mine}</div>`;
+}
+
+/** Level chips 0..unlocked with the chosen level's rule (free play; hidden while only the plain run is open). */
+export function renderLevelPicker(pg: PostgameView, locale: Locale): string {
+  const P = MESSAGES[locale].postgame;
+  if (pg.unlocked <= 0) return '';
+  const chips = Array.from({ length: pg.unlocked + 1 }, (_, l) => {
+    const label = l === 0 ? P.levelPlain : String(l);
+    return `<button class="pb-pg__lv${l === pg.pick ? ' is-on' : ''}" type="button" data-act="olpick" data-arg="${l}" aria-pressed="${l === pg.pick}">${esc(label)}</button>`;
+  }).join('');
+  const rule = overloadRuleOf(pg.pick);
+  const ruleLine = rule
+    ? `<div class="pb-pg__rule" data-role="level-rule">${esc(formatMessage(P.ruleLine, { n: pg.pick, rule: P.rules[rule] }))}${pg.pick > 1 ? ` · ${esc(P.rulesUpTo)}` : ''}</div>`
+    : '';
+  return `<div class="pb-pg__levels" role="group" aria-label="${esc(P.levelLabel)}"><span>${esc(P.levelLabel)}</span>${chips}</div>${ruleLine}`;
+}
+
+/** The action rows: free play = level picker + play again + today's challenge; daily = share + board + again. */
+export function renderPostgameActions(pg: PostgameView, locale: Locale): string {
+  const P = MESSAGES[locale].postgame;
+  const againLabel = pg.pick > 0 ? formatMessage(P.againLevel, { n: pg.pick }) : P.again;
+  if (pg.mode === 'daily') {
+    return (
+      `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="share" data-share="${pg.share ?? 'idle'}">${esc(SHARE_STATE_LABEL(locale, pg))}</button>` +
+      `<button class="pb-btn" type="button" data-act="board" aria-expanded="${!!pg.board}">${esc(pg.board ? P.close : P.board)}</button></div>` +
+      renderBoard(pg, locale) +
+      `<div class="pb-row"><button class="pb-btn" type="button" data-act="daily">${esc(P.dailyAgain)}</button>` +
+      `<button class="pb-btn" type="button" data-act="again" data-arg="${pg.pick}">${esc(P.backFree)}</button></div>`
+    );
+  }
+  // Before the first level is open (a first run that fell short), today's challenge stands next to
+  // "play again" as a second main button: it is the other thing to do right now.
+  const dailyClass = pg.unlocked === 0 ? 'pb-btn pb-btn--primary pb-btn--daily' : 'pb-btn';
+  return (
+    renderLevelPicker(pg, locale) +
+    `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="again" data-arg="${pg.pick}">${esc(againLabel)}</button>` +
+    `<button class="${dailyClass}" type="button" data-act="daily">${esc(P.daily)}</button></div>`
+  );
+}
+
+/** Everything above the certificate body. */
+export function renderPostgame(pg: PostgameView, locale: Locale): string {
+  return `<div class="pb-pg" data-role="postgame" data-mode="${pg.mode}">${renderUnlocks(pg, locale)}${renderDailyResult(pg, locale)}${renderPostgameActions(pg, locale)}</div>`;
+}
+
+/**
+ * What the board made of a daily run's `end` report; anything unexpected reads as "not sent", never
+ * as an error. A verified run shows the server's J and standing even when it did not (re)enter the
+ * board (`ranked: false` with `duplicate_log` / `network_cap`): the labels say "ahead of X%", never
+ * "on the board". The daily write cap (`daily_cap`) is quiet: the run simply did not count.
+ */
+export function dailyStatusOf(a: RunReportAnswer | null): { status: DailyResultStatus; j?: number; percentile?: number } {
+  if (!a) return { status: 'offline' };
+  if (!a.ok) return { status: a.error === 'daily_cap' ? 'unverified' : 'offline' };
+  if (!a.verified) return { status: 'unverified' };
+  const j = typeof a.j === 'number' ? a.j : undefined;
+  if (a.players === 0) return { status: 'first', j };
+  if (typeof a.percentile === 'number') return { status: 'ranked', j, percentile: a.percentile };
+  return { status: 'unverified', j };
+}

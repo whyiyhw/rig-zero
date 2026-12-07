@@ -392,6 +392,54 @@
       "sizeBytes": null
     },
     {
+      "id": "bumper_pad",
+      "role": "part",
+      "path": "glb/bumper_pad.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.66,
+        0.48,
+        0.46
+      ],
+      "attachOrigin": "bottom_center",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "jet_skates",
+      "role": "part",
+      "path": "glb/jet_skates.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.76,
+        0.42,
+        0.42
+      ],
+      "attachOrigin": "back_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
+      "id": "party_horn",
+      "role": "part",
+      "path": "glb/party_horn.glb",
+      "preload": false,
+      "status": "placeholder",
+      "assetOrigin": "procedural",
+      "targetExtent": [
+        0.54,
+        0.54,
+        0.48
+      ],
+      "attachOrigin": "top_mount",
+      "tripoMeta": null,
+      "sizeBytes": null
+    },
+    {
       "id": "chassis_standard",
       "role": "chassis",
       "path": "glb/chassis_standard.glb",

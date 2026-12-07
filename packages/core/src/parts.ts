@@ -69,6 +69,10 @@ export const PART_SPECS: Readonly<Record<PartId, PartSpec>> = {
   inflatable_hammer: { id: 'inflatable_hammer', family: 'toy', slot: 'top', rarity: 'C', synergy: 'toybox', mass: 3, hp: 50, thrust: 0, power: 1 },
   mini_welder: { id: 'mini_welder', family: 'toy', slot: 'top', rarity: 'R', synergy: 'juggernaut', mass: 7, hp: 75, thrust: 0, power: 1 },
   crown_beacon: { id: 'crown_beacon', family: 'toy', slot: 'top', rarity: 'L', synergy: 'toybox', mass: 4, hp: 65, thrust: 0, power: 1 },
+  // Out-of-run unlocks (v0.3): plain stat parts, no special behaviour, each a readable trade-off.
+  bumper_pad: { id: 'bumper_pad', family: 'front', slot: 'front', rarity: 'R', synergy: 'juggernaut', mass: 10, hp: 150, thrust: 0, power: 1.4 },
+  jet_skates: { id: 'jet_skates', family: 'propulsion', slot: 'back', rarity: 'R', synergy: 'trickster', mass: 2, hp: 40, thrust: 125, power: 1 },
+  party_horn: { id: 'party_horn', family: 'toy', slot: 'top', rarity: 'C', synergy: 'toybox', mass: 2, hp: 55, thrust: 0, power: 1.08 },
 };
 
 export const PART_COUNT = PART_IDS.length;

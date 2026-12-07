@@ -238,9 +238,9 @@ const withEntries = (...entries: AssetEntry[]): ManifestV2 => ({
   assets: DEFAULT_MANIFEST.assets.map((a) => entries.find((e) => e.id === a.id) ?? a),
 });
 describe('codexModal', () => {
-  it('lists 24 parts, 3 chassis and 4 synergies', () => {
+  it('lists 27 parts, 3 chassis and 4 synergies', () => {
     const html = renderCodexHtml('zh');
-    expect(html.match(/data-part="/g)).toHaveLength(24);
+    expect(html.match(/data-part="/g)).toHaveLength(27);
     expect(html.match(/data-chassis="/g)).toHaveLength(3);
     expect(html.match(/data-synergy="/g)).toHaveLength(4);
   });
@@ -946,8 +946,8 @@ describe('garage in the hud and the codex', () => {
   it('codex: unused parts are Unlogged yet fully readable; used and Lv.3 parts light up', () => {
     const progress = recordBuildInCodex(EMPTY_CODEX, makeBuild({ back: 'rocket', front: 'anvil' }, { stars: { front: 3 } }));
     const html = renderCodexHtml('en', DEFAULT_MANIFEST, progress);
-    expect(html).toContain('2 / 24');
-    expect(html).toContain('1 / 24');
+    expect(html).toContain('2 / 27');
+    expect(html).toContain('1 / 27');
     const rocket = html.split('data-part="rocket"')[1].split('data-part=')[0];
     expect(rocket).toContain('data-logged="yes"');
     expect(rocket).not.toContain('Unlogged');
@@ -959,7 +959,7 @@ describe('garage in the hud and the codex', () => {
     expect(duck).toContain(MESSAGES.en.codex.unlogged);
     expect(duck).toContain(MESSAGES.en.parts.duck_head.effect);
     expect(duck).toContain(MESSAGES.en.codex.proceduralTag);
-    expect(html.match(/data-part="/g)).toHaveLength(24);
+    expect(html.match(/data-part="/g)).toHaveLength(27);
     expect(renderCodexHtml('zh', DEFAULT_MANIFEST, progress)).toContain(MESSAGES.zh.codex.unlogged);
   });
   it('codex without progress shows no logged state (old callers unchanged)', () => {

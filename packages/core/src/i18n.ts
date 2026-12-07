@@ -25,6 +25,8 @@ import type {
   WeaknessTag,
   WinReason,
 } from './clashTypes';
+import type { OverloadRule } from './overload';
+import type { UnlockCondition } from './postgame';
 
 /** Fallback for unknown `?lang=` codes and the default for first-time visitors. */
 export const DEFAULT_LOCALE_CODE = 'zh';
@@ -330,6 +332,53 @@ export interface ClashMessages {
     readonly challenger: string;
     readonly feed: Readonly<Record<GhostSource, string>>;
   };
+  /** After-the-run loop (v0.3): overload ladder, unlocked parts, the daily challenge and its board. */
+  readonly postgame: {
+    /** The round badge of an overloaded run / a daily: `{round}` is the usual "2/6". */
+    readonly roundOverload: string;
+    readonly roundDaily: string;
+    readonly levelLabel: string;
+    readonly levelPlain: string;
+    readonly again: string;
+    readonly againLevel: string;
+    readonly ruleLine: string;
+    readonly rulesUpTo: string;
+    readonly rules: Readonly<Record<OverloadRule, string>>;
+    readonly newOverload: string;
+    readonly newPart: string;
+    readonly newPartNote: string;
+    readonly unlockHow: Readonly<Record<UnlockCondition['kind'], string>>;
+    readonly daily: string;
+    readonly dailyTitle: string;
+    readonly dailyNote: string;
+    readonly dailyStage: string;
+    readonly dailyCleared: string;
+    readonly sending: string;
+    readonly offline: string;
+    readonly unverified: string;
+    readonly first: string;
+    readonly beat: string;
+    readonly keepGoing: string;
+    readonly share: string;
+    readonly shareCopied: string;
+    readonly shareFailed: string;
+    readonly shareDone: string;
+    readonly shareText: string;
+    readonly board: string;
+    readonly boardLoading: string;
+    readonly boardOffline: string;
+    readonly boardEmpty: string;
+    readonly boardYou: string;
+    readonly boardMine: string;
+    readonly boardMineRank: string;
+    readonly lockedTag: string;
+    readonly boardTotal: string;
+    readonly stageCleared: string;
+    readonly stageReached: string;
+    readonly backFree: string;
+    readonly dailyAgain: string;
+    readonly close: string;
+  };
   /** Jev AI opponent badge and the 5 tactical intent labels (Batch 4A). */
   readonly ai: {
     readonly badgeMatch: string;
@@ -630,6 +679,21 @@ const ZH_MESSAGES: ClashMessages = {
         effect: '全车触发概率 +18%',
         perk: '全槽配件耐久与推力 +20%',
       },
+      bumper_pad: {
+        name: '碰碰车保险杠',
+        effect: '比铁砧轻、更耐撞，冲击稍弱',
+        perk: '耐久与冲击随星级提升',
+      },
+      jet_skates: {
+        name: '喷气旱冰鞋',
+        effect: '只有 2kg 的推进器，推力略低于火箭',
+        perk: '耐久与推力随星级提升',
+      },
+      party_horn: {
+        name: '派对喇叭',
+        effect: '很轻的顶舱件，冲击 +8%',
+        perk: '耐久与冲击随星级提升',
+      },
     },
     synergy: {
       trickster: {
@@ -825,6 +889,61 @@ const ZH_MESSAGES: ClashMessages = {
         disabled: '服务已关闭，已换用本地种子',
         jev: '⚡ JEV AI 选定对手',
       },
+    },
+    postgame: {
+      roundOverload: '{round}·过{n}',
+      roundDaily: '{round}·今日',
+      levelLabel: '过载等级',
+      levelPlain: '普通',
+      again: '再来一局',
+      againLevel: '再来一局·过载 {n}',
+      ruleLine: '过载 {n}：{rule}',
+      rulesUpTo: '还叠加了下面每一级的规则',
+      rules: {
+        foeOc: '对手超频 +0.15',
+        lockSlot: '顶舱锁住，少一个槽位',
+        finalOc: '第 6 轮对手再超频 +0.35',
+        noR5Pick: '第 5 轮不发零件',
+        foeOc2: '对手再超频 +0.15',
+      },
+      newOverload: '解锁过载 {n}！',
+      newPart: '新零件解锁：{part}',
+      newPartNote: '下一局起会出现在传送带上（今日挑战除外）',
+      unlockHow: {
+        firstClear: '首次通关解锁',
+        overloadClear: '过载 {n} 通关解锁',
+        daily: '完成一次今日挑战解锁',
+      },
+      daily: '今日挑战',
+      dailyTitle: '今日挑战 · {day}',
+      dailyNote: '今天所有人用同一套传送带和对手',
+      dailyStage: '过关 {n}/6',
+      dailyCleared: '6/6 全部通关',
+      sending: '正在上传成绩…',
+      offline: '暂时连不上排行榜，这局成绩没有上传',
+      unverified: '这局没有计入排行榜',
+      first: '今天第一位挑战者！',
+      beat: '超过了今天 {p}% 的挑战者',
+      keepGoing: '成绩已记下，再挑战一次往前冲！',
+      share: '分享战报',
+      shareCopied: '战报已复制',
+      shareFailed: '复制失败，请手动复制',
+      shareDone: '已分享',
+      shareText: 'RIG-0 今日挑战 {day}\n{grid}\n{stage} · {j} J\n{url}',
+      board: '今日排行榜',
+      boardLoading: '读取中…',
+      boardOffline: '排行榜暂时打不开',
+      boardEmpty: '今天还没有人上榜',
+      boardYou: '我',
+      boardMine: '我的位置：超过 {p}% 的挑战者',
+      boardMineRank: '我的位置：第 {n} 名',
+      lockedTag: '未解锁',
+      boardTotal: '今天 {n} 人上榜',
+      stageCleared: '通关',
+      stageReached: '第 {n} 轮',
+      backFree: '回到自由模式',
+      dailyAgain: '再挑战一次',
+      close: '收起',
     },
     ai: {
       badgeMatch: '⚡ JEV AI',
@@ -1130,6 +1249,21 @@ const EN_MESSAGES: ClashMessages = {
         effect: 'All trigger chances +18%',
         perk: '+20% durability and thrust for every part',
       },
+      bumper_pad: {
+        name: 'Bumper Pad',
+        effect: 'Lighter than the anvil and tougher, hits a little softer',
+        perk: 'Durability and impact grow with stars',
+      },
+      jet_skates: {
+        name: 'Jet Skates',
+        effect: 'A 2 kg thruster, a little less push than the rocket',
+        perk: 'Durability and thrust grow with stars',
+      },
+      party_horn: {
+        name: 'Party Horn',
+        effect: 'A featherweight top part, +8% impact',
+        perk: 'Durability and impact grow with stars',
+      },
     },
     synergy: {
       trickster: {
@@ -1325,6 +1459,61 @@ const EN_MESSAGES: ClashMessages = {
         disabled: 'Service off, local seeds used',
         jev: '⚡ JEV AI picked opponent',
       },
+    },
+    postgame: {
+      roundOverload: '{round}·OL{n}',
+      roundDaily: '{round}·Daily',
+      levelLabel: 'Overload level',
+      levelPlain: 'Plain',
+      again: 'Play again',
+      againLevel: 'Play again · Overload {n}',
+      ruleLine: 'Overload {n}: {rule}',
+      rulesUpTo: 'Every lower level still applies',
+      rules: {
+        foeOc: 'Opponents overclock +0.15',
+        lockSlot: 'Top socket stays shut (one socket fewer)',
+        finalOc: 'Round-6 opponent overclocks another +0.35',
+        noR5Pick: 'Round 5 hands out no part',
+        foeOc2: 'Opponents overclock another +0.15',
+      },
+      newOverload: 'Overload {n} unlocked!',
+      newPart: 'New part unlocked: {part}',
+      newPartNote: 'It joins the belts from your next run (not in the daily challenge)',
+      unlockHow: {
+        firstClear: 'Unlocked by your first clear',
+        overloadClear: 'Unlocked by clearing Overload {n}',
+        daily: 'Unlocked by finishing a daily challenge',
+      },
+      daily: 'Daily challenge',
+      dailyTitle: 'Daily challenge · {day}',
+      dailyNote: 'Everyone gets the same belts and opponents today',
+      dailyStage: 'Rounds {n}/6',
+      dailyCleared: 'All 6 rounds cleared',
+      sending: 'Sending your result…',
+      offline: 'The board is out of reach, this result was not sent',
+      unverified: 'This run did not count for the board',
+      first: 'First challenger of the day!',
+      beat: 'Ahead of {p}% of today\'s challengers',
+      keepGoing: 'Result saved, try again and climb!',
+      share: 'Share result',
+      shareCopied: 'Result copied',
+      shareFailed: 'Copy failed, copy it by hand',
+      shareDone: 'Shared',
+      shareText: 'RIG-0 daily {day}\n{grid}\n{stage} · {j} J\n{url}',
+      board: 'Today\'s board',
+      boardLoading: 'Loading…',
+      boardOffline: 'The board is out of reach',
+      boardEmpty: 'Nobody on the board yet today',
+      boardYou: 'Me',
+      boardMine: 'You: ahead of {p}% of challengers',
+      boardMineRank: 'You: #{n}',
+      lockedTag: 'Locked',
+      boardTotal: '{n} on the board today',
+      stageCleared: 'Cleared',
+      stageReached: 'Round {n}',
+      backFree: 'Back to free play',
+      dailyAgain: 'Try again',
+      close: 'Hide',
     },
     ai: {
       badgeMatch: '⚡ JEV AI',

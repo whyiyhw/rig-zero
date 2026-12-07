@@ -24,7 +24,7 @@ function findChromium() {
   return undefined;
 }
 
-const OUT = process.argv[2] || 'docs/screenshots/c_byjjge';
+const OUT = process.argv[2] || 'docs/screenshots/c_77rchn';
 mkdirSync(OUT, { recursive: true });
 const PORT = 5199;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -47,6 +47,44 @@ const check = (name, ok, extra = '') => {
 };
 
 const ONLY = (process.env.E2E_ONLY || '').split(',').filter(Boolean);
+
+/**
+ * Every screenshot state: the pieces of the top bar (badges, dots, shield, opponent, language,
+ * sound, menu) never overlap, and - unless a sheet or modal is open over the page - a tap at the
+ * centre of each button lands on that button (elementFromPoint), not on a neighbour drawn on top.
+ */
+async function topbarCheck(page, name) {
+  const r = await page.evaluate(() => {
+    const bar = document.querySelector('.pb-hud-stack');
+    if (!bar || getComputedStyle(bar).display === 'none') return null;
+    const shown = (el) => {
+      const b = el.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+    };
+    const all = [...bar.querySelectorAll('button, [data-act], .pb-badge, .pb-dots, .pb-shield')].filter((el) => shown(el) && !el.closest('.pb-menu__panel'));
+    const pieces = all.filter((el) => !all.some((o) => o !== el && o.contains(el)));
+    const label = (el) => `${String(el.className).split(' ')[0]}${el.dataset.act ? ':' + el.dataset.act : ''}`;
+    const boxes = pieces.map((el) => ({ el, name: label(el), ...(({ left: l, top: t, right: r, bottom: b }) => ({ l, t, r, b }))(el.getBoundingClientRect()) }));
+    const overlaps = [];
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) overlaps.push(`${a.name}x${b.name} [${Math.round(a.l)}-${Math.round(a.r)} | ${Math.round(b.l)}-${Math.round(b.r)}]`);
+      }
+    const covered = !!document.querySelector('.pb-modal--open, .pb-lang__sheet--open') || [...document.querySelectorAll('.pb-upright')].some((el) => getComputedStyle(el).display !== 'none');
+    const missed = [];
+    if (!covered) {
+      for (const b of boxes) {
+        if (!(b.el.tagName === 'BUTTON' || b.el.dataset.act)) continue;
+        const hit = document.elementFromPoint((b.l + b.r) / 2, (b.t + b.b) / 2);
+        if (!hit || !(hit === b.el || b.el.contains(hit))) missed.push(`${b.name}->${hit ? String(hit.className).split(' ')[0] : 'none'}`);
+      }
+    }
+    return { pieces: boxes.length, overlaps, missed, covered };
+  });
+  check(`${name}: top bar pieces never overlap, every button takes its own tap`, r === null || (r.overlaps.length === 0 && r.missed.length === 0), JSON.stringify(r));
+}
 async function run(label, viewport, touch) {
   if (ONLY.length && !ONLY.includes(label)) return;
   const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -67,7 +105,10 @@ async function run(label, viewport, touch) {
       const r = el.getBoundingClientRect();
       return { x: r.left, y: r.top, width: r.width, height: r.height, top: r.top, bottom: r.bottom, left: r.left, right: r.right };
     }, sel);
-  const shot = (n) => page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  const shot = async (n) => {
+    await topbarCheck(page, `${label} ${n}`);
+    await page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  };
   const waitFor = async (fn, ms = 20000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
@@ -515,6 +556,7 @@ async function runSideways() {
   check(`${label}: still nothing rotated`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
   check(`${label}: battle ends -> result panel`, await waitForFn(async () => (await st()).phase === 'roundEnd', 20000));
   await sleep(1300);
+  await topbarCheck(page, `${label} 03-result-r1`);
   await page.screenshot({ path: `${OUT}/${label}-03-result-r1.png` });
   const f = await page.evaluate(() => window.__RIG0_TEST__.getSettleFocus());
   const res = await page.evaluate(() => { const r = document.querySelector('.pb-result').getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; });
@@ -526,11 +568,270 @@ async function runSideways() {
   await tapSel('[data-act="returnPrep"]');
   await sleep(600);
   check(`${label}: prep page on a sideways phone asks for upright`, await page.evaluate(() => getComputedStyle(document.querySelector('.pb-upright')).display === 'flex'));
+  await topbarCheck(page, `${label} 04-prep-upright-cover`);
   await page.screenshot({ path: `${OUT}/${label}-04-prep-upright-cover.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await sleep(600);
   check(`${label}: upright again -> cover gone, prep page usable`, await page.evaluate(() => getComputedStyle(document.querySelector('.pb-upright')).display === 'none'));
   check(`${label}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+}
+/**
+ * v0.3 after-the-run loop on a phone, all by real taps: a free run to the certificate with the stats
+ * network cut (the run must still finish), the overload level picker and "play again · overload N",
+ * the menu's daily entry, a full daily challenge against stubbed board answers (first challenger of
+ * the day), the share card and the daily board. `E2E_LOOP_SEED` overrides the free run's seed.
+ */
+const UNLOCKABLE = ['bumper_pad', 'jet_skates', 'party_horn'];
+const LOOP_DAY = '2026-12-07';
+const LOOP_SEED = Number(process.env.E2E_LOOP_SEED || 4);
+/** Same tag the server gives a player who never typed a name (functions/api/runs.ts defaultName). */
+function boardName(clientId) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < clientId.length; i++) h = Math.imul(h ^ clientId.charCodeAt(i), 0x01000193);
+  return `UNIT_${1000 + ((h >>> 0) % 9000)}`;
+}
+const TEST_CLIENT_ID = '00000000-0000-4000-8000-000000000000';
+
+async function runLoop(label, viewport, viaShareSheet) {
+  const tag = `${label}-pg`;
+  if (ONLY.length && !ONLY.includes(tag)) return;
+  const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+  // A phone with a share sheet (records what it was handed) or one without (clipboard fallback).
+  await ctx.addInitScript((sheet) => {
+    if (sheet) {
+      Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => { window.__sharedText = d.text; } });
+    } else {
+      Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    }
+  }, viaShareSheet);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+  const shot = async (n) => {
+    await topbarCheck(page, `${tag} ${n}`);
+    await page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  };
+  const visible = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; }), sel);
+  const tapAt = async (x, y) => {
+    await page.touchscreen.tap(x, y);
+    await sleep(280);
+  };
+  const tapSel = async (sel) => {
+    const el = page.locator(sel).filter({ visible: true }).first();
+    await el.scrollIntoViewIfNeeded().catch(() => {});
+    const b = await el.boundingBox();
+    await tapAt(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const text = async (sel) => (await page.locator(sel).first().innerText().catch(() => '')).trim();
+
+  /** Plays the current run to its certificate: first card of every belt, never the knob or the bounty. */
+  async function playToCertificate(beltParts) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 240000) {
+      const s = await st();
+      if (s.certificate) return true;
+      if (s.phase === 'clash') {
+        await waitForFn(async () => (await st()).phase !== 'clash', 30000);
+        continue;
+      }
+      if (s.phase === 'roundEnd') {
+        if (await visible('[data-act="returnPrep"]')) await tapSel('[data-act="returnPrep"]');
+        else await sleep(300);
+        continue;
+      }
+      if (s.phase === 'repair') {
+        await tapSel('.pb-bar__go');
+        continue;
+      }
+      if (s.phase === 'build') {
+        await sleep(900); // belt rolls in
+        const s2 = await st();
+        if (s2.phase !== 'build') continue;
+        if (s2.conveyor.length > 0) {
+          for (const c of s2.conveyor) beltParts?.push(c.part);
+          const p = await pts();
+          const card = p.parts[s2.conveyor[0].uid];
+          if (card) await tapAt(card.x, card.y);
+        }
+        await tapSel('.pb-bar__go');
+        await waitForFn(async () => (await st()).phase !== 'build', 4000);
+        continue;
+      }
+      await sleep(250);
+    }
+    return false;
+  }
+
+  /** Plays round 1 (and any retry) until round 2's prep page is up. */
+  async function playToRound(round) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 90000) {
+      const s = await st();
+      if (s.round >= round && s.phase === 'build') {
+        await sleep(900);
+        return true;
+      }
+      if (s.certificate) return false;
+      if (s.phase === 'clash') await waitForFn(async () => (await st()).phase !== 'clash', 30000);
+      else if (s.phase === 'roundEnd') {
+        if (await visible('[data-act="returnPrep"]')) await tapSel('[data-act="returnPrep"]');
+        else await sleep(300);
+      } else if (s.phase === 'repair') await tapSel('.pb-bar__go');
+      else if (s.phase === 'build') {
+        await sleep(900);
+        const s2 = await st();
+        if (s2.conveyor.length > 0) {
+          const p = await pts();
+          const card = p.parts[s2.conveyor[0].uid];
+          if (card) await tapAt(card.x, card.y);
+        }
+        await tapSel('.pb-bar__go');
+        await waitForFn(async () => (await st()).phase !== 'build', 4000);
+      } else await sleep(250);
+    }
+    return false;
+  }
+  /** The opponent button keeps its own room next to the language button, and takes its own tap. */
+  async function foeClear(what) {
+    const r = await page.evaluate(() => {
+      const box = (q) => {
+        const el = document.querySelector(q);
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return { l: b.left, t: b.top, r: b.right, b: b.bottom };
+      };
+      const foe = box('.pb-foe');
+      const lang = box('.pb-lang');
+      const hit = foe ? document.elementFromPoint((foe.l + foe.r) / 2, (foe.t + foe.b) / 2) : null;
+      return { foe, lang, hitsFoe: !!hit && !!hit.closest('.pb-foe') };
+    });
+    const apart = !!r.foe && !!r.lang && (r.foe.r <= r.lang.l || r.lang.r <= r.foe.l);
+    check(`${tag}: ${what} R2: opponent button and language button do not touch`, apart, JSON.stringify(r).replace(/(\.\d)\d+/g, '$1'));
+    check(`${tag}: ${what} R2: a tap on the opponent button lands on it`, r.hitsFoe);
+  }
+
+  // ---- 0. a first run that falls short: two main buttons ------------------------------------------
+  await page.goto(`${BASE}/?test=1&seed=3&lang=zh&day=${LOOP_DAY}`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  await playToCertificate(null);
+  let s0 = await st();
+  check(`${tag}: first run (seed 3) falls short`, s0.certificate && s0.outcome === 'scrap', `outcome ${s0.outcome}`);
+  await sleep(500);
+  check(
+    `${tag}: first fall-short: "play again" and today's challenge are both main buttons`,
+    (await page.locator('.pb-pg [data-act="again"].pb-btn--primary').count()) === 1 && (await page.locator('.pb-pg [data-act="daily"].pb-btn--primary').count()) === 1,
+  );
+  check(`${tag}: first fall-short: no level chips yet`, (await page.locator('[data-act="olpick"]').count()) === 0);
+  await shot('pg-00-first-fail');
+
+  // ---- 1. free run, stats network cut -----------------------------------------------------------
+  let attempted = 0;
+  await page.route('**/api/runs', (r) => { attempted++; return r.abort(); });
+  await page.route('**/api/leaderboard', (r) => r.abort());
+  await page.goto(`${BASE}/?test=1&seed=${LOOP_SEED}&lang=zh&stats=1&day=${LOOP_DAY}`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  let s = await st();
+  check(`${tag}: a fresh player starts plain (no level, no unlocks)`, s.mode === 'free' && s.overload === 0 && s.meta.overload === 0 && s.meta.parts.length === 0);
+  const freeDone = await playToCertificate(null);
+  s = await st();
+  check(`${tag}: network cut -> the run still finishes and the certificate opens`, freeDone && attempted >= 2, `reports tried ${attempted}`);
+  check(`${tag}: free run cleared (seed ${LOOP_SEED})`, s.outcome === 'factory', `outcome ${s.outcome}`);
+  await sleep(500);
+  const unlock = await text('.pb-pg__unlock');
+  check(`${tag}: first clear unlocks overload 1 and a new part, said in one line each`, /解锁过载 1！/.test(unlock) && /新零件解锁：碰碰车保险杠/.test(unlock), unlock.replace(/\n/g, ' | '));
+  check(`${tag}: certificate main button is "play again · overload 1"`, (await text('[data-act="again"]')) === '再来一局·过载 1');
+  check(`${tag}: unlock saved in the progress`, s.meta.overload === 1 && s.meta.parts.includes('bumper_pad'));
+  await shot('pg-01-free-clear');
+  // level picker: back to plain, then up to 1 again
+  await tapSel('[data-act="olpick"][data-arg="0"]');
+  check(`${tag}: picking the plain level relabels the main button`, (await text('[data-act="again"]')) === '再来一局');
+  await tapSel('[data-act="olpick"][data-arg="1"]');
+  check(`${tag}: picking level 1 shows its rule`, /过载 1：对手超频 \+0\.15/.test(await text('[data-role="level-rule"]')));
+  await tapSel('[data-act="again"]');
+  await sleep(800);
+  s = await st();
+  check(`${tag}: "play again · overload 1" starts a level-1 free run`, s.mode === 'free' && s.overload === 1 && !s.certificate && s.round === 1);
+  check(`${tag}: the round badge names the level`, (await text('.pb-badge--round')) === '1/6·过1');
+  check(`${tag}: the prep page says what the level adds`, /对手超频 \+0\.15/.test(await text('.pb-strip')));
+  check(`${tag}: a new run shows no impact delta left over from the last one`, (await page.locator('.pb-pred__delta').count()) === 0);
+  await shot('pg-02-overload1-prep');
+  check(`${tag}: overload run reaches round 2`, await playToRound(2));
+  check(`${tag}: overload R2 round badge`, (await text('.pb-badge--round')) === '2/6·过1');
+  await foeClear('overload');
+  await shot('pg-02b-overload1-r2-topbar');
+
+  // ---- 2. today's challenge from the menu, board answers stubbed -----------------------------------
+  await page.unroute('**/api/runs');
+  await page.unroute('**/api/leaderboard');
+  const posted = [];
+  await page.route('**/api/runs', async (r) => {
+    const body = JSON.parse(r.request().postData() || '{}');
+    posted.push(body);
+    const answer = body.status === 'end' ? { ok: true, verified: true, day: LOOP_DAY, mode: 'daily', stage: 3, j: 4321, ranked: true, players: 0 } : { ok: true };
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) });
+  });
+  const me = boardName(TEST_CLIENT_ID);
+  await page.route('**/api/leaderboard**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ source: 'd1', day: LOOP_DAY, total: 2, top: [{ rank: 1, name: 'UNIT_7777', stage: 7, j: 9000 }, { rank: 2, name: me, stage: 3, j: 4321 }], percentile: 0 }) }),
+  );
+  await tapSel('[data-act="menu"]');
+  check(`${tag}: the menu offers today's challenge`, (await text('.pb-menu__panel [data-act="daily"]')) === '今日挑战');
+  await shot('pg-03-daily-entry');
+  await tapSel('.pb-menu__panel [data-act="daily"]');
+  await sleep(800);
+  s = await st();
+  check(`${tag}: daily run: plain draft of the day, no level even with one unlocked`, s.mode === 'daily' && s.overload === 0 && s.day === LOOP_DAY && s.meta.overload === 1);
+  check(`${tag}: the round badge says today's challenge`, (await text('.pb-badge--round')) === '1/6·今日');
+  check(`${tag}: the daily opens with "same run for everyone"`, /今天所有人用同一套传送带和对手/.test(await text('.pb-strip')));
+  const beltParts = [];
+  check(`${tag}: daily reaches round 2`, await playToRound(2));
+  {
+    const s2 = await st();
+    for (const c of s2.conveyor) beltParts.push(c.part);
+  }
+  await foeClear('daily');
+  await shot('pg-03b-daily-r2-topbar');
+  const dailyDone = await playToCertificate(beltParts);
+  s = await st();
+  check(`${tag}: daily played to the certificate`, dailyDone);
+  check(`${tag}: daily belts never carry an unlocked part`, beltParts.length >= 3 && beltParts.every((p) => !UNLOCKABLE.includes(p)), beltParts.join(','));
+  const end = posted.find((b) => b.status === 'end');
+  check(
+    `${tag}: daily end report carries the day and the clash log (round 1 = the wall)`,
+    !!end && end.mode === 'daily' && end.day === LOOP_DAY && Array.isArray(end.clashes) && end.clashes.length >= 1 && end.clashes.length <= 7 && end.clashes[0].target === 'WALL',
+    end ? `${end.clashes.length} clashes` : 'no end',
+  );
+  check(`${tag}: the daily start was reported`, posted.some((b) => b.status === 'start' && b.mode === 'daily'));
+  await waitForFn(async () => (await text('.pb-pg__status')) !== '' && !/正在上传/.test(await text('.pb-pg__status')), 5000);
+  check(`${tag}: players: 0 -> "first challenger of the day"`, (await text('.pb-pg__status[data-status="first"]')) === '今天第一位挑战者！');
+  check(`${tag}: the server's J is shown`, /4321 J/.test(await text('[data-role="daily-result"]')));
+  check(`${tag}: a finished daily unlocks the party horn`, /派对喇叭/.test(await text('.pb-pg__unlock')));
+  await shot('pg-04-daily-result');
+  await tapSel('[data-act="share"]');
+  await sleep(500);
+  const shareText = viaShareSheet ? await page.evaluate(() => window.__sharedText || '') : await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+  check(
+    `${tag}: share card: day, per-round grid, J and the link (${viaShareSheet ? 'share sheet' : 'clipboard'})`,
+    shareText.includes(LOOP_DAY) && /[✅❌]/.test(shareText) && shareText.includes('4321 J') && shareText.includes('https://rig-zero.pages.dev'),
+    JSON.stringify(shareText),
+  );
+  check(`${tag}: share button confirms`, (await text('[data-act="share"]')) === (viaShareSheet ? '已分享' : '战报已复制'));
+  check(`${tag}: share was reported`, posted.some((b) => b.status === 'share' && b.mode === 'daily'));
+  await shot('pg-05-daily-shared');
+  await tapSel('[data-act="board"]');
+  await waitForFn(async () => visible('.pb-pg__board[data-status="ready"]'), 4000);
+  check(`${tag}: daily board lists the top and marks my row`, (await page.locator('.pb-pg__row').count()) === 2 && (await page.locator('.pb-pg__row.is-me').count()) === 1);
+  await page.locator('.pb-pg__board').scrollIntoViewIfNeeded().catch(() => {});
+  await shot('pg-06-board');
+  check(`${tag}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  check(`${tag}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
 }
 async function waitForFn(fn, ms) {
@@ -547,6 +848,8 @@ try {
   await run('m390', { width: 390, height: 844 }, true);
   await run('m360', { width: 360, height: 740 }, true);
   await runSideways();
+  await runLoop('m390', { width: 390, height: 844 }, true);
+  await runLoop('m360', { width: 360, height: 740 }, false);
 } catch (e) {
   console.log(`FAIL  e2e crashed: ${e && e.stack ? e.stack : e}`);
   failures++;

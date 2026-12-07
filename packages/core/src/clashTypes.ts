@@ -35,8 +35,19 @@ export const PART_IDS = [
   'inflatable_hammer',
   'mini_welder',
   'crown_beacon',
+  // v0.3 out-of-run unlocks: appended so every existing challenge code keeps its meaning.
+  'bumper_pad',
+  'jet_skates',
+  'party_horn',
 ] as const;
 export type PartId = (typeof PART_IDS)[number];
+
+/** Parts that only reach the belts after an out-of-run unlock (`./postgame`). */
+export const UNLOCKABLE_PART_IDS = ['bumper_pad', 'jet_skates', 'party_horn'] as const satisfies readonly PartId[];
+export type UnlockablePartId = (typeof UNLOCKABLE_PART_IDS)[number];
+
+/** The 24 parts every run (and every daily challenge) draws from. */
+export const BASE_PART_IDS: readonly PartId[] = PART_IDS.filter((id) => !(UNLOCKABLE_PART_IDS as readonly string[]).includes(id));
 
 /** Nose to tail. Also the canonical slot order of the V2 challenge code. */
 export const SLOT_IDS = ['ext_front', 'front', 'top', 'core', 'back', 'ext_rear'] as const;

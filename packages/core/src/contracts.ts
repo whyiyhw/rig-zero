@@ -322,6 +322,51 @@ export interface CertificateParams {
   readonly locale: Locale;
   /** True for a garage re-view: the card closes instead of restarting the run. */
   readonly archived?: boolean;
+  /** After-the-run block (v0.3): level ladder, unlocks, the daily result and board. Absent on a re-view. */
+  readonly postgame?: PostgameView;
+}
+
+/** What the server made of a finished daily run (`sending` until it answers). */
+export type DailyResultStatus = 'sending' | 'offline' | 'unverified' | 'first' | 'ranked';
+
+export interface PostgameBoardRow {
+  readonly rank: number;
+  readonly name: string;
+  readonly stage: number;
+  readonly j: number;
+  /** This player's own row. */
+  readonly me: boolean;
+}
+
+export interface PostgameView {
+  readonly mode: 'free' | 'daily';
+  /** Level this run was played at (0 for the daily). */
+  readonly overload: number;
+  /** Highest level the player may pick now. */
+  readonly unlocked: number;
+  /** Level the play-again button starts. */
+  readonly pick: number;
+  /** Level this run unlocked, or null. */
+  readonly newOverload: number | null;
+  /** Parts this run unlocked. */
+  readonly newParts: readonly PartId[];
+  readonly daily?: {
+    readonly day: string;
+    /** Rounds cleared 0..6 and the share grid (`✅ ❌✅ ⬜ ...`). */
+    readonly cleared: number;
+    readonly grid: string;
+    /** J of the won clashes: the server's once it answered, else the local count. */
+    readonly j: number;
+    readonly status: DailyResultStatus;
+    readonly percentile?: number;
+  };
+  readonly share?: 'idle' | 'shared' | 'copied' | 'failed';
+  readonly board?: {
+    readonly status: 'loading' | 'offline' | 'ready';
+    readonly total: number;
+    readonly rows: readonly PostgameBoardRow[];
+    readonly percentile?: number;
+  } | null;
 }
 
 export interface HudState {

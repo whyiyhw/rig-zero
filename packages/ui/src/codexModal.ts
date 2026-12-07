@@ -1,5 +1,5 @@
 /**
- * UNIT CODEX: all 24 parts, 3 chassis and 4 synergies.
+ * UNIT CODEX: all 27 parts (3 of them out-of-run unlocks), 3 chassis and 4 synergies.
  *
  * Origin labels are honest: Tripo generation metadata is printed only for an
  * entry that is `tripo`, `ready` and carries a `tripoMeta` record. Everything
@@ -12,6 +12,16 @@ import { CHASSIS_IDS, PART_IDS, SYNERGY_IDS } from '@core/clashTypes';
 import type { AssetEntry, ManifestV2 } from '@core/contracts';
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
 import { CHASSIS_SPECS, PART_SPECS } from '@core/parts';
+import { UNLOCK_RULES, isUnlockablePart } from '@core/postgame';
+import type { PartId } from '@core/clashTypes';
+
+/** How a still-locked out-of-run part is unlocked (`unlockHow`), or null when it is available. */
+export function lockLine(locale: Locale, id: PartId, unlocked: readonly PartId[] | undefined): string | null {
+  if (!unlocked || !isUnlockablePart(id) || unlocked.includes(id)) return null;
+  const rule = UNLOCK_RULES[id];
+  const how = MESSAGES[locale].postgame.unlockHow[rule.kind];
+  return rule.kind === 'overloadClear' ? formatMessage(how, { n: rule.level }) : how;
+}
 import { actionOf, ensureStyles, esc, type HostElement } from './uiKit';
 
 export const DEFAULT_MANIFEST = manifestJson as unknown as ManifestV2;
@@ -39,7 +49,7 @@ function originMarkup(locale: Locale, entry: AssetEntry | undefined): string {
   );
 }
 
-export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST, progress?: CodexProgress): string {
+export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST, progress?: CodexProgress, unlocked?: readonly PartId[]): string {
   const M = MESSAGES[locale];
   const byId = new Map(manifest.assets.map((a) => [a.id, a] as const));
   const parts = PART_IDS.map((id) => {
@@ -48,15 +58,16 @@ export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_M
     const used = progress ? progress.usedPartIds.includes(id) : true;
     const gold = progress ? progress.goldStarPartIds.includes(id) : false;
     const state = progress ? ` data-logged="${used ? 'yes' : 'no'}"${gold ? ' data-gold="yes"' : ''}` : '';
-    const cls = `pb-entry${progress && !used ? ' pb-entry--unlogged' : ''}${gold ? ' pb-entry--gold' : ''}`;
+    const lock = lockLine(locale, id, unlocked);
+    const cls = `pb-entry${progress && !used ? ' pb-entry--unlogged' : ''}${gold ? ' pb-entry--gold' : ''}${lock ? ' pb-entry--locked' : ''}`;
     const tag =
       progress && (gold || !used)
         ? `<span class="pb-origin ${gold ? 'pb-origin--gold' : 'pb-origin--unlogged'}">${esc(gold ? M.codex.goldTag : M.codex.unlogged)}</span>`
         : '';
     return (
-      `<div class="${cls}" data-part="${id}"${state}>` +
+      `<div class="${cls}" data-part="${id}"${state}${lock ? ' data-locked="yes"' : ''}>` +
       `<span class="pb-entry__name">${esc(text.name)}</span>` +
-      tag +
+      (lock ? `<span class="pb-lock">🔒 ${esc(M.postgame.lockedTag)} · ${esc(lock)}</span>` : tag) +
       `<span class="pb-note">${esc(M.rarity[spec.rarity])} · ${esc(M.family[spec.family])} · ${esc(M.slot[spec.slot])} · ${esc(M.synergy[spec.synergy].name)}</span>` +
       `<span>${esc(text.effect)}</span>` +
       `<span class="pb-note">${esc(M.star[2])}: ${esc(text.perk)}</span>` +
@@ -98,14 +109,14 @@ export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_M
   );
 }
 
-export function renderCodexHtml(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST, progress?: CodexProgress): string {
+export function renderCodexHtml(locale: Locale, manifest: ManifestV2 = DEFAULT_MANIFEST, progress?: CodexProgress, unlocked?: readonly PartId[]): string {
   const t = MESSAGES[locale].codex;
   return (
     `<div class="pb-modal__card" role="dialog" aria-modal="true" aria-label="${esc(t.title)}">` +
     `<div class="pb-modal__head"><div><div class="pb-modal__title">${esc(t.title)}</div><div class="pb-modal__sub">${esc(t.subtitle)}</div></div>` +
     `<button class="pb-btn" type="button" data-act="close">${esc(t.close)}</button></div>` +
     `<div class="pb-note">${esc(t.originNote)}</div>` +
-    renderCodexBody(locale, manifest, progress) +
+    renderCodexBody(locale, manifest, progress, unlocked) +
     `</div>`
   );
 }
@@ -124,6 +135,8 @@ export interface CodexOptions {
   readonly onClose?: () => void;
   /** Lighting progress; without it the codex shows no logged / unlogged state. */
   readonly getProgress?: () => CodexProgress;
+  /** Out-of-run parts unlocked so far; the others show how to unlock them. Absent = no lock state. */
+  readonly getUnlockedParts?: () => readonly PartId[];
 }
 
 export function createCodexModal(parent: HostElement, options: CodexOptions): CodexModal {
@@ -137,7 +150,7 @@ export function createCodexModal(parent: HostElement, options: CodexOptions): Co
   const paint = (): void => {
     el.className = `pb-modal pb-modal--codex${open ? ' pb-modal--open' : ''}`;
     if (!open) return;
-    const html = renderCodexHtml(locale, manifest, options.getProgress?.());
+    const html = renderCodexHtml(locale, manifest, options.getProgress?.(), options.getUnlockedParts?.());
     if (html !== lastHtml) {
       lastHtml = html;
       el.innerHTML = html;

@@ -8,6 +8,11 @@ import { installedParts } from '@core/parts';
 import type { CertificateParams } from '@core/contracts';
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
 import { actionOf, ensureStyles, esc, safeImageSrc, type HostElement } from './uiKit';
+import { renderPostgame } from './postgamePanel';
+
+/** Buttons of the after-the-run block, forwarded as `onPostgame(act, arg)`. */
+export const POSTGAME_ACTS = ['again', 'olpick', 'daily', 'share', 'board'] as const;
+export type PostgameAct = (typeof POSTGAME_ACTS)[number];
 
 export interface CertificateView {
   readonly title: string;
@@ -66,10 +71,14 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
     .map((s, i) => `<span class="pb-dot pb-dot--${s}" title="${esc(M.rounds[i] ?? '')}: ${esc(M.roundStatus[s])}"></span>`)
     .join('');
   const copyLabel = copy === 'copied' ? C.copied : copy === 'failed' ? C.copyFailed : C.copyLink;
+  // A finished run puts its after-the-run block (unlocks, daily result, play again) right under the
+  // stamp, so the next step is on screen without scrolling; the certificate body follows.
+  const pg = p.postgame && !p.archived ? renderPostgame(p.postgame, p.locale) : '';
   return (
     `<div class="pb-modal__card" role="dialog" aria-modal="true" aria-label="${esc(v.title)}">` +
     `<div class="pb-modal__head"><span class="pb-cert__stamp${p.passed ? '' : ' pb-cert__stamp--scrap'}">${esc(v.title)}</span>` +
     `<span class="pb-modal__sub">${esc(C.serial)} ${esc(p.serial)}</span></div>` +
+    pg +
     (v.photo ? `<img class="pb-cert__photo" src="${esc(v.photo)}" alt="${esc(C.photoAlt)}" />` : `<div class="pb-cert__photo" role="img" aria-label="${esc(C.photoAlt)}"></div>`) +
     `<div class="pb-cert__name">${esc(C.model)}: ${esc(v.modelName)}</div>` +
     `<div class="pb-note">${esc(v.verdict)}${p.scrappedBy ? ` · ${esc(C.scrappedBy)}: ${esc(p.scrappedBy)}` : ''}</div>` +
@@ -85,7 +94,7 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
     `<div class="pb-note">${esc(C.challengeCode)}: ${esc(p.vsCode)}</div>` +
     `<div class="pb-cert__link"><input readonly value="${esc(v.link)}" aria-label="${esc(C.challengeCode)}" />` +
     `<button class="pb-btn" type="button" data-act="copy">${esc(copyLabel)}</button></div>` +
-    `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="restart">${esc(p.archived ? M.garage.close : C.restart)}</button></div>` +
+    (pg ? '' : `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="restart">${esc(p.archived ? M.garage.close : C.restart)}</button></div>`) +
     `</div>`
   );
 }
@@ -103,6 +112,8 @@ export interface CertificateOptions {
   readonly onRestart?: () => void;
   /** The Close button of a garage re-view (`archived`); never restarts the run. */
   readonly onClose?: () => void;
+  /** A button of the after-the-run block (`again <level>`, `olpick <level>`, `daily`, `share`, `board`). */
+  readonly onPostgame?: (act: PostgameAct, arg: string) => void;
   /** Defaults to `navigator.clipboard.writeText`. Resolve false / reject = failure. */
   readonly copy?: (text: string) => Promise<boolean | void>;
   readonly resetCopyMs?: number;
@@ -149,6 +160,7 @@ export function createCertificateModal(parent: HostElement, options: Certificate
     if (!a || !params) return;
     ev.stopPropagation?.();
     if (a.act === 'restart') (params.archived ? options.onClose : options.onRestart)?.();
+    if ((POSTGAME_ACTS as readonly string[]).includes(a.act)) options.onPostgame?.(a.act as PostgameAct, a.arg);
     if (a.act === 'copy') {
       const link = certificateLink(params);
       const mine = generation;
