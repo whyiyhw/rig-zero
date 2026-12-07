@@ -7,6 +7,8 @@
  * index, ...) raises pitch where a cue climbs.
  */
 import type { ClashCue } from '@core/contracts';
+import { MusicPlayer } from './music';
+import { levelForCue } from './musicPattern';
 
 type Wave = OscillatorType;
 
@@ -15,6 +17,8 @@ export class BrawlerSynth {
   private master: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private muted = false;
+  /** Background loop; exists only after `unlock()`, follows the mute switch and `dispose()`. */
+  private music: MusicPlayer | null = null;
   private roarNodes: { osc: OscillatorNode; osc2: OscillatorNode; noise: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode } | null = null;
 
   /** Creates the context on first use; call from a pointer / key gesture. */
@@ -31,12 +35,16 @@ export class BrawlerSynth {
       comp.connect(ctx.destination);
       this.ctx = ctx;
       this.master = master;
+      this.music = new MusicPlayer(ctx, master);
+      this.music.setEnabled(!this.muted);
+      this.music.start();
     }
     if (!this.muted && this.ctx.state === 'suspended') void this.ctx.resume();
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.music?.setEnabled(!muted);
     const ctx = this.ctx;
     if (!ctx || !this.master) {
       return;
@@ -57,6 +65,8 @@ export class BrawlerSynth {
   /** Stops every voice and closes the context. */
   dispose(): void {
     this.roar(0, 0);
+    this.music?.dispose();
+    this.music = null;
     const ctx = this.ctx;
     this.ctx = null;
     this.master = null;
@@ -179,6 +189,8 @@ export class BrawlerSynth {
   play(cue: ClashCue, intensity = 0.6, step = 0): void {
     // Never creates the context: audio stays silent until a user gesture called unlock().
     if (!this.ctx) return;
+    const level = levelForCue(cue);
+    if (level !== null) this.music?.setLevel(level);
     const k = Math.min(1, Math.max(0, intensity));
     const s = Math.max(0, step);
     switch (cue) {
