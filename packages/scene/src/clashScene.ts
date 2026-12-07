@@ -20,7 +20,7 @@ import {
   type SlotId,
   type StarLevel,
 } from '@core/clashTypes';
-import { CLASH_TICK_HZ, TRACK_END, TRACK_HALF } from '@core/clash';
+import { CAR_HALF, CLASH_TICK_HZ, TRACK_END, TRACK_HALF } from '@core/clash';
 import { SLOT_OFFSETS } from '@core/parts';
 import { MESSAGES, formatMessage, type Locale } from '@core/i18n';
 import type {
@@ -32,14 +32,22 @@ import type {
   PortraitParams,
   SceneCallbacks,
   ScreenPoint,
+  InspectTarget,
 } from '@core/contracts';
 import { applyRoomEnvironment, createAssetLoader, type AssetLoader, type RoomEnvironmentHandle } from '@assets/loader';
 import { SHARED_ASSET_FLAG, STAR_DECOR_NAME, disposeObject3D } from '@assets/proceduralParts';
 import { PALETTE, updateOutlineResolution } from './toonOutline';
+import { prepReserveAbove } from '@core/layout';
 import {
   SNAP_RADIUS_PX,
   applyFraming,
+  PREP_BAR_PX,
   computeFraming,
+  computeSettleFraming,
+  settleFramedBox,
+  NO_INSETS,
+  type StageInsets,
+  type WorldBox,
   consoleHeightFor,
   isPortraitViewport,
   nearestSlot,
@@ -57,7 +65,15 @@ export interface ClashSceneOptions {
   readonly locale?: Locale;
   /** Share a loader (the entry owns it then). Omitted: the scene creates and frees its own. */
   readonly loader?: AssetLoader;
+  /**
+   * Client (viewport) coordinates -> canvas CSS px. Defaults to the canvas bounding box; the entry
+   * passes its own when the app is turned sideways with a CSS rotation (the box is then rotated).
+   */
+  readonly clientToCanvas?: (x: number, y: number) => ScreenPoint;
 }
+
+/** Height (m) the camera treats as "the car" when framing a verdict. */
+const CAR_VIEW_H = 1.3;
 
 type AudioTagCue = Readonly<Record<string, ClashCue>>;
 const TAG_CUE: AudioTagCue = {
@@ -215,7 +231,7 @@ export function createClashScene(
     return loader.createPart(a as PartId, Number(b) as StarLevel);
   });
 
-  const deck: ConsoleDeck = createConsoleDeck(W, H, {
+  const deck: ConsoleDeck = createConsoleDeck(W, Math.max(1, H - PREP_BAR_PX), {
     locale,
     makePart: (part) => loader.createPart(part, 1),
   });
@@ -388,16 +404,77 @@ export function createClashScene(
   let gestured = false;
   const stageCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
   const buildCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
-  const camFrom: Framing = computeFraming(W, H, 'build');
+  const camFrom: Framing = computeFraming(W, Math.max(1, H - PREP_BAR_PX), 'build', 0, 0, 0, prepReserveAbove(1, false));
   const camNow = { x: camFrom.x, y: camFrom.y, z: camFrom.z, lookX: camFrom.lookX, lookY: camFrom.lookY };
   let kickAmt = 0;
   let slotFlash = 0;
   let hoverSlot: SlotId | null = null;
+  let slotPulse: { slot: SlotId; t: number } | null = null;
+  /** 0 until the first hit lands, then eases to 1: the camera closes in on the clash. */
+  let contacted = false;
+  let settleSide: Side | null = null;
+  let contactT = 0;
+  /** DOM covering the battle canvas (top bar, HP bars, result panel), in canvas CSS px. */
+  let battleInsets: StageInsets = NO_INSETS;
+  const settleTmp = new THREE.Box3();
+  /** World box of a settled machine (rail plane), from the meshes actually drawn. */
+  const meshTmp = new THREE.Box3();
+  function carBox(car: CarView): WorldBox {
+    const p = car.root.position;
+    settleTmp.makeEmpty();
+    car.root.updateWorldMatrix(true, true);
+    car.root.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const bb = m.geometry.boundingBox;
+      if (!bb || bb.isEmpty()) return;
+      meshTmp.copy(bb).applyMatrix4(m.matrixWorld);
+      // ignore stray far-flung helpers (glows, trails): a machine is never wider than ~5 m
+      if (Math.abs(meshTmp.min.x - p.x) > 3 || Math.abs(meshTmp.max.x - p.x) > 3) return;
+      settleTmp.union(meshTmp);
+    });
+    if (settleTmp.isEmpty()) return { x0: p.x - CAR_HALF, x1: p.x + CAR_HALF, y0: p.y, y1: p.y + CAR_VIEW_H };
+    return { x0: settleTmp.min.x, x1: settleTmp.max.x, y0: Math.max(settleTmp.min.y, p.y - 1), y1: Math.min(settleTmp.max.y, p.y + 3) };
+  }
+  /** The machine the verdict is about (the player on a wall round). */
+  const settleCar = (side: Side): CarView => (side === 'player' || enemy.root.visible ? carOf(side) : player);
+  /** What should be seen around it: the rail it stood on or flew off, what is left of the wall. */
+  function settleContext(side: Side): WorldBox {
+    const b = carBox(settleCar(side));
+    let x0 = b.x0;
+    let x1 = b.x1;
+    let y1 = b.y1;
+    const y0 = Math.min(b.y0, -0.1);
+    const cx = (b.x0 + b.x1) / 2;
+    // flew past the end of the rail: keep the rail end in the frame
+    if (cx > TRACK_END) x0 = Math.min(x0, TRACK_END - 0.6);
+    if (cx < -TRACK_END) x1 = Math.max(x1, -TRACK_END + 0.6);
+    if (side === 'enemy' && !enemy.root.visible) {
+      // wall round: the blocks still standing near the rail
+      for (const rec of blocks.values()) {
+        const o = rec.obj.position;
+        if (o.y < -0.2 || o.y > 3 || Math.abs(o.x - b.x1) > 3) continue;
+        x0 = Math.min(x0, o.x - 0.3);
+        x1 = Math.max(x1, o.x + 0.3);
+        y1 = Math.max(y1, o.y + 0.42);
+      }
+    }
+    return { x0, x1, y0, y1 };
+  }
   let hitStop = 0;
   let shakeT = 0;
 
+  /** Canvas height the prep page works with: everything above the DOM start-battle bar. */
+  const prepHeight = (): number => Math.max(1, H - PREP_BAR_PX);
+  /** Stage height on the prep page (above the deck). */
+  /** DOM rows (info strip, overclock, chips) stacked between the deck and the stage. */
+  const prepReserve = (): number => (build ? prepReserveAbove(build.round, build.knobVisible) : prepReserveAbove(1, false));
+  const prepStageHeight = (): number => Math.max(1, prepHeight() - consoleHeightFor(W, prepHeight()) - prepReserve());
+  const buildFraming = (): Framing => computeFraming(W, prepHeight(), 'build', 0, 0, 0, prepReserve());
+  /** Battle page: the stage fills the canvas; no deck, no bar. */
   function stageHeight(): number {
-    return Math.max(1, H - consoleHeightFor(W, H));
+    return mode === 'clash' ? H : prepStageHeight();
   }
 
   function resize(): void {
@@ -405,9 +482,9 @@ export function createClashScene(
     overlayCam.right = W;
     overlayCam.top = H;
     overlayCam.updateProjectionMatrix();
-    deck.resize(W, H);
-    const f = computeFraming(W, H, 'build');
-    applyFraming(buildCam, f, W / stageHeight());
+    deck.resize(W, prepHeight());
+    const f = buildFraming();
+    applyFraming(buildCam, f, W / prepStageHeight());
     // A mid-clash resize (mobile URL bar) must not touch the run, mode or battlefield.
     if (mode === 'build') {
       camNow.x = f.x;
@@ -431,6 +508,7 @@ export function createClashScene(
   function refreshBuild(): void {
     if (disposed) return;
     if (drag) {
+      clearPress(drag);
       if (drag.kind === 'part') deck.endDrag(drag.uid);
       moveMarker.visible = false;
       try {
@@ -470,6 +548,8 @@ export function createClashScene(
     }
     gantry.visible = true;
     dimTarget = b.spotlight ? 0.62 : 0;
+    applyFraming(buildCam, buildFraming(), W / prepStageHeight());
+    namePlate.mesh.visible = false; // the top bar already says round and opponent
     deck.setBuild(b);
     deck.setLocale(locale);
     deck.setPrediction(lastJoules, lastDanger);
@@ -512,6 +592,9 @@ export function createClashScene(
     stopRun(false);
     clearBattlefield();
     mode = 'clash';
+    contacted = false;
+    settleSide = null;
+    contactT = 0;
     gantry.visible = false;
     dimTarget = 0;
     run = { clash, acc: 0, doneFired: false };
@@ -602,6 +685,7 @@ export function createClashScene(
     const point = (x: number, y: number): void => {
       at = toScreen(x, y);
     };
+    if (ev.type === 'hit') contacted = true;
     switch (ev.type) {
       case 'shakeoff': {
         side = ev.car;
@@ -855,6 +939,8 @@ export function createClashScene(
     if (r.clash.isDone() && !r.doneFired) {
       r.doneFired = true;
       const result = r.clash.getResult();
+      // The verdict recentres the camera on the side that got knocked about.
+      if (result) settleSide = result.winner === 'player' ? 'enemy' : 'player';
       callbacks.onRoar(0, 0);
       if (result) callbacks.onClashDone(result, snap);
     }
@@ -868,12 +954,62 @@ export function createClashScene(
 
   // ---- input -----------------------------------------------------------
   type Drag =
-    | { kind: 'part'; uid: string; pointerId: number; sx: number; sy: number; moved: boolean; ghost: THREE.Object3D }
-    | { kind: 'mounted'; from: SlotId; pointerId: number; sx: number; sy: number; moved: boolean }
+    | { kind: 'part'; uid: string; pointerId: number; sx: number; sy: number; moved: boolean; ghost: THREE.Object3D; press: number }
+    | { kind: 'mounted'; from: SlotId; pointerId: number; sx: number; sy: number; moved: boolean; press: number }
     | { kind: 'knob'; pointerId: number }
     | { kind: 'lever'; pointerId: number }
     | null;
   let drag: Drag = null;
+  /** A held press that has not moved becomes an info request (touch has no hover). */
+  const LONG_PRESS_MS = 420;
+  /** Drag preview: 76px disc, lifted 70px above the fingertip. */
+  const GHOST_PX = 76;
+  const GHOST_LIFT_PX = 70;
+  function setHover(slot: SlotId | null, uid: string | null, from: SlotId | null): void {
+    if (slot === hoverSlot) return;
+    hoverSlot = slot;
+    if (!callbacks.onDragHover) return;
+    if (!slot) callbacks.onDragHover(null);
+    else {
+      const pt = slotScreenPoints()[slot];
+      callbacks.onDragHover({ slot, x: pt.x, y: pt.y, uid, from });
+    }
+  }
+  const clearPress = (d: NonNullable<Drag>): void => {
+    if ('press' in d && d.press) {
+      window.clearTimeout(d.press);
+      d.press = 0;
+    }
+  };
+  function fireLongPress(d: NonNullable<Drag>): void {
+    if (drag !== d || disposed) return;
+    if (d.kind === 'part') {
+      if (d.moved) return;
+      d.press = 0;
+      deck.endDrag(d.uid);
+      d.ghost.scale.setScalar(1);
+      drag = null;
+      hoverSlot = null;
+      try {
+        canvas.releasePointerCapture(d.pointerId);
+      } catch {
+        // already released
+      }
+      callbacks.onInspect?.({ kind: 'offer', uid: d.uid });
+    } else if (d.kind === 'mounted') {
+      if (d.moved) return;
+      d.press = 0;
+      moveMarker.visible = false;
+      drag = null;
+      hoverSlot = null;
+      try {
+        canvas.releasePointerCapture(d.pointerId);
+      } catch {
+        // already released
+      }
+      callbacks.onInspect?.({ kind: 'mounted', slot: d.from });
+    }
+  }
   // Drag marker for re-arranging an installed part (the part itself stays on the chassis).
   const moveMarkerGeo = new THREE.RingGeometry(20, 27, 32);
   const moveMarkerMat = new THREE.MeshBasicMaterial({ color: PALETTE.calibYellow, transparent: true, opacity: 0.9, depthTest: false });
@@ -883,13 +1019,14 @@ export function createClashScene(
   overlay.add(moveMarker);
 
   const localPoint = (e: PointerEvent): ScreenPoint => {
+    if (options.clientToCanvas) return options.clientToCanvas(e.clientX, e.clientY);
     const r = canvas.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / Math.max(1, r.width)) * W, y: ((e.clientY - r.top) / Math.max(1, r.height)) * H };
   };
 
   function slotScreenPoints(): Record<SlotId, ScreenPoint> {
     const out = {} as Record<SlotId, ScreenPoint>;
-    for (const slot of SLOT_IDS) out[slot] = projectToCanvasPx(buildCam, slotWorld({ x: 0, y: 0 }, slot), W, stageHeight());
+    for (const slot of SLOT_IDS) out[slot] = projectToCanvasPx(buildCam, slotWorld({ x: 0, y: 0 }, slot), W, prepStageHeight());
     return out;
   }
 
@@ -920,7 +1057,9 @@ export function createClashScene(
         } catch {
           // synthetic pointers may not be capturable; the drag still works over the canvas
         }
-        drag = { kind: 'mounted', from, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false };
+        const md: Drag = { kind: 'mounted', from, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false, press: 0 };
+        md.press = window.setTimeout(() => fireLongPress(md), LONG_PRESS_MS);
+        drag = md;
       }
       return;
     }
@@ -949,12 +1088,36 @@ export function createClashScene(
     }
     const ghost = deck.beginDrag(hit.uid, overlay);
     if (!ghost) return;
-    ghost.scale.setScalar(1.22);
-    ghost.position.set(p.x, H - p.y, 160);
-    drag = { kind: 'part', uid: hit.uid, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false, ghost };
+    // A small preview floating above the finger: it must never hide the socket being aimed at.
+    ghost.scale.setScalar(GHOST_PX / Math.max(1, deck.layout.itemScale));
+    ghost.position.set(p.x, H - (p.y - GHOST_LIFT_PX), 160);
+    const pd: Drag = { kind: 'part', uid: hit.uid, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false, ghost, press: 0 };
+    pd.press = window.setTimeout(() => fireLongPress(pd), LONG_PRESS_MS);
+    drag = pd;
   };
 
+  let hoverKey = '';
   const onMove = (e: PointerEvent): void => {
+    if (!drag && e.pointerType === 'mouse' && mode === 'build' && build && callbacks.onHoverPart) {
+      const hp = localPoint(e);
+      const dh = deck.hitTest(hp.x, hp.y);
+      let key = '';
+      let target: InspectTarget | null = null;
+      if (dh && dh.kind === 'part') {
+        key = `o:${dh.uid}`;
+        target = { kind: 'offer', uid: dh.uid };
+      } else {
+        const slot = pickMountedSlot(hp, slotScreenPoints(), build.loadout);
+        if (slot) {
+          key = `m:${slot}`;
+          target = { kind: 'mounted', slot };
+        }
+      }
+      if (key !== hoverKey) {
+        hoverKey = key;
+        callbacks.onHoverPart(target);
+      }
+    }
     if (!drag || e.pointerId !== drag.pointerId) return;
     const p = localPoint(e);
     if (drag.kind === 'lever') return;
@@ -963,26 +1126,34 @@ export function createClashScene(
       return;
     }
     if (drag.kind === 'mounted') {
-      if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) drag.moved = true;
+      if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) {
+        drag.moved = true;
+        clearPress(drag);
+      }
       if (drag.moved) {
         moveMarker.visible = true;
         moveMarker.position.set(p.x, H - p.y, 150);
         const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
-        hoverSlot = slot && slot !== drag.from && build?.unlockedSlots.includes(slot) ? slot : null;
+        setHover(slot && slot !== drag.from && build?.unlockedSlots.includes(slot) ? slot : null, null, drag.from);
       }
       return;
     }
-    if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) drag.moved = true;
-    drag.ghost.position.set(p.x, H - p.y, 160);
+    if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) {
+      drag.moved = true;
+      clearPress(drag);
+    }
+    drag.ghost.position.set(p.x, H - (p.y - GHOST_LIFT_PX), 160);
     const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
-    hoverSlot = slot && build?.unlockedSlots.includes(slot) ? slot : null;
+    setHover(slot && build?.unlockedSlots.includes(slot) ? slot : null, drag.uid, null);
   };
 
   const endDrag = (e: PointerEvent, cancelled: boolean): void => {
     if (!drag || e.pointerId !== drag.pointerId) return;
     const d = drag;
+    clearPress(d);
     drag = null;
     hoverSlot = null;
+    callbacks.onDragHover?.(null);
     try {
       canvas.releasePointerCapture(e.pointerId);
     } catch {
@@ -991,7 +1162,11 @@ export function createClashScene(
     if (d.kind === 'knob' || d.kind === 'lever') return;
     if (d.kind === 'mounted') {
       moveMarker.visible = false;
-      if (cancelled || !build || !d.moved) return;
+      if (cancelled || !build) return;
+      if (!d.moved) {
+        callbacks.onInspect?.({ kind: 'mounted', slot: d.from });
+        return;
+      }
       const drop = resolveMountedDrop(d.from, localPoint(e), slotScreenPoints(), build.unlockedSlots);
       if (drop.kind === 'move') {
         audio('snap');
@@ -1008,7 +1183,9 @@ export function createClashScene(
     d.ghost.scale.setScalar(1);
     if (cancelled || !build) return;
     if (!d.moved) {
-      callbacks.onInstall(d.uid, null);
+      // First tap previews (the HUD shows the stat card); the host installs on the confirming tap.
+      if (callbacks.onInspect) callbacks.onInspect({ kind: 'offer', uid: d.uid });
+      else callbacks.onInstall(d.uid, null);
       return;
     }
     const all = slotScreenPoints();
@@ -1085,12 +1262,20 @@ export function createClashScene(
     // camera
     let f: Framing;
     if (mode === 'build') {
-      f = computeFraming(W, H, 'build');
+      f = buildFraming();
     } else {
       const px = player.root.position.x;
-      const ex = enemy.root.visible ? enemy.root.position.x : px + 3.2;
-      f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px));
+      // A wall round has no enemy car: frame the whole wall (x 2.4 .. 4.3), not a point past the player.
+      const ex = enemy.root.visible ? enemy.root.position.x : Math.max(px + 1.4, 3.6);
+      if (settleSide) {
+        // Verdict: the machine that was knocked about (a wall round: the player plus what is left of
+        // the wall) sits whole between the top bar and the result panel.
+        f = computeSettleFraming(W, H, battleInsets, settleContext(settleSide), carBox(settleCar(settleSide)));
+      } else {
+        f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT, 0, 0, battleInsets);
+      }
     }
+    contactT += ((contacted ? 1 : 0) - contactT) * (1 - Math.exp(-dt * 2.5));
     const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * 5);
     camNow.x += (f.x - camNow.x) * k;
     camNow.y += (f.y - camNow.y) * k;
@@ -1106,20 +1291,31 @@ export function createClashScene(
       W / stageHeight(),
     );
 
-    // sockets
+    // sockets: yellow only marks a target the player can act on right now; steel otherwise
     slotFlash = Math.max(0, slotFlash - dt);
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4);
     const open = new Set<SlotId>(build?.unlockedSlots ?? []);
+    const placing = !!drag || (build?.conveyor.length ?? 0) > 0;
+    const guide = build?.guide ?? null;
+    if (slotPulse) {
+      slotPulse.t += dt;
+      if (slotPulse.t > 0.42) slotPulse = null;
+    }
     for (const [slot, s] of sockets) {
-      s.group.visible = mode === 'build';
+      s.group.visible = mode === 'build' && (!guide || (guide === 'slot' && slot === 'back'));
       if (!open.has(slot)) continue;
-      const occupied = player.parts.has(slot);
-      let color = occupied ? 0xff8a2a : PALETTE.calibYellow;
-      let scale = 1 + pulse * 0.06;
+      let color = placing ? PALETTE.calibYellow : 0x7d8794;
+      let scale = 1 + pulse * (guide === 'slot' ? 0.2 : 0.06);
       if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
       if (hoverSlot === slot) {
         color = 0xffffff;
         scale = 1.35;
+      }
+      if (slotPulse && slotPulse.slot === slot) {
+        // ring snaps tight: wide -> 0.82 -> rest
+        const k = slotPulse.t / 0.42;
+        scale = k < 0.5 ? 1.5 - 1.36 * (k / 0.5) : 0.82 + 0.18 * ((k - 0.5) / 0.5);
+        color = 0xffffff;
       }
       s.ringMat.color.setHex(color);
       s.ring.scale.setScalar(scale);
@@ -1135,24 +1331,30 @@ export function createClashScene(
 
     // ---- draw ----
     const stageH = stageHeight();
-    const consoleH = H - stageH;
+    const battle = mode === 'clash';
+    // Prep page, bottom-up: DOM bar strip, then the deck, then the stage. Battle page: stage only.
+    const barH = battle ? 0 : PREP_BAR_PX;
+    const consoleH = battle ? 0 : consoleHeightFor(W, prepHeight());
+    const reserve = battle ? 0 : prepReserve();
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, W, H);
     renderer.clear();
     renderer.setScissorTest(true);
 
-    renderer.setViewport(0, consoleH, W, stageH);
-    renderer.setScissor(0, consoleH, W, stageH);
+    renderer.setViewport(0, barH + consoleH + reserve, W, stageH);
+    renderer.setScissor(0, barH + consoleH + reserve, W, stageH);
     updateOutlineResolution(W, stageH);
     renderer.render(stage, stageCam);
 
-    renderer.clearDepth();
-    renderer.setViewport(0, 0, W, consoleH);
-    renderer.setScissor(0, 0, W, consoleH);
-    updateOutlineResolution(W, consoleH);
-    deck.camera.top = consoleH;
-    deck.camera.updateProjectionMatrix();
-    renderer.render(deck.scene, deck.camera);
+    if (!battle) {
+      renderer.clearDepth();
+      renderer.setViewport(0, barH, W, consoleH);
+      renderer.setScissor(0, barH, W, consoleH);
+      updateOutlineResolution(W, consoleH);
+      deck.camera.top = consoleH;
+      deck.camera.updateProjectionMatrix();
+      renderer.render(deck.scene, deck.camera);
+    }
 
     if (drag && drag.kind === 'part') {
       renderer.clearDepth();
@@ -1310,7 +1512,7 @@ export function createClashScene(
   }
 
   // initial state
-  applyFraming(buildCam, computeFraming(W, H, 'build'), W / stageHeight());
+  applyFraming(buildCam, buildFraming(), W / prepStageHeight());
   refreshBuild();
   raf = requestAnimationFrame(frame);
 
@@ -1323,10 +1525,29 @@ export function createClashScene(
     },
     playClash,
     flashSlots,
+    pulseSlot(slot) {
+      slotPulse = { slot, t: 0 };
+    },
     kick,
     getScreenPoints,
-    getConsoleHeight: () => consoleHeightFor(W, H),
+    getConsoleHeight: () => (mode === 'clash' ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
     isPortrait: () => isPortraitViewport(W, H),
+    getSettleFocus() {
+      if (mode !== 'clash' || !settleSide) return null;
+      const toRect = (b: WorldBox): { l: number; t: number; r: number; b: number } => {
+        const a = toScreen(b.x0, b.y0);
+        const c = toScreen(b.x1, b.y1);
+        return { l: Math.min(a.x, c.x), t: Math.min(a.y, c.y), r: Math.max(a.x, c.x), b: Math.max(a.y, c.y) };
+      };
+      const ctx = settleContext(settleSide);
+      const car = carBox(settleCar(settleSide));
+      // report the box the camera actually framed (context, or the machine alone)
+      const framed = settleFramedBox(ctx, car, W, H, battleInsets);
+      return { width: W, height: H, insets: battleInsets, box: toRect(framed), car: toRect(car) };
+    },
+    setBattleInsets(next) {
+      battleInsets = { top: Math.max(0, next.top), right: Math.max(0, next.right), bottom: Math.max(0, next.bottom), left: Math.max(0, next.left) };
+    },
     setLocale(next) {
       if (disposed) return;
       locale = next;

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { SLOT_IDS, type SlotId } from '@core/clashTypes';
 import { SLOT_OFFSETS } from '@core/parts';
 import type { ScreenPoint } from '@core/contracts';
+import { PREP_BAR_PX, PREP_DECK_PX } from '@core/layout';
 
 /** Pixel radius around a socket inside which a dropped part snaps to it. */
 export const SNAP_RADIUS_PX = 32;
@@ -27,13 +28,14 @@ export function isPortraitViewport(width: number, height: number): boolean {
   return height > width;
 }
 
-/** CSS pixel height reserved for the 3D console deck under the stage. */
-export function consoleHeightFor(width: number, height: number): number {
-  const raw = isPortraitViewport(width, height) ? height * 0.34 : height * 0.3;
-  const lo = isPortraitViewport(width, height) ? 220 : 190;
-  const hi = isPortraitViewport(width, height) ? 300 : 250;
-  // A tiny window must still leave room for the stage above the deck.
-  return Math.round(Math.min(Math.max(raw, lo), hi, height * 0.5));
+export { PREP_BAR_PX };
+
+/**
+ * CSS pixel height of the candidate deck (three cards in one row). `height` is the canvas height
+ * minus the prep bar; a tiny window shrinks the deck so the stage keeps most of the screen.
+ */
+export function consoleHeightFor(_width: number, height: number): number {
+  return Math.round(Math.min(PREP_DECK_PX, Math.max(80, height * 0.18)));
 }
 
 /** World-space centre of one socket for a chassis standing at `origin`. */
@@ -65,10 +67,56 @@ function distanceForSpan(spanW: number, spanH: number, aspect: number, fovDeg: n
   return Math.max(spanW / (2 * t * aspect), spanH / (2 * t));
 }
 
+/** CSS pixels the DOM covers on each side of the battle canvas (top bar, result panel ...). */
+export interface StageInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+export const NO_INSETS: StageInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/** World-space box the camera must show (metres, rail plane). */
+export interface WorldBox {
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+}
+
+/**
+ * Frame the world rectangle centred on (`cx`, `cy`), `spanW` x `spanH` metres, so it fits the
+ * visible part of a `width` x `height` canvas (the canvas minus `insets`) and lands at the centre of
+ * that visible part. The camera looks straight down the z axis (tilt is applied by the caller).
+ */
+function fitVisible(
+  width: number,
+  height: number,
+  insets: StageInsets,
+  cx: number,
+  cy: number,
+  spanW: number,
+  spanH: number,
+): Framing {
+  const fov = STAGE_FOV_DEG;
+  const t = Math.tan((fov * Math.PI) / 360);
+  const vw = Math.max(40, width - insets.left - insets.right);
+  const vh = Math.max(40, height - insets.top - insets.bottom);
+  const z = Math.max((spanW * height) / (2 * t * vw), (spanH * height) / (2 * t * vh));
+  // world metres per CSS pixel on the rail plane
+  const upp = (2 * z * t) / height;
+  const tx = insets.left + vw / 2;
+  const ty = insets.top + vh / 2;
+  const lookX = cx - (tx - width / 2) * upp;
+  const lookY = cy + (ty - height / 2) * upp;
+  return { lookX, lookY, x: lookX, y: lookY, z, fov };
+}
+
 /**
  * Camera framing for the stage viewport (the canvas minus the console deck).
  * `build` frames the six-socket gantry; `clash` frames both machines on the rail
- * around `focusX`, widening with their separation (`spread`, metres).
+ * around `focusX`, widening with their separation (`spread`, metres). `insets` is
+ * the DOM covering the battle canvas: the framed span is centred in what is left.
  */
 export function computeFraming(
   width: number,
@@ -76,8 +124,13 @@ export function computeFraming(
   mode: StageMode,
   focusX = 0,
   spread = 0,
+  tighten = 0,
+  reserve = 0,
+  lift = 0,
+  insets: StageInsets = NO_INSETS,
 ): Framing {
-  const consoleH = consoleHeightFor(width, height);
+  // The battle page owns the whole canvas: no deck, no bar.
+  const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height) + reserve;
   const stageH = Math.max(1, height - consoleH);
   const aspect = Math.max(0.1, width / stageH);
   const portrait = isPortraitViewport(width, height);
@@ -88,10 +141,87 @@ export function computeFraming(
     const lookY = 1.35;
     return { lookX: 0, lookY, x: 0, y: lookY + 0.25, z, fov };
   }
-  const spanW = Math.max(portrait ? 7.4 : 9.2, spread + (portrait ? 3.4 : 4.2));
-  const z = distanceForSpan(spanW, 3.2, aspect, fov);
-  const lookY = 0.75;
-  return { lookX: focusX, lookY, x: focusX, y: lookY + 0.5, z, fov };
+  // Before first contact the whole span stays in frame; after it `tighten` (0..1) closes in on the clash.
+  // Portrait is width-bound (6.8 m between the spawn points), so the margin around the pair is kept tight.
+  // Landscape (phones are turned sideways for the battle) keeps a short margin too: the machines, the
+  // wall and the debris should fill the visible band, not a thin strip of it.
+  const floor = (portrait ? 3.0 : 4.6) * (1 - (portrait ? 0.12 : 0.2) * tighten);
+  const spanW = Math.max(floor, spread + (portrait ? 1.7 : 2.2) - (portrait ? 0 : 0.5) * tighten);
+  // Rail at the bottom of the band, room above for the 2.5 m wall and airborne parts.
+  const spanH = portrait ? 3.2 : 2.9 - 0.5 * tighten;
+  const centreY = (portrait ? 1.7 : 1.15) + lift;
+  const f = fitVisible(width, height, insets, focusX, centreY, spanW, spanH);
+  return { ...f, y: f.lookY + 0.5 };
+}
+
+/** Smallest share of the visible height the verdict keeps for the knocked-about machine. */
+const SETTLE_MIN_SHARE = 0.27;
+
+function settleBoxFraming(width: number, height: number, insets: StageInsets, box: WorldBox, carH: number): Framing {
+  const bw = Math.max(0.5, box.x1 - box.x0);
+  const bh = Math.max(0.5, box.y1 - box.y0);
+  const spanH = Math.max(bh * 1.2, carH / 0.4);
+  const spanW = bw * 1.15 + 0.3;
+  const f = fitVisible(width, height, insets, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, spanW, spanH);
+  return { ...f, y: f.lookY + 0.35 };
+}
+
+/** Share of the visible height a `carH`-metre machine takes under framing `f`. */
+function carShare(f: Framing, height: number, insets: StageInsets, carH: number): number {
+  const t = Math.tan((f.fov * Math.PI) / 360);
+  const vh = Math.max(40, height - insets.top - insets.bottom);
+  return carH / ((2 * f.z * t * vh) / height);
+}
+
+/**
+ * True when framing the whole context would shrink the machine below ~27% of the visible height
+ * (a tall wall, a long way down, a narrow window): the verdict then frames the machine alone.
+ */
+export function settleUsesCarOnly(context: WorldBox, car: WorldBox, width = 844, height = 390, insets: StageInsets = NO_INSETS): boolean {
+  const carH = Math.max(0.8, car.y1 - car.y0);
+  return carShare(settleBoxFraming(width, height, insets, context, carH), height, insets, carH) < SETTLE_MIN_SHARE;
+}
+
+/**
+ * The box the verdict frames: the whole context when the machine stays big enough, otherwise the
+ * machine plus as much of its surroundings (the rail end it flew off) as the size floor allows.
+ */
+export function settleFramedBox(context: WorldBox, car: WorldBox, width: number, height: number, insets: StageInsets): WorldBox {
+  if (!settleUsesCarOnly(context, car, width, height, insets)) return context;
+  const carH = Math.max(0.8, car.y1 - car.y0);
+  let best: WorldBox = car;
+  // grow toward the context (the rail end, the rail below) in small steps while the machine keeps its share
+  const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
+  for (let k = 1; k <= 10; k++) {
+    const t = k / 10;
+    const box: WorldBox = {
+      x0: lerp(car.x0, Math.min(car.x0, context.x0), t),
+      x1: lerp(car.x1, Math.max(car.x1, context.x1), t),
+      y0: lerp(car.y0, Math.min(car.y0, context.y0), t),
+      y1: lerp(car.y1, Math.max(car.y1, context.y1), t),
+    };
+    if (carShare(settleBoxFraming(width, height, insets, box, carH), height, insets, carH) < SETTLE_MIN_SHARE) break;
+    best = box;
+  }
+  return best;
+}
+
+/**
+ * Verdict framing. `car` is the machine that was knocked about; `context` is what should be seen
+ * around it (the rail edge it flew off, what is left of the wall). The frame holds the whole context
+ * unless that would shrink the machine below ~27% of the visible height, in which case it holds the
+ * machine alone. Either way the framed box sits whole, centred, in the visible part of the canvas
+ * (between the top bar and the result panel).
+ */
+export function computeSettleFraming(
+  width: number,
+  height: number,
+  insets: StageInsets,
+  context: WorldBox,
+  car: WorldBox,
+): Framing {
+  const carH = Math.max(0.8, car.y1 - car.y0);
+  return settleBoxFraming(width, height, insets, settleFramedBox(context, car, width, height, insets), carH);
 }
 
 export function applyFraming(camera: THREE.PerspectiveCamera, f: Framing, aspect: number): void {

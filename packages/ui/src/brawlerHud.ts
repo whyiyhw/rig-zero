@@ -6,17 +6,21 @@
  * only touches the DOM when its markup changed.
  */
 
-import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type RoundStatus, type StarMap, type SynergyId } from '@core/clashTypes';
+import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type PartId, type RoundStatus, type StarLevel, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
-import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
-import { installedParts, ROUND_COUNT } from '@core/parts';
+import { formatMessage, MESSAGES, LOCALES, LOCALE_REGISTRY, localeEntry, type Locale } from '@core/i18n';
+import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf, partInfoOf, ROUND_COUNT } from '@core/parts';
+import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
+import type { ThreatKey, AdviceReason } from '@core/guidance';
+import type { SlotId, WinReason } from '@core/clashTypes';
 import { createCertificateModal, type CertificateModal } from './certificateModal';
 import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
 import { getLocale, setLocale as setSharedLocale } from './locale';
-import { actionOf, ensureStyles, esc, isTextFieldFocused, localeButtonLabel, type HostElement } from './uiKit';
+import { renderOpponentCard, renderPartCard, type PreviewCardData } from './partInfo';
+import { actionOf, ensureStyles, esc, isTextFieldFocused, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
 
 export interface BrawlerHudActions {
@@ -30,6 +34,18 @@ export interface BrawlerHudActions {
   onRepairRetry?(): void;
   /** Close button of a garage certificate re-view. */
   onCloseArchive?(): void;
+  /** The thumb-zone primary button of the prep page. */
+  onStartBattle?(): void;
+  /** The "back to prep" button of the battle page's result panel. */
+  onReturnToPrep?(): void;
+  /** The confirming "Install" button of the first-tap preview card. */
+  onConfirmInstall?(uid: string): void;
+  /** A conveyor chip was tapped: preview that card (a second tap installs). */
+  onPreviewOffer?(uid: string): void;
+  /** The preview card's close button (or tapping outside it). */
+  onClosePreview?(): void;
+  /** The overclock slider moved; the value is already a legal detent. */
+  onOverclock?(value: number): void;
 }
 
 export interface BrawlerHudOptions {
@@ -43,6 +59,11 @@ export interface BrawlerHudOptions {
   readonly garage?: GarageBindings;
   /** UNIT CODEX lighting; absent = no logged / unlogged state. */
   readonly getCodexProgress?: () => CodexProgress;
+  /**
+   * Client (viewport) px -> the app's own frame. The entry passes this when a phone shows the app
+   * turned a quarter; sliders read pointer positions through it so dragging follows the bar.
+   */
+  readonly clientToLocal?: (x: number, y: number) => { x: number; y: number };
 }
 
 /** Build details the entry may pass along on `HudState` for the star pills; all optional. */
@@ -50,6 +71,38 @@ export interface HudBuildExtras {
   readonly loadout?: Loadout;
   readonly stars?: StarMap;
   readonly chassis?: ChassisId;
+}
+
+/** Prep-page extras the entry may pass along on `HudState`; all optional. */
+export interface HudViewExtras {
+  /** Conveyor offers with the canvas-px point of their belt slot (for the stat chips). */
+  readonly belt?: readonly { readonly uid: string; readonly part: PartId; readonly x: number; readonly y: number }[];
+  /** First-tap preview of one conveyor card; null = none. */
+  readonly preview?: PreviewCardData | null;
+  /** Tag next to the socket a drag is snapping to (canvas px of the socket). */
+  readonly slotTag?: { readonly kind: 'new' | 'star' | 'replace'; readonly slot: SlotId; readonly replaced: PartId | null; readonly toStar: StarLevel; readonly x: number; readonly y: number } | null;
+  /** Round-1 coaching step. */
+  readonly guide?: 'card' | 'slot' | 'lever' | null;
+  /** Round-2 coaching: the opponent's one threat and the one recommended card. */
+  readonly briefing?: { readonly threat: ThreatKey; readonly uid: string; readonly part: PartId; readonly reason: AdviceReason } | null;
+  /** Why the last round was lost, for the repair page. */
+  readonly defeatReason?: WinReason | null;
+  readonly leverLocked?: boolean;
+  /** Predicted impact (J) of the current machine against the current opponent, for the chip beside the car. */
+  readonly predicted?: number;
+  readonly danger?: boolean;
+  readonly overclock?: number;
+  readonly knobVisible?: boolean;
+  /** Result panel may show "back to prep" (false on the final verdict, which opens the certificate). */
+  readonly canReturn?: boolean;
+  /** Result panel: who got knocked about and why (`who` null = the player's own machine, '' = the wall). */
+  readonly verdict?: { readonly who: string | null; readonly reason: WinReason } | null;
+}
+
+export type HudView = 'prep' | 'battle';
+
+export function viewOfPhase(phase: HudState['phase']): HudView {
+  return phase === 'build' || phase === 'repair' ? 'prep' : 'battle';
 }
 
 /** Forward-compatible AI opponent tag (Batch 4A). Read only through local narrowing. */
@@ -79,17 +132,28 @@ export function renderTopCard(state: HudState, locale: Locale): string {
   const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
   const ai = readAiTag(state.intel) ?? readAiTag(state);
   const aiBadge = ai?.provider
-    ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(aiBadgeText(locale, ai))}</span>` +
-      (aiIntentText(locale, ai) ? `<span class="pb-badge pb-badge--intent" data-intent="${esc(ai.intentKey ?? '')}">${esc(aiIntentText(locale, ai))}</span>` : '')
+    ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(aiBadgeText(locale, ai))}</span>`
+    : '';
+  const prep = viewOfPhase(state.phase) === 'prep';
+  const foe = state.opponent
+    ? prep && state.intel
+      ? `<button class="pb-foe" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-foe__name">${esc(shortName(state.opponent))}</span></button>`
+      : `<span class="pb-foe pb-foe--static"><span class="pb-foe__name">${esc(state.opponent)}</span></span>`
     : '';
   return (
-    `<span class="pb-badge">${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}</span>` +
+    `<span class="pb-badge" title="${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}">${Math.min(Math.max(state.round, 1), ROUND_COUNT)}/${ROUND_COUNT}</span>` +
     `<span class="pb-dots" role="list">${dots}</span>` +
-    `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` +
-    (state.opponent ? `<span class="pb-badge pb-badge--vs">${esc(state.opponent)}</span>` : '') +
-    (state.vsLabel ? `<span class="pb-badge pb-badge--vs">${esc(M.hud.vsBadge)} ${esc(state.vsLabel)}</span>` : '') +
+    (prep ? `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` : '') +
+    (prep ? foe : '') +
+    (state.vsLabel ? `<span class="pb-badge pb-badge--vs pb-badge--challenge">${esc(M.hud.vsBadge)} ${esc(state.vsLabel)}</span>` : '') +
     aiBadge
   );
+}
+
+/** At most 8 characters, then an ellipsis. */
+export function shortName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length > 8 ? `${chars.slice(0, 8).join('')}…` : name;
 }
 
 function aiBadgeText(locale: Locale, ai: AiTagShape): string {
@@ -103,42 +167,74 @@ function aiIntentText(locale: Locale, ai: AiTagShape): string {
   return key && (AI_INTENT_KEYS as readonly string[]).includes(key) ? A[key] : '';
 }
 
-/** The only always-on-top control: a compact language switch. */
-export function renderUtilRow(locale: Locale): string {
+const GLOBE_SVG =
+  '<svg class="pb-lang__globe" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><ellipse cx="12" cy="12" rx="4" ry="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M5 7.5h14M5 16.5h14" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+
+/** The single language entry: a 44x44 globe button with the current code as a corner badge. */
+export function renderLangButton(locale: Locale, open = false): string {
   const M = MESSAGES[locale];
-  const seg = (l: Locale): string => `<span class="${l === locale ? 'is-on' : ''}">${esc(localeButtonLabel(l))}</span>`;
-  const next: Locale = LOCALES.find((l) => l !== locale) ?? locale;
   return (
-    `<button class="pb-btn pb-btn--lang" type="button" data-act="lang" data-arg="${next}" title="${esc(M.lang.toggleTitle)}" aria-label="${esc(M.lang.toggleTitle)}">${seg('en')}${seg('zh')}</button>`
+    `<button class="pb-btn pb-btn--icon pb-lang" type="button" data-act="langmenu" aria-haspopup="listbox" aria-expanded="${open}" title="${esc(M.lang.toggleTitle)}" aria-label="${esc(M.lang.toggleTitle)}">` +
+    `${GLOBE_SVG}<span class="pb-lang__code">${esc(localeEntry(locale).badge)}</span></button>`
   );
+}
+
+/** Scrollable language list; every language shows its own name, the current one is ticked. */
+export function renderLangSheet(locale: Locale): string {
+  const M = MESSAGES[locale];
+  const items = LOCALE_REGISTRY.map(
+    (e) =>
+      `<button class="pb-lang__item${e.code === locale ? ' is-on' : ''}" type="button" role="option" aria-selected="${e.code === locale}" data-act="lang" data-arg="${e.code}" lang="${e.code}">` +
+      `<span class="pb-lang__name">${esc(e.name)}</span><span class="pb-lang__tick" aria-hidden="true">${e.code === locale ? '✓' : ''}</span></button>`,
+  ).join('');
+  return (
+    `<div class="pb-lang__backdrop" data-act="closeLang"></div>` +
+    `<div class="pb-lang__panel" role="listbox" aria-label="${esc(M.lang.toggleTitle)}"><div class="pb-lang__title">${esc(M.lang.toggleTitle)}</div><div class="pb-lang__list">${items}</div></div>`
+  );
+}
+
+/** Right end of the top bar: language, then the menu (prep page) or the mute button (battle page). */
+export function renderUtilRow(locale: Locale, view: HudView = 'prep', muted = false, menuOpen = false, langOpen = false): string {
+  const M = MESSAGES[locale];
+  const tail =
+    view === 'battle'
+      ? `<button class="pb-btn pb-btn--icon pb-mutebtn" type="button" data-act="mute" aria-label="${esc(muted ? M.hud.unmute : M.hud.mute)}">${muted ? '🔇' : '🔊'}</button>`
+      : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, muted)}</div></div>`;
+  return renderLangButton(locale, langOpen) + tail;
 }
 
 export function renderActions(locale: Locale, muted: boolean): string {
   const M = MESSAGES[locale];
   return (
-    `<button class="pb-btn" type="button" data-act="mute">${esc(muted ? M.hud.unmute : M.hud.mute)}</button>` +
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
-    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
+    `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
+    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>` +
+    `<button class="pb-btn" type="button" data-act="mute">${esc(muted ? M.hud.unmute : M.hud.mute)}</button>`
   );
 }
 
-export function renderPills(state: HudState, locale: Locale): string {
+/** Predicted impact chip (+ the -> delta after an install) and the active synergy tags, beside the machine. */
+export function renderPred(state: HudState, locale: Locale, delta: { from: number; to: number } | null): string {
   const M = MESSAGES[locale];
-  const extras = state as HudState & HudBuildExtras;
-  const out: string[] = [];
-  if (extras.loadout) {
-    for (const p of installedParts({ loadout: extras.loadout, stars: extras.stars })) {
-      out.push(`<span class="pb-pill pb-pill--star${p.star}" data-star="${p.star}">${esc(M.parts[p.id].name)} ${esc(M.star[p.star - 1])}</span>`);
-    }
-  }
-  for (const id of state.synergies) {
-    out.push(`<span class="pb-pill pb-pill--syn" data-synergy="${id}">${SYNERGY_GLYPH[id]} ${esc(M.synergy[id].name)}</span>`);
-  }
-  if (state.round >= CHASSIS_ROUND && state.phase === 'build') {
-    out.push(`<button class="pb-btn" type="button" data-act="refit">${esc(M.codex.chassisTitle)}</button>`);
-  }
-  return out.join('');
+  const x = state as HudState & HudViewExtras;
+  const j = Math.round(x.predicted ?? 0);
+  const syn = state.synergies
+    .map((id) => `<span class="pb-pill pb-pill--syn" data-synergy="${id}">${SYNERGY_GLYPH[id]} ${esc(M.synergy[id].name)}</span>`)
+    .join('');
+  return (
+    `<span class="pb-pred__chip${x.danger ? ' pb-pred__chip--danger' : ''}" data-joules="${j}">${esc(M.info.impact)} <b>${j > 0 ? j : '--'} J</b>` +
+    (delta ? `<span class="pb-pred__delta" aria-live="polite">${delta.from} → ${delta.to}</span>` : '') +
+    `</span>${syn}`
+  );
+}
+
+/** Chassis refit button and the folded bounty capsule (round 3 onwards). */
+export function renderChips(state: HudState, locale: Locale): string {
+  const M = MESSAGES[locale];
+  if (state.round < CHASSIS_ROUND || state.phase !== 'build') return '';
+  return `<button class="pb-btn" type="button" data-act="refit">${esc(M.codex.chassisTitle)}</button>` + renderBountyCapsule(state, locale);
 }
 
 export function renderBountyCapsule(state: HudState, locale: Locale): string {
@@ -194,6 +290,109 @@ export function renderChassisPicker(state: HudState, locale: Locale): string {
   );
 }
 
+const signedStat = (n: number, digits = 0): string => (n === 0 ? '' : `${n > 0 ? '+' : '−'}${Math.abs(digits ? Number(n.toFixed(digits)) : n)}`);
+
+function statChip(label: string, value: string, delta: number, good: 'up' | 'neutral', digits = 0): string {
+  const d = signedStat(delta, digits);
+  const cls = d === '' || good === 'neutral' ? 'pb-delta--flat' : delta > 0 ? 'pb-delta--up' : 'pb-delta--down';
+  // Two lines (label over value): four chips fit a 360 px phone in any language, nothing is cut.
+  return `<span class="pb-schip"><i>${esc(label)}</i><span class="pb-schip__v"><b>${esc(value)}</b>${d ? `<em class="${cls}">${esc(d)}</em>` : ''}</span></span>`;
+}
+
+function partRows(part: PartId, star: StarLevel, locale: Locale, p: PreviewCardData | null, closeAct: string): string {
+  const M = MESSAGES[locale];
+  const info = partInfoOf(part, star);
+  const tail = !p
+    ? `${esc(M.slot[info.slot])}`
+    : p.kind === 'replace' && p.replaced
+      ? `${esc(M.slot[p.slot])} · ${esc(formatMessage(M.preview.snapReplace, { name: M.parts[p.replaced].name }))}`
+      : p.kind === 'star'
+        ? `${esc(M.slot[p.slot])} · ${esc(formatMessage(M.preview.snapStar, { to: p.toStar }))}`
+        : `→ ${esc(M.slot[p.slot])}`;
+  // A part going into an empty socket has nothing to compare with: its delta would just repeat the value.
+  const d = p && p.kind !== 'new' ? p : { massDelta: 0, hpDelta: 0, thrustDelta: 0, powerDelta: 0 };
+  return (
+    `<div class="pb-strip__row1"><span class="pb-rarity pb-rarity--${info.rarity.toLowerCase()}">${esc(M.rarity[info.rarity])}</span>` +
+    `<strong class="pb-strip__name">${esc(M.parts[part].name)}</strong><span class="pb-strip__slot">${tail}</span>` +
+    (p ? `<button class="pb-btn pb-strip__go" type="button" data-act="confirmInstall" data-uid="${esc(p.uid)}">${esc(M.preview.install)}</button>` : '') +
+    `<button class="pb-btn pb-btn--icon" type="button" data-act="details" data-part="${part}" data-star="${star}" aria-label="${esc(M.info.details)}">ⓘ</button>` +
+    `<button class="pb-btn pb-btn--icon" type="button" data-act="${closeAct}" aria-label="${esc(M.info.close)}">✕</button></div>` +
+    `<div class="pb-strip__row2">` +
+    statChip(M.info.mass, `${info.mass}${M.units.kg}`, d.massDelta, 'neutral', 1) +
+    statChip(M.info.hp, `${info.hp}`, d.hpDelta, 'up') +
+    statChip(M.info.thrust, info.thrust > 0 ? `${info.thrust}${M.units.newtons}` : '-', d.thrustDelta, 'up') +
+    statChip(M.info.power, `×${info.power}`, d.powerDelta, 'up', 2) +
+    `</div><div class="pb-strip__row3">${esc(M.parts[part].effect)}</div>`
+  );
+}
+
+/** The single compact info strip above the candidates: at most three lines, never over the machine. */
+export function renderStrip(state: HudState, locale: Locale, info: { part: PartId; star: StarLevel } | null): string {
+  const x = state as HudState & HudViewExtras;
+  const M = MESSAGES[locale];
+  if (state.phase === 'repair') {
+    const reason = x.defeatReason;
+    return (
+      `<div class="pb-strip__row1"><strong class="pb-strip__name">${esc(M.repair.title)}</strong>` +
+      `<span class="pb-shield">${Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('')}</span></div>` +
+      (reason
+        ? `<div class="pb-strip__why">${esc(formatMessage(M.repair.why, { reason: M.certificate.reasons[reason] }))}</div><div class="pb-strip__row3 pb-strip__fix">${esc(M.repair.advice[reason])}</div>`
+        : '')
+    );
+  }
+  if (x.preview) return partRows(x.preview.part, x.preview.toStar, locale, x.preview, 'closePreview');
+  if (info) return partRows(info.part, info.star, locale, null, 'closeInfo');
+  if (x.guide) return `<div class="pb-strip__say pb-strip__say--${x.guide}" data-guide="${x.guide}">${esc(M.guide[x.guide])}</div>`;
+  if (x.briefing) {
+    const rec = formatMessage(M.brief.recommend, { name: M.parts[x.briefing.part].name, reason: M.brief.reason[x.briefing.reason] });
+    return `<div class="pb-strip__say" data-brief="${x.briefing.threat}"><div>⚠ ${esc(M.brief.threat[x.briefing.threat])}</div><div class="pb-strip__rec">★ ${esc(rec)}</div></div>`;
+  }
+  if (state.hint) return `<div class="pb-strip__say pb-strip__say--hint">${esc(state.hint)}</div>`;
+  return `<div class="pb-strip__say pb-strip__say--idle">${esc(M.info.tapToRead)}</div>`;
+}
+
+export function renderSlotTag(state: HudState, locale: Locale): string {
+  const t = (state as HudState & HudViewExtras).slotTag;
+  if (!t) return '';
+  const M = MESSAGES[locale];
+  const text =
+    t.kind === 'replace' && t.replaced
+      ? formatMessage(M.preview.snapReplace, { name: M.parts[t.replaced].name })
+      : t.kind === 'star'
+        ? formatMessage(M.preview.snapStar, { to: t.toStar })
+        : formatMessage(M.preview.snapNew, { slot: M.slot[t.slot] });
+  return `<span class="pb-slottag" data-kind="${t.kind}">${esc(text)}</span>`;
+}
+
+export function renderPrepBar(state: HudState, locale: Locale): string {
+  const M = MESSAGES[locale];
+  const x = state as HudState & HudViewExtras;
+  if (state.phase === 'repair') {
+    return (
+      `<button class="pb-bar__side" type="button" data-act="reshuffle">${esc(M.repair.reshuffle)}</button>` +
+      `<button class="pb-bar__go" type="button" data-act="retry">${esc(M.repair.retry)}</button>`
+    );
+  }
+  const locked = x.leverLocked === true;
+  const pickFirst = (x.belt?.length ?? 0) > 0;
+  const label = pickFirst ? (x.preview ? M.info.installAndGo : M.info.pickFirst) : locked ? M.info.startLocked : M.info.startBattle;
+  const disabled = pickFirst ? !x.preview : locked;
+  return `<button class="pb-bar__go${disabled ? ' pb-bar__go--locked' : ''}${x.guide === 'lever' ? ' pb-bar__go--guide' : ''}" type="button" data-act="start" aria-disabled="${disabled}">▶ ${esc(label)}</button>`;
+}
+
+export function renderResult(state: HudState, locale: Locale): string {
+  const M = MESSAGES[locale];
+  const b = state.banner;
+  if (!b) return '';
+  const x = state as HudState & HudViewExtras;
+  const can = x.canReturn === true;
+  const v = x.verdict;
+  const reason = v ? M.certificate.reasons[v.reason] : '';
+  // the wall needs no name: "wall cleared" says it all
+  const why = v ? `<div class="pb-result__why">${esc(v.who === '' ? reason : `${v.who === null ? M.info.you : v.who} · ${reason}`)}</div>` : '';
+  return `<div class="pb-result__text">${esc(b.text)}</div>` + why + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(M.info.backToPrep)}</button>` : '');
+}
+
 export function renderRepair(state: HudState, locale: Locale): string {
   const M = MESSAGES[locale];
   const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
@@ -210,10 +409,19 @@ export interface BrawlerHud extends HudController {
   readonly certificate: CertificateModal;
   readonly garage: GarageModal;
   getLocale(): Locale;
+  getView(): HudView;
+  showPartInfo(part: PartId, star?: StarLevel): void;
+  /** Both machines' durability fractions for the battle page; null clears it. */
+  setBattle(status: { playerName: string; enemyName: string; player: number; enemy: number } | null): void;
+  /** One short key-event line on the battle page. */
+  pushEvent(text: string): void;
+  hidePartInfo(): void;
+  /** ~1.5 s cue: the page just turned a quarter, turn the phone to match. */
+  flashTurnHint(kind: 'sideways' | 'upright'): void;
   dispose(): void;
 }
 
-type Overlay = 'chassis' | 'bounty' | null;
+type Overlay = 'chassis' | 'bounty' | 'opponent' | 'part' | null;
 
 export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions = {}): BrawlerHud {
   ensureStyles(parent);
@@ -242,13 +450,13 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     host.appendChild(el);
     return el;
   };
+  // One row, <= 48px: round / dots / integrity / opponent on the left, language + menu on the right.
   const top = makeIn(stack, 'pb-top');
   const topCard = doc.createElement('div');
   topCard.className = 'pb-card';
   top.appendChild(topCard);
-  const actionsEl = makeIn(top, 'pb-actions');
-  const util = make('pb-util-row');
-  const pills = makeIn(stack, 'pb-pills');
+  const util = makeIn(stack, 'pb-util-row');
+  const pred = make('pb-pred');
   const ticker = make('pb-ticker');
   const combo = doc.createElement('span');
   combo.className = 'pb-ticker__combo';
@@ -258,9 +466,40 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   ticker.appendChild(joules);
   const pops = make('pb-pops');
   const banner = make('pb-banner');
-  const hint = make('pb-hint');
-  const repair = makeIn(stack, 'pb-repair');
   const overlayEl = make('pb-modal');
+  const chips = make('pb-chips');
+  // Overclock row: built once (a re-rendered range input would drop the thumb mid-drag).
+  const ocRow = make('pb-oc');
+  const ocLabel = doc.createElement('label');
+  ocLabel.className = 'pb-oc__label';
+  const ocRange = doc.createElement('input') as HTMLInputElement;
+  ocRange.type = 'range';
+  ocRange.className = 'pb-oc__range';
+  ocRange.min = '0';
+  ocRange.max = String(OVERCLOCK_DETENTS - 1);
+  ocRange.step = '1';
+  ocRange.value = '0';
+  ocRow.appendChild(ocLabel);
+  ocRow.appendChild(ocRange);
+  let ocDragging = false;
+  const strip = make('pb-strip');
+  const slotTag = make('pb-slottag-host');
+  const vs = make('pb-vs');
+  const events = make('pb-events');
+  const result = make('pb-result');
+  const bar = make('pb-bar');
+  const wipe = make('pb-wipe');
+  const langEl = make('pb-lang__sheet');
+  const turnEl = make('pb-turn');
+  let turnTimer: ReturnType<typeof setTimeout> | null = null;
+  let langOpen = false;
+  let menuOpen = false;
+  let view: HudView | null = null;
+  let info: { part: PartId; star: StarLevel; hover: boolean } | null = null;
+  let detail: { part: PartId; star: StarLevel } | null = null;
+  let predDelta: { from: number; to: number } | null = null;
+  let lastPred: number | null = null;
+  let predTimer: ReturnType<typeof setTimeout> | null = null;
 
   const html = new Map<HostElement, string>();
   const put = (el: HostElement, markup: string): void => {
@@ -278,39 +517,126 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   });
   const certificate = createCertificateModal(root, { onRestart: () => actions.onRestart?.(), onClose: () => actions.onCloseArchive?.(), copy: options.copy });
 
+  const zoneText = (oc: number): { zone: 'blue' | 'yellow' | 'red'; text: string } => {
+    const M = MESSAGES[locale].hud;
+    if (oc >= OVERCLOCK_RED_MIN) return { zone: 'red', text: M.zoneRed };
+    if (oc > OVERCLOCK_BLUE_MAX + 0.025) return { zone: 'yellow', text: M.zoneYellow };
+    return { zone: 'blue', text: M.zoneBlue };
+  };
+
   const paint = (): void => {
     const s = state;
     if (s) muted = s.muted;
-    put(util, renderUtilRow(locale));
-    put(actionsEl, renderActions(locale, muted));
+    const M0 = MESSAGES[locale];
+    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen));
+    put(langEl, langOpen ? renderLangSheet(locale) : '');
+    langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
     if (!s) return;
-    const capsule = renderBountyCapsule(s, locale);
+    const nextView = viewOfPhase(s.phase);
+    if (nextView !== view) {
+      const first = view === null;
+      view = nextView;
+      info = null;
+      detail = null;
+      menuOpen = false;
+      if (root.dataset) root.dataset.view = nextView;
+      if (!first) {
+        wipe.classList?.remove('pb-wipe--go');
+        void (wipe as HTMLElement).offsetWidth;
+        wipe.classList?.add('pb-wipe--go');
+      }
+    }
+    root.classList?.toggle('pb-hud--prep', view === 'prep');
+    root.classList?.toggle('pb-hud--battle', view === 'battle');
+    const prep = view === 'prep';
+    const xs = s as HudState & HudViewExtras;
+    const deckBar = Math.round(s.consoleHeight); // deck + start bar, as laid out by the scene
+    const knob = xs.knobVisible === true;
+
+    put(bar, prep ? renderPrepBar(s, locale) : '');
+    bar.style.display = prep && !overlay ? 'flex' : 'none';
+
+    // info strip (never floats over the machine)
+    if (xs.preview) info = null;
+    put(strip, prep ? renderStrip(s, locale, info) : '');
+    strip.style.display = prep ? 'flex' : 'none';
+    strip.style.bottom = `${deckBar}px`;
+    // Hug the content (a one-line tip is not a tall empty card); never grow past the reserved row.
+    strip.style.height = 'auto';
+    strip.style.maxHeight = `${PREP_STRIP_PX}px`;
+
+    // overclock row (round 2 onwards)
+    const showOc = prep && knob;
+    ocRow.style.display = showOc ? 'flex' : 'none';
+    ocRow.style.bottom = `${deckBar + PREP_STRIP_PX}px`;
+    if (showOc) {
+      const oc = xs.overclock ?? 1;
+      const z = zoneText(oc);
+      const labelHtml = `${esc(M0.hud.overclock)} <b>×${oc.toFixed(2)}</b> <span class="pb-oc__zone pb-oc__zone--${z.zone}">${esc(z.text)}</span>`;
+      put(ocLabel, labelHtml);
+      const idx = String(overclockIndexOf(oc));
+      if (!ocDragging && ocRange.value !== idx) ocRange.value = idx;
+      ocRange.setAttribute('aria-label', M0.hud.overclock);
+    }
+
+    // chips row (chassis refit + bounty), round 3 onwards
+    const chipMarkup = prep ? renderChips(s, locale) : '';
+    put(chips, chipMarkup);
+    chips.style.display = chipMarkup ? 'flex' : 'none';
+    chips.style.bottom = `${deckBar + PREP_STRIP_PX + (knob ? PREP_OC_PX : 0)}px`;
+
+    // predicted impact chip + synergy tags
+    const j = Math.round(xs.predicted ?? 0);
+    if (lastPred !== null && j !== lastPred && prep) {
+      predDelta = { from: lastPred, to: j };
+      if (predTimer) clearTimeout(predTimer);
+      predTimer = setTimeout(() => {
+        predDelta = null;
+        predTimer = null;
+        paint();
+      }, 1900);
+    }
+    lastPred = j;
+    put(pred, prep ? renderPred(s, locale, predDelta) : '');
+    pred.style.display = prep ? 'flex' : 'none';
+
+    put(slotTag, prep ? renderSlotTag(s, locale) : '');
+    if (xs.slotTag && prep) {
+      slotTag.style.left = `${Math.round(xs.slotTag.x)}px`;
+      slotTag.style.top = `${Math.round(xs.slotTag.y) - 52}px`;
+      slotTag.style.display = 'block';
+    } else slotTag.style.display = 'none';
+    vs.style.display = view === 'battle' && s.phase === 'clash' ? 'flex' : 'none';
+    events.style.display = view === 'battle' && s.phase === 'clash' ? 'flex' : 'none';
+    const showResult = s.phase === 'roundEnd' && !!s.banner;
+    put(result, showResult ? renderResult(s, locale) : '');
+    result.style.display = showResult ? 'flex' : 'none';
+    result.className = `pb-result pb-result--${s.banner?.kind ?? 'clear'}`;
     put(topCard, renderTopCard(s, locale));
-    put(pills, renderPills(s, locale) + capsule);
-    if (s.banner) {
+    if (s.banner && s.phase !== 'roundEnd') {
       put(banner, esc(s.banner.text));
       banner.className = `pb-banner pb-banner--${s.banner.kind}`;
       banner.style.display = 'block';
     } else {
       banner.style.display = 'none';
     }
-    if (s.hint) {
-      put(hint, esc(s.hint));
-      hint.style.bottom = `${Math.round(s.consoleHeight) + 12}px`;
-      hint.style.display = 'block';
-    } else {
-      hint.style.display = 'none';
-    }
-    if (s.phase === 'repair') {
-      put(repair, renderRepair(s, locale));
-      repair.style.display = 'flex';
-    } else {
-      repair.style.display = 'none';
-    }
     if (overlay === 'bounty' && !s.intel) overlay = null;
     if (overlay === 'chassis' && s.phase !== 'build') overlay = null;
+    if (overlay === 'opponent' && (!s.intel || view !== 'prep')) overlay = null;
+    if (overlay === 'part' && (!detail || view !== 'prep')) overlay = null;
     overlayEl.className = `pb-modal${overlay ? ' pb-modal--open' : ''}`;
-    put(overlayEl, overlay === 'bounty' ? renderBountyDetail(s, locale) : overlay === 'chassis' ? renderChassisPicker(s, locale) : '');
+    put(
+      overlayEl,
+      overlay === 'bounty'
+        ? renderBountyDetail(s, locale)
+        : overlay === 'chassis'
+          ? renderChassisPicker(s, locale)
+          : overlay === 'opponent' && s.intel
+            ? renderOpponentCard(s.intel.name, s.intel.build, locale)
+            : overlay === 'part' && detail
+              ? `<div class="pb-modal__card">${renderPartCard(detail.part, detail.star, locale)}<button class="pb-btn" type="button" data-act="closeOverlay">${esc(M0.codex.close)}</button></div>`
+              : '',
+    );
     if (s.certificate) certificate.show({ ...(s.certificate as CertificateParams), locale });
     else certificate.hide();
   };
@@ -329,13 +655,34 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       if (ev.target === overlayEl && overlay) {
         overlay = null;
         paint();
+      } else if (menuOpen) {
+        menuOpen = false;
+        paint();
       }
       return;
     }
     switch (a.act) {
+      case 'langmenu':
+        langOpen = !langOpen;
+        menuOpen = false;
+        paint();
+        break;
+      case 'closeLang':
+        langOpen = false;
+        paint();
+        break;
+      case 'badges':
+        menuOpen = false;
+        paint();
+        garage.open('badges');
+        break;
       case 'lang': {
         const next = LOCALES.find((l) => l === a.arg);
-        if (!next) return;
+        langOpen = false;
+        if (!next) {
+          paint();
+          return;
+        }
         setLocale(next);
         persist(next);
         actions.onLocaleChange?.(next);
@@ -345,12 +692,18 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         actions.onToggleMute?.();
         break;
       case 'codex':
+        menuOpen = false;
+        paint();
         codex.open();
         break;
       case 'garage':
+        menuOpen = false;
+        paint();
         garage.open();
         break;
       case 'restart':
+        menuOpen = false;
+        paint();
         actions.onRestart?.();
         break;
       case 'refit':
@@ -365,6 +718,53 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         overlay = null;
         paint();
         break;
+      case 'menu':
+        menuOpen = !menuOpen;
+        paint();
+        break;
+      case 'start':
+        actions.onStartBattle?.();
+        break;
+      case 'returnPrep':
+        actions.onReturnToPrep?.();
+        break;
+      case 'opponent':
+        overlay = 'opponent';
+        paint();
+        break;
+      case 'closeInfo':
+        info = null;
+        paint();
+        break;
+      case 'details': {
+        const el = (ev.target as Element).closest('[data-act="details"]') as HTMLElement | null;
+        const part = el?.dataset.part as PartId | undefined;
+        if (part) {
+          detail = { part, star: (Number(el?.dataset.star) || 1) as StarLevel };
+          overlay = 'part';
+          paint();
+        }
+        break;
+      }
+      case 'preview':
+        actions.onPreviewOffer?.(a.arg ? a.arg : ((ev.target as Element).closest('[data-uid]') as HTMLElement | null)?.dataset.uid ?? '');
+        break;
+      case 'confirmInstall':
+        actions.onConfirmInstall?.(a.arg || ((ev.target as Element).closest('[data-uid]') as HTMLElement | null)?.dataset.uid || '');
+        break;
+      case 'closePreview':
+        actions.onClosePreview?.();
+        break;
+      case 'info': {
+        const el = (ev.target as Element).closest('[data-act="info"]') as HTMLElement | null;
+        const part = el?.dataset.part as PartId | undefined;
+        if (part) {
+          const star = (Number(el?.dataset.star) || 1) as StarLevel;
+          info = info && info.part === part && info.star === star && !info.hover ? null : { part, star, hover: false };
+          paint();
+        }
+        break;
+      }
       case 'pickChassis': {
         const id = CHASSIS_IDS.find((c) => c === a.arg);
         overlay = null;
@@ -388,6 +788,84 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     }
   });
 
+  // Desktop hover shows the same card; touch never hovers (the chips and long-press cover it).
+  root.addEventListener('pointerover', (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (pe.pointerType !== 'mouse' || view !== 'prep') return;
+    const el = (ev.target as Element | null)?.closest?.('[data-hover]') as HTMLElement | null;
+    const part = el?.dataset.part as PartId | undefined;
+    if (!part) return;
+    const star = (Number(el?.dataset.star) || 1) as StarLevel;
+    if (info && info.part === part && info.star === star) return;
+    info = { part, star, hover: true };
+    paint();
+  });
+  root.addEventListener('pointerout', (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (pe.pointerType !== 'mouse' || !info?.hover) return;
+    const el = (ev.target as Element | null)?.closest?.('[data-hover]');
+    const to = (pe as unknown as { relatedTarget?: Node | null }).relatedTarget;
+    if (!el || (to && el.contains(to))) return;
+    info = null;
+    paint();
+  });
+  // A press anywhere outside the card dismisses a tap-opened card (the canvas keeps its own drags).
+  const onDocDown = (ev: Event): void => {
+    const t = ev.target as Node | null;
+    if (info && !info.hover && t && !strip.contains(t) && !((t as Element).closest?.('[data-act="info"]'))) {
+      info = null;
+      paint();
+    }
+    if (menuOpen && t && !util.contains(t)) {
+      menuOpen = false;
+      paint();
+    }
+  };
+  doc.addEventListener?.('pointerdown', onDocDown, true);
+  // Pointer drags drive the slider ourselves, in the app's own frame: a native range input does not
+  // follow a finger when the page is turned a quarter (the drag reads as a scroll). Keyboard input
+  // still goes through the native `input` event below.
+  const toLocal = options.clientToLocal ?? ((x: number, y: number) => ({ x, y }));
+  let ocPointer: number | null = null;
+  const ocFromPointer = (e: PointerEvent): void => {
+    const box = (ocRange as HTMLElement).getBoundingClientRect();
+    const a = toLocal(box.left, box.top);
+    const c = toLocal(box.right, box.bottom);
+    const left = Math.min(a.x, c.x);
+    const width = Math.max(1, Math.abs(c.x - a.x));
+    const p = toLocal(e.clientX, e.clientY);
+    const thumb = 15;
+    const k = Math.max(0, Math.min(1, (p.x - left - thumb) / Math.max(1, width - thumb * 2)));
+    const idx = String(Math.round(k * (OVERCLOCK_DETENTS - 1)));
+    if (ocRange.value === idx) return;
+    ocRange.value = idx;
+    actions.onOverclock?.(overclockFromIndex(Number(idx)));
+  };
+  (ocRange as HTMLElement).style.touchAction = 'none';
+  ocRange.addEventListener('pointerdown', (e: PointerEvent) => {
+    e.preventDefault();
+    ocDragging = true;
+    ocPointer = e.pointerId;
+    try {
+      (ocRange as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // synthetic pointers may not be capturable
+    }
+    ocFromPointer(e);
+  });
+  ocRange.addEventListener('pointermove', (e: PointerEvent) => {
+    if (ocPointer === e.pointerId) ocFromPointer(e);
+  });
+  const ocDone = (): void => {
+    ocDragging = false;
+    ocPointer = null;
+  };
+  ocRange.addEventListener('pointerup', ocDone);
+  ocRange.addEventListener('pointercancel', ocDone);
+  ocRange.addEventListener('input', () => {
+    actions.onOverclock?.(overclockFromIndex(Number(ocRange.value)));
+  });
+
   parent.appendChild(root);
   paint();
 
@@ -398,6 +876,16 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     certificate,
     garage,
     getLocale: () => locale,
+    getView: () => view ?? 'prep',
+    showPartInfo(part, star = 1) {
+      info = { part, star, hover: false };
+      paint();
+    },
+    hidePartInfo() {
+      if (!info) return;
+      info = null;
+      paint();
+    },
     render(next) {
       state = next;
       if (next.locale !== locale) {
@@ -428,11 +916,54 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     },
     hideTicker(clearPops = true) {
       ticker.style.display = 'none';
+      // The previous round's combo and joule count must never survive into the next workshop.
+      combo.textContent = '';
+      joules.textContent = '';
       if (clearPops) pops.innerHTML = '';
     },
-    isModalOpen: () => codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
+    setBattle(status) {
+      if (!status) {
+        put(vs, '');
+        return;
+      }
+      const M = MESSAGES[locale];
+      const pct = (v: number): number => Math.max(0, Math.min(100, Math.round(v * 100)));
+      put(
+        vs,
+        `<div class="pb-vs__side"><span class="pb-vs__name">${esc(M.info.you)} · ${esc(status.playerName)}</span><span class="pb-vs__bar" role="img" aria-label="${esc(M.info.hp)} ${pct(status.player)}%"><i style="width:${pct(status.player)}%"></i></span></div>` +
+          `<div class="pb-vs__side pb-vs__side--foe"><span class="pb-vs__name">${esc(status.enemyName)}</span><span class="pb-vs__bar pb-vs__bar--foe" role="img" aria-label="${esc(M.info.hp)} ${pct(status.enemy)}%"><i style="width:${pct(status.enemy)}%"></i></span></div>`,
+      );
+    },
+    pushEvent(text) {
+      const el = doc.createElement('div');
+      el.className = 'pb-event';
+      el.textContent = text;
+      events.appendChild(el);
+      while (events.children.length > 3) events.children[0]?.remove();
+      const t = setTimeout(() => {
+        popTimers.delete(t);
+        el.remove();
+      }, 2200);
+      popTimers.add(t);
+    },
+    flashTurnHint(kind) {
+      const M = MESSAGES[locale].info;
+      turnEl.innerHTML = `<span class="pb-turn__icon" aria-hidden="true"></span><span>${esc(kind === 'sideways' ? M.turnSideways : M.turnUpright)}</span>`;
+      turnEl.className = 'pb-turn';
+      void (turnEl as HTMLElement).offsetWidth;
+      turnEl.className = `pb-turn pb-turn--on pb-turn--${kind}`;
+      if (turnTimer) clearTimeout(turnTimer);
+      turnTimer = setTimeout(() => {
+        turnTimer = null;
+        turnEl.className = 'pb-turn';
+      }, 1600);
+    },
+    isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
+      if (predTimer) clearTimeout(predTimer);
+      if (turnTimer) clearTimeout(turnTimer);
+      doc.removeEventListener?.('pointerdown', onDocDown, true);
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();
       certificate.hide();

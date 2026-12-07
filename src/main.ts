@@ -28,6 +28,11 @@ import {
   activeSynergies,
   challengeLink,
   MESSAGES,
+  bannerText,
+  formatMessage,
+  previewInstall,
+  describeDrop,
+  adviseOffer,
   ROUND_COUNT,
   INTEGRITY_CELLS,
   roundPlan,
@@ -51,6 +56,7 @@ import {
   type ClashResult,
   type ClashSceneHandle,
   type ClashScreenPoints,
+  type ScreenPoint,
   type ClashTarget,
   type DraftState,
   type GhostRecord,
@@ -59,14 +65,17 @@ import {
   type MachineBuild,
   type Phase,
   type SlotId,
+  lossesBefore,
+  pickFromPool,
 } from '@core/index';
 import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
-import { createBrawlerHud } from '@ui/brawlerHud';
+import { createBrawlerHud, type HudViewExtras } from '@ui/brawlerHud';
 import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
 import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
+import { createOrientation, type OrientationController } from '@ui/orientation';
 
 /** Strictly read-only bridge mounted only under `?test=1` (AGENTS.md hard line 3): no method may mutate state. */
 export interface Rig0TestBridge {
@@ -76,11 +85,17 @@ export interface Rig0TestBridge {
   getConsoleHeight(): number;
   isPortrait(): boolean;
   isModalOpen(): boolean;
+  /** Which page is showing: the prep page (build / repair) or the battle page. */
+  getView(): 'prep' | 'battle';
   getReadyAssets(): ClashSceneHandle['readyAssets'];
   /** Read-only snapshots of the cross-run collections (copies; nothing here can write). */
   getGarage(): readonly GarageEntry[];
   getAchievements(): readonly AchievementId[];
   getCodex(): CodexProgress;
+  /** CSS quarter-turn applied to the app (0, 90 or -90): phones show the battle page in landscape. */
+  getTurn(): number;
+  /** Verdict framing read-out (canvas px), null before the verdict. */
+  getSettleFocus(): ReturnType<NonNullable<ClashSceneHandle['getSettleFocus']>>;
 }
 
 export interface Rig0TestState {
@@ -174,7 +189,15 @@ function bootstrap(): void {
   let uiPhase: Phase = 'build';
   let banner: HudState['banner'] = null;
   let muted = false;
+  /** Conveyor card in its first-tap preview (a second tap, or the card's Install button, confirms). */
+  let previewUid: string | null = null;
+  let slotTag: HudViewExtras['slotTag'] = null;
+  /** Who the verdict camera shows (null = the player's machine, '' = the wall) and why. */
+  let verdict: HudViewExtras['verdict'] = null;
+  let sawFirstHit = false;
   let launchedThisRound = false;
+  /** Verdict waiting for the player to leave the battle page. */
+  let pendingReturn: { token: number; next: DraftState } | null = null;
   let clash: Clash | null = null;
   let clashToken = 0;
   let clashSeed = 0;
@@ -195,10 +218,9 @@ function bootstrap(): void {
   const historySummary = (): { round: number; won: boolean }[] =>
     draft.history.map((h) => ({ round: h.round, won: h.won }));
 
-  const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null => {
-    if (pool.length === 0) return null;
-    return pool[((draft.seed >>> 0) + round * 7919) % pool.length];
-  };
+  /** Lighter half of the pool after an earlier lost round (`@core/matchmaker`, same rule as the endpoint). */
+  const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null =>
+    pickFromPool(pool, draft.seed, round, lossesBefore(draft.history, round));
 
   const ensureGhost = (round: number): Promise<void> => {
     if (round < 2 || round >= ROUND_COUNT) return Promise.resolve();
@@ -248,6 +270,13 @@ function bootstrap(): void {
   // ---- build / hud views ----------------------------------------------------------
   const locked = (): boolean => leverLocked(draft);
 
+  /** Round-1 coaching: exactly one target lit at a time (card -> tail socket -> red lever). */
+  const guideStep = (d: DraftState): 'card' | 'slot' | 'lever' | null => {
+    if (d.round !== 1 || d.phase !== 'build' || launchedThisRound || uiPhase !== 'build') return null;
+    if (d.conveyors.length > 0) return previewUid ? 'slot' : 'card';
+    return locked() ? null : 'lever';
+  };
+
   const buildView = (): BuildView => {
     const d = withGhost(draft);
     const belt = d.conveyors[0] ?? [];
@@ -264,27 +293,43 @@ function bootstrap(): void {
       knobVisible: d.round >= KNOB_UNLOCK_ROUND,
       leverLocked: locked(),
       leverWiggle: !locked() && !launchedThisRound,
+      // (guide / previewUid below)
       labelsVisible: d.round > 1,
       spotlight: d.round === 1 && belt.length > 0,
       repair: d.phase === 'repair',
       locale: localeStore.get(),
+      guide: guideStep(d),
+      previewUid,
+      recommendUid: briefingOf(d)?.uid ?? null,
     };
   };
 
   const hintFor = (): string | null => {
     const M = MESSAGES[localeStore.get()];
     if (uiPhase !== 'build' && uiPhase !== 'repair') return null;
-    if (draft.phase === 'repair') return M.hint.repair;
+    if (draft.phase === 'repair') return null;
     if (draft.round === 1) return null;
     if (draft.round === CHASSIS_ROUND) return M.hint.refit;
     if (draft.round === ROUND_COUNT) return M.hint.finalRound;
     if (roundPlan(draft.round).bountyChoice) return M.hint.bounty;
-    return M.hint.build;
+    return null;
   };
 
-  const hudState = (): HudState & { loadout: DraftState['build']['loadout']; stars: DraftState['build']['stars']; chassis: ChassisId } => {
+  /** Round 2: name the opponent's one threat and recommend exactly one card, with the reason. */
+  const briefingOf = (d: DraftState): HudViewExtras['briefing'] => {
+    if (d.round !== 2 || d.phase !== 'build' || d.target.kind !== 'ghost' || d.conveyors.length === 0) return null;
+    const advice = adviseOffer(d.target.build, d.conveyors[0]);
+    return advice ? { threat: advice.threat, uid: advice.pick, part: advice.part, reason: advice.reason } : null;
+  };
+
+  const hudState = (): HudState & HudViewExtras & { loadout: DraftState['build']['loadout']; stars: DraftState['build']['stars']; chassis: ChassisId } => {
     const d = withGhost(draft);
     const locale = localeStore.get();
+    const beltPoints = d.conveyors.length > 0 ? scene.getScreenPoints().parts : {};
+    const belt = (d.conveyors[0] ?? []).flatMap((o) => {
+      const pt = beltPoints[o.uid];
+      return pt ? [{ uid: o.uid, part: o.part, x: pt.x, y: pt.y }] : [];
+    });
     return {
       phase: uiPhase,
       round: d.round,
@@ -305,6 +350,19 @@ function bootstrap(): void {
       loadout: d.build.loadout,
       stars: d.build.stars,
       chassis: d.build.chassis,
+      belt,
+      preview: previewUid ? previewInstall(d, previewUid) : null,
+      slotTag,
+      guide: guideStep(d),
+      briefing: briefingOf(d),
+      defeatReason: d.phase === 'repair' ? d.defeatReason : null,
+      predicted: predictedJoules(),
+      danger: isRedZone(d.build.overclock),
+      overclock: d.build.overclock,
+      knobVisible: d.round >= KNOB_UNLOCK_ROUND,
+      leverLocked: locked(),
+      canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
+      verdict: uiPhase === 'roundEnd' ? verdict : null,
     };
   };
 
@@ -317,8 +375,50 @@ function bootstrap(): void {
     }
   };
 
+  /** Local (app) rect of a visible HUD element, or null. */
+  const localRect = (el: Element | null): { l: number; t: number; r: number; b: number } | null => {
+    if (!el || getComputedStyle(el).display === 'none') return null;
+    const box = el.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return null;
+    const a = orientation.toLocal(box.left, box.top);
+    const c = orientation.toLocal(box.right, box.bottom);
+    return { l: Math.min(a.x, c.x), t: Math.min(a.y, c.y), r: Math.max(a.x, c.x), b: Math.max(a.y, c.y) };
+  };
+  /** Tell the battle camera which part of the canvas the DOM leaves free. */
+  const syncBattleInsets = (): void => {
+    if (!scene.setBattleInsets) return;
+    const o = orientation.get();
+    const root = hud.element as HTMLElement;
+    let top = 0;
+    for (const sel of ['.pb-hud-stack', '.pb-vs']) {
+      const r = localRect(root.querySelector(sel));
+      if (r && r.t < o.height / 3) top = Math.max(top, r.b);
+    }
+    let right = 0;
+    let bottom = 0;
+    const res = localRect(root.querySelector('.pb-result'));
+    if (res) {
+      // docked to the right edge (phone on its side) or to the bottom
+      if (res.t <= top + 4 && res.l > o.width / 3) right = Math.max(0, o.width - res.l);
+      else bottom = Math.max(0, o.height - res.t);
+    }
+    scene.setBattleInsets({ top, right, bottom, left: 0 });
+  };
+
+  const turnHintsShown = new Set<number>();
+  let insetTick = 0;
   function render(): void {
-    hud.render(hudState());
+    const s = hudState();
+    const battle = s.phase === 'clash' || s.phase === 'roundEnd';
+    const changed = orientation.update(battle);
+    hud.render(s);
+    const turnNow = orientation.get().turn;
+    if (changed && turnNow !== 0 && !turnHintsShown.has(turnNow)) {
+      // once per direction per visit: a short "turn your phone" cue, never again mid-run
+      turnHintsShown.add(turnNow);
+      hud.flashTurnHint(turnNow === 90 ? 'sideways' : 'upright');
+    }
+    if (battle) syncBattleInsets();
   }
 
   const refresh = (): void => {
@@ -431,7 +531,6 @@ function bootstrap(): void {
     const before = withGhost(draft);
     const fought = before.target;
     const resolved = resolveClash(before, result, seconds, clashSeed);
-    const M = MESSAGES[localeStore.get()];
     const won = result.winner === 'player';
     runClashes.push({
       round: before.round,
@@ -444,32 +543,50 @@ function bootstrap(): void {
     if (won && fought.kind === 'ghost' && isJevNemesisTag(aiTagOf(before))) defeatedJev = true;
     draft = resolved;
     uiPhase = 'roundEnd';
+    // the machine the verdict camera shows, named on the result panel
+    verdict = { who: won ? (fought.kind === 'ghost' ? fought.name : '') : null, reason: result.reason };
     if (resolved.phase === 'done') {
       scrappedBy = !won && fought.kind === 'ghost' ? fought.name : null;
       settleRun(resolved);
     }
     if (won) {
-      banner = { kind: 'clear', text: resolved.phase === 'done' ? M.banner.finalClear : M.banner.clear };
+      banner = { kind: 'clear', text: bannerText(localeStore.get(), resolved.phase === 'done' ? 'finalClear' : 'clear', before.round) };
       if (before.round >= 2 && before.round < ROUND_COUNT) {
         void submitGhost({ vsCode: encodeVsCode(before.build), name: handleName(), round: before.round, final: false }, { search: q.search });
       }
     } else {
-      banner = { kind: resolved.phase === 'done' ? 'scrap' : 'repair', text: resolved.phase === 'done' ? M.banner.scrap : M.banner.repair };
+      banner = { kind: resolved.phase === 'done' ? 'scrap' : 'repair', text: bannerText(localeStore.get(), resolved.phase === 'done' ? 'scrap' : 'repair', before.round) };
     }
     render();
     const next = resolved;
-    void timeout(q.testMode ? 0 : ROUND_CLEAR_MS).then(() => {
-      if (token !== clashToken) return;
-      banner = null;
-      if (next.phase === 'done') {
+    if (next.phase === 'done') {
+      // The final verdict opens the certificate by itself after a short beat.
+      void timeout(q.testMode ? 0 : ROUND_CLEAR_MS).then(() => {
+        if (token !== clashToken) return;
+        banner = null;
         void showCertificate();
-        return;
-      }
-      uiPhase = next.phase === 'repair' ? 'repair' : 'build';
-      launchedThisRound = false;
-      void ensureGhost(next.round);
-      refresh();
-    });
+      });
+      return;
+    }
+    // Otherwise the battle page waits on the result panel until the player taps "back to prep".
+    pendingReturn = { token, next };
+  };
+
+  /** Result panel -> prep page. Every guard of the old timed hand-off still applies. */
+  const returnToPrep = (): boolean => {
+    const pending = pendingReturn;
+    if (!pending || pending.token !== clashToken || uiPhase !== 'roundEnd') return false;
+    pendingReturn = null;
+    previewUid = null;
+    slotTag = null;
+    hud.hideTicker(true);
+    hud.setBattle(null);
+    banner = null;
+    uiPhase = pending.next.phase === 'repair' ? 'repair' : 'build';
+    launchedThisRound = false;
+    void ensureGhost(pending.next.round);
+    refresh();
+    return true;
   };
 
   const launch = (): boolean => {
@@ -484,6 +601,11 @@ function bootstrap(): void {
     clashSeed = q.testMode ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0 : randomSeed();
     liveToken = ++clashToken;
     uiPhase = 'clash';
+    previewUid = null;
+    slotTag = null;
+    sawFirstHit = false;
+    hud.hideTicker(true);
+    pendingReturn = null;
     banner = null;
     clash = createClash({ player: d.build, target: d.target, seed: clashSeed });
     render();
@@ -505,8 +627,57 @@ function bootstrap(): void {
     return true;
   };
 
+  // ---- install with feedback: snap sound, ring tighten, "predicted a -> b J" -------------------
+  const predictedJoules = (): number => {
+    const d = withGhost(draft);
+    try {
+      return Math.round(predictImpactEnergy(d.build, d.target));
+    } catch {
+      return 0;
+    }
+  };
+
+  /** One install path for drag, preview-confirm and button; `viaTap` adds the click-in sound drags already make. */
+  const installWithFeedback = (uid: string, slot: SlotId | null, viaTap: boolean): void => {
+    const plan = slot === null ? previewInstall(draft, uid) : null;
+    const landed: SlotId | null = slot ?? plan?.slot ?? null;
+    const next = installOffer(draft, uid, slot);
+    if (!next) {
+      scene.flashSlots();
+      return;
+    }
+    previewUid = null;
+    slotTag = null;
+    hud.hidePartInfo();
+    apply(next);
+    if (viaTap) synth.play('snap', 1);
+    if (landed) {
+      scene.pulseSlot(landed);
+    }
+    if (draft.conveyors.length === 0 && draft.phase === 'build') scene.kick(0.5);
+  };
+
+  /** Chip or card tap: first tap previews, a second tap on the same card confirms. */
+  const previewOrConfirm = (uid: string): void => {
+    if (!draft.conveyors[0]?.some((o) => o.uid === uid)) return;
+    if (previewUid === uid) {
+      installWithFeedback(uid, null, true);
+      return;
+    }
+    previewUid = uid;
+    hud.hidePartInfo();
+    refresh();
+  };
+
   // ---- audio unlock: never create an AudioContext before a user gesture -----------
   const unlockAudio = (): void => synth.unlock();
+
+  // ---- orientation: prep page portrait, battle page landscape (phones only) -------
+  const appEl = (canvas.parentElement as HTMLElement | null) ?? document.body;
+  let orientationReady = false;
+  const orientation: OrientationController = createOrientation(appEl, window, () => {
+    if (orientationReady) render();
+  });
 
   // ---- scene -------------------------------------------------------------------
   const scene: ClashSceneHandle = createClashScene(
@@ -514,19 +685,50 @@ function bootstrap(): void {
     {
       getBuild: buildView,
       onInstall(uid, slot) {
-        const next = installOffer(draft, uid, slot);
-        if (!next) {
-          scene.flashSlots();
-          return;
-        }
-        apply(next);
-        if (draft.conveyors.length === 0 && draft.phase === 'build') scene.kick(0.5);
+        installWithFeedback(uid, slot, slot === null);
       },
       onMovePart(from, to) {
         // Re-arranging is a build/repair-bench act; never mid-clash or after the run ends.
         if (uiPhase !== 'build' && uiPhase !== 'repair') return;
         if (draft.phase !== 'build' && draft.phase !== 'repair') return;
         if (!apply(movePart(draft, from, to))) scene.flashSlots();
+      },
+      onHoverPart(target) {
+        if (previewUid) return;
+        if (!target) {
+          hud.hidePartInfo();
+          return;
+        }
+        if (target.kind === 'offer') {
+          const offer = draft.conveyors[0]?.find((o) => o.uid === target.uid);
+          if (offer) hud.showPartInfo(offer.part, 1);
+        } else {
+          const id = draft.build.loadout[target.slot];
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1);
+        }
+      },
+      onInspect(target) {
+        if (uiPhase !== 'build' && uiPhase !== 'repair') return;
+        if (target.kind === 'offer') {
+          previewOrConfirm(target.uid);
+        } else {
+          const id = draft.build.loadout[target.slot];
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1);
+        }
+      },
+      onDragHover(h) {
+        if (!h) {
+          if (slotTag) {
+            slotTag = null;
+            render();
+          }
+          return;
+        }
+        const part = h.uid ? draft.conveyors[0]?.find((o) => o.uid === h.uid)?.part : h.from ? draft.build.loadout[h.from] : undefined;
+        if (!part) return;
+        const drop = describeDrop(draft.build, part, h.slot);
+        slotTag = { kind: drop.kind, slot: h.slot, replaced: drop.replaced, toStar: drop.toStar, x: h.x, y: h.y };
+        render();
       },
       onLeverPull() {
         requestLaunch();
@@ -543,19 +745,40 @@ function bootstrap(): void {
       },
       onClashEvent(ev, _side, screen) {
         if (ev.type === 'shakeoff' && ev.car === 'player') playerShakeoffs++;
+        {
+          const M = MESSAGES[localeStore.get()];
+          if (ev.type === 'hit' && !sawFirstHit) {
+            sawFirstHit = true;
+            hud.pushEvent(M.info.evFirst);
+          } else if (ev.type === 'shakeoff') {
+            const foe = draft.target.kind === 'ghost' ? draft.target.name : M.info.opponent;
+            hud.pushEvent(formatMessage(M.info.evShake, { who: ev.car === 'player' ? M.info.you : foe, part: M.parts[ev.part].name }));
+          } else if (ev.type === 'magnet_yank') {
+            hud.pushEvent(formatMessage(M.info.evYank, { part: M.parts[ev.part].name }));
+          }
+        }
         if (ev.type === 'hit' && ev.joules > 0) {
           const M = MESSAGES[localeStore.get()];
           hud.popup(`${Math.round(ev.joules)} ${M.units.joules}`, screen.x, screen.y, ev.crit ? 'crit' : 'joule');
         }
       },
       onClashFrame(snapshot) {
-        if (snapshot.combo > 0) hud.setTicker(snapshot.combo, snapshot.totalEnergy);
+        if ((++insetTick & 15) === 0) syncBattleInsets();
+        // After the verdict the scene keeps reporting the final frame: the combo layer stays hidden.
+        if (snapshot.combo > 0 && uiPhase === 'clash') hud.setTicker(snapshot.combo, snapshot.totalEnergy);
+        const e = snapshot.enemy;
+        hud.setBattle({
+          playerName: snapshot.player.name,
+          enemyName: e ? e.name : MESSAGES[localeStore.get()].ghost.wall,
+          player: snapshot.player.maxHp > 0 ? snapshot.player.hp / snapshot.player.maxHp : 0,
+          enemy: e && e.maxHp > 0 ? e.hp / e.maxHp : 1,
+        });
       },
       onClashDone(result, snapshot) {
         finishClash(result, snapshot.time, liveToken);
       },
     },
-    { locale: localeStore.get(), loader },
+    { locale: localeStore.get(), loader, clientToCanvas: (x, y) => orientation.toLocal(x, y) },
   );
 
   // ---- hud ---------------------------------------------------------------------
@@ -563,6 +786,10 @@ function bootstrap(): void {
     runId++;
     liveToken = 0;
     clashToken++;
+    pendingReturn = null;
+    previewUid = null;
+    slotTag = null;
+    hud.setBattle(null);
     certToken++;
     clash = null;
     synth.roar(0, 0);
@@ -588,6 +815,7 @@ function bootstrap(): void {
 
   const hud = createBrawlerHud(hudRoot, {
     locale: localeStore.get(),
+    clientToLocal: (x, y) => orientation.toLocal(x, y),
     persistLocale: (l) => localeStore.set(l),
     getCodexProgress: () => codexProgress,
     garage: {
@@ -644,6 +872,31 @@ function bootstrap(): void {
       onCloseArchive() {
         archivedCert = null;
         render();
+      },
+      onStartBattle() {
+        // "Install & fight": a previewed card is installed first, then the launch goes through the usual guards.
+        if (previewUid) {
+          installWithFeedback(previewUid, null, true);
+          if (uiPhase === 'build' && !locked()) requestLaunch();
+          return;
+        }
+        if (!requestLaunch()) scene.flashSlots();
+      },
+      onOverclock(value) {
+        apply(setOverclock(draft, value));
+      },
+      onReturnToPrep() {
+        returnToPrep();
+      },
+      onPreviewOffer(uid) {
+        previewOrConfirm(uid);
+      },
+      onConfirmInstall(uid) {
+        installWithFeedback(uid, null, true);
+      },
+      onClosePreview() {
+        previewUid = null;
+        refresh();
       },
       onToggleMute() {
         muted = !muted;
@@ -717,10 +970,22 @@ function bootstrap(): void {
     window.__RIG0_TEST__ = {
       getStatus: stateOf,
       getState: stateOf,
-      getScreenPoints: () => scene.getScreenPoints(),
+      getScreenPoints: () => {
+        // Canvas px -> real client px (the app may be turned a quarter on a phone).
+        const p = scene.getScreenPoints();
+        const m = (pt: ScreenPoint): ScreenPoint => orientation.toClient(pt);
+        const parts: Record<string, ScreenPoint> = {};
+        for (const [k, v] of Object.entries(p.parts)) parts[k] = m(v);
+        const slots = {} as Record<SlotId, ScreenPoint>;
+        for (const [k, v] of Object.entries(p.slots)) slots[k as SlotId] = m(v);
+        return { ...p, lever: m(p.lever), knob: p.knob ? m(p.knob) : null, parts, slots };
+      },
+      getTurn: () => orientation.get().turn,
+      getSettleFocus: () => scene.getSettleFocus?.() ?? null,
       getConsoleHeight: () => scene.getConsoleHeight(),
       isPortrait: () => scene.isPortrait(),
       isModalOpen: () => hud.isModalOpen(),
+      getView: () => hud.getView(),
       getReadyAssets: () => scene.readyAssets,
       getGarage: () => garage.slice(),
       getAchievements: () => owned.slice(),
@@ -728,6 +993,7 @@ function bootstrap(): void {
     };
   }
 
+  orientationReady = true;
   void ensureGhost(draft.round);
   refresh();
 }

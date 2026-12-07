@@ -145,7 +145,16 @@ export interface BuildView {
   /** True while the player is re-arranging after a lost round (parts may move, lever dark). */
   readonly repair: boolean;
   readonly locale: Locale;
+  /** Round-1 coaching: which single target the spotlight lights right now. */
+  readonly guide?: 'card' | 'slot' | 'lever' | null;
+  /** Card currently previewed (first tap); its pad glows and the others calm down. */
+  readonly previewUid?: string | null;
+  /** The one card the round-2 briefing recommends (blue ring on its pad). */
+  readonly recommendUid?: string | null;
 }
+
+/** What a long-press (or an inspect-mode tap) landed on. */
+export type InspectTarget = { readonly kind: 'offer'; readonly uid: string } | { readonly kind: 'mounted'; readonly slot: SlotId };
 
 /** Sound cues the stage can ask the synth for. */
 export type ClashCue =
@@ -188,6 +197,12 @@ export interface SceneCallbacks {
   onLeverPull(): void;
   /** Optional: drag an installed part to another slot (build/repair only); the target may swap. */
   onMovePart?(from: SlotId, to: SlotId): void;
+  /** Optional: long-press, or a tap while `inspectMode` is on, on a conveyor part or an installed part. */
+  onInspect?(target: InspectTarget): void;
+  /** Optional: a mouse hovers a conveyor card or an installed part (null = left). Touch never fires this. */
+  onHoverPart?(target: InspectTarget | null): void;
+  /** Optional: the drag snapped to (or left) a socket; null = nothing to tag. `x`/`y` are canvas px of the socket. */
+  onDragHover?(hover: { readonly slot: SlotId; readonly x: number; readonly y: number; readonly uid: string | null; readonly from: SlotId | null } | null): void;
   onOverclockChange(next: number): void;
   onUserGesture(): void;
   onAudio(cue: ClashCue, intensity?: number, step?: number): void;
@@ -214,11 +229,30 @@ export interface ClashSceneHandle {
   playClash(clash: Clash): void;
   /** Brief amber blink on every socket: "no free slot, drag onto one to replace" */
   flashSlots(): void;
+  /** Tighten one socket ring (snap feedback after an install, drag or tap). */
+  pulseSlot(slot: SlotId): void;
   /** Camera kick (0..1) for the magnetic snap-in */
   kick(strength: number): void;
   getScreenPoints(): ClashScreenPoints;
   getConsoleHeight(): number;
   isPortrait(): boolean;
+  /**
+   * CSS px of DOM covering the battle canvas on each side (top bar + HP bars, result panel).
+   * The battle and verdict camera centre the action in what is left.
+   */
+  setBattleInsets?(insets: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }): void;
+  /**
+   * Read-only: where the verdict camera put the machine that was knocked about (canvas CSS px),
+   * `null` before the verdict. `box` is the whole framed target (machine + wall on a wall round),
+   * `car` the machine alone, `insets` the DOM-covered margins the camera worked around.
+   */
+  getSettleFocus?(): {
+    readonly width: number;
+    readonly height: number;
+    readonly insets: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number };
+    readonly box: { readonly l: number; readonly t: number; readonly r: number; readonly b: number };
+    readonly car: { readonly l: number; readonly t: number; readonly r: number; readonly b: number };
+  } | null;
   /** Live switch of every 3D nameplate, conveyor label and floating text prefix. */
   setLocale(locale: Locale): void;
   /**

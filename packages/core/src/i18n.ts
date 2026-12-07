@@ -26,10 +26,8 @@ import type {
   WinReason,
 } from './clashTypes';
 
-export type Locale = 'zh' | 'en';
-
-export const DEFAULT_LOCALE: Locale = 'zh';
-export const LOCALES: readonly Locale[] = ['zh', 'en'];
+/** Fallback for unknown `?lang=` codes and the default for first-time visitors. */
+export const DEFAULT_LOCALE_CODE = 'zh';
 /** Storage key the UI layer reads and writes (`?lang=` wins over it). */
 export const LOCALE_STORAGE_KEY = 'rig0.lang';
 
@@ -59,7 +57,7 @@ export interface ClashMessages {
     readonly subtitle: string;
   };
   readonly lang: {
-    readonly toggle: string;
+    /** Accessible name of the language button / list. */
     readonly toggleTitle: string;
   };
   readonly units: {
@@ -90,6 +88,72 @@ export interface ClashMessages {
     readonly noFreeSlot: string;
     readonly install: string;
     readonly starUp: string;
+  };
+  /** Part info card, opponent preview and the two-page (prep / battle) controls. */
+  readonly info: {
+    readonly mass: string;
+    readonly hp: string;
+    readonly thrust: string;
+    readonly power: string;
+    readonly slot: string;
+    readonly perk: string;
+    readonly close: string;
+    readonly inspect: string;
+    readonly inspectOn: string;
+    readonly inspectHint: string;
+    readonly opponent: string;
+    readonly opponentTitle: string;
+    readonly opponentOc: string;
+    readonly wall: string;
+    readonly startBattle: string;
+    readonly startLocked: string;
+    readonly pickFirst: string;
+    readonly backToPrep: string;
+    /** Cue when the battle page turns a portrait phone's view sideways. */
+    readonly turnSideways: string;
+    /** Cue when the prep page turns a landscape phone's view upright. */
+    readonly turnUpright: string;
+    readonly menu: string;
+    readonly installed: string;
+    readonly offered: string;
+    readonly battle: string;
+    readonly prep: string;
+    readonly resultWin: string;
+    readonly resultLoss: string;
+    readonly seeCertificate: string;
+    readonly tapToRead: string;
+    readonly details: string;
+    readonly installAndGo: string;
+    readonly impact: string;
+    readonly you: string;
+    readonly evShake: string;
+    readonly evYank: string;
+    readonly evFirst: string;
+  };
+  /** First-tap preview card, drag snap tags and the round-1 / round-2 coaching. */
+  readonly preview: {
+    readonly target: string;
+    readonly stat: string;
+    readonly replace: string;
+    readonly star: string;
+    readonly delta: string;
+    readonly install: string;
+    readonly snapNew: string;
+    readonly snapReplace: string;
+    readonly snapStar: string;
+    readonly predicted: string;
+    readonly recommended: string;
+    readonly tapAgain: string;
+  };
+  readonly guide: {
+    readonly card: string;
+    readonly slot: string;
+    readonly lever: string;
+  };
+  readonly brief: {
+    readonly threat: Readonly<Record<'lift' | 'blast' | 'speed' | 'punch' | 'plain', string>>;
+    readonly recommend: string;
+    readonly reason: Readonly<Record<'mass' | 'hp' | 'power', string>>;
   };
   readonly hint: {
     readonly build: string;
@@ -168,6 +232,8 @@ export interface ClashMessages {
     readonly swapOnly: string;
     readonly retry: string;
     readonly reshufflesUsed: string;
+    /** One actionable adjustment per defeat reason. */
+    readonly advice: Readonly<Record<WinReason, string>>;
   };
   readonly codex: {
     readonly title: string;
@@ -257,15 +323,13 @@ export interface ClashMessages {
   } & Readonly<Record<AiIntentKey, string>>;
 }
 
-export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
-  zh: {
+const ZH_MESSAGES: ClashMessages = {
     meta: {
       title: 'RIG-0 // 怪机器工坊',
       subtitle: '造出第 0 号原型机',
     },
     lang: {
-      toggle: 'EN',
-      toggleTitle: '切换语言 / Switch language',
+      toggleTitle: '语言 / Language',
     },
     units: {
       joules: 'J',
@@ -295,6 +359,78 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       noFreeSlot: '没有空槽，拖到槽位可替换',
       install: '装入',
       starUp: '叠星',
+    },
+    info: {
+      mass: '重量',
+      hp: '耐久',
+      thrust: '推力',
+      power: '冲击',
+      slot: '槽位',
+      perk: 'Lv.3',
+      close: '关闭',
+      inspect: '看属性',
+      inspectOn: '点零件看属性中',
+      inspectHint: '点任意零件看属性（暂不装入）',
+      opponent: '对手',
+      opponentTitle: '对手预览',
+      opponentOc: '超频',
+      wall: '杂物墙：没有零件，撞开就行',
+      startBattle: '开始对战',
+      startLocked: '先装上零件',
+      pickFirst: '先选 1 个零件',
+      installed: '已装',
+      offered: '传送带',
+      battle: '对战',
+      prep: '备战',
+      menu: '菜单',
+      backToPrep: '回到备战',
+      turnSideways: '横过手机，对战看得更大',
+      turnUpright: '竖起手机，回到备战',
+      resultWin: '本轮通过',
+      resultLoss: '本轮失利',
+      seeCertificate: '查看证书',
+      tapToRead: '点一个零件看属性',
+      details: '详情',
+      installAndGo: '安装并开战',
+      impact: '冲击',
+      you: '我方',
+      evShake: '{who}的{part}震脱了',
+      evYank: '{part}被磁铁吸走',
+      evFirst: '首次碰撞',
+    },
+    preview: {
+      target: '目标槽 {slot}',
+      stat: '重 {mass}kg · 耐久 {hp}',
+      replace: '替换 {name}',
+      star: '叠星 Lv.{from} → Lv.{to}',
+      delta: '重量 {mass}kg · 耐久 {hp}',
+      install: '安装',
+      snapNew: '{slot} · 安装',
+      snapReplace: '替换 {name}',
+      snapStar: '叠星 Lv.{to}',
+      predicted: '预测 {from} → {to} J',
+      recommended: '推荐',
+      tapAgain: '再点一次或按「安装」确认',
+    },
+    guide: {
+      card: '① 点亮着的火箭，先看它的属性',
+      slot: '② 装到发亮的尾槽（也可以直接拖过去）',
+      lever: '③ 拉红杆，或按「开始对战」',
+    },
+    brief: {
+      threat: {
+        lift: '对手带弹簧或铲刀，会把你挑飞',
+        blast: '对手带爆裂核心，近身会炸',
+        speed: '对手超频偏高，冲得更猛',
+        punch: '对手前置重件，撞击很重',
+        plain: '对手配置朴素，比拼推力和耐久',
+      },
+      recommend: '推荐「{name}」：{reason}',
+      reason: {
+        mass: '更重，不容易被挑飞',
+        hp: '更耐撞，扛得住冲击',
+        power: '撞击加成更高，先手压制',
+      },
     },
     hint: {
       build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 拉红杆发车',
@@ -352,7 +488,7 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
     parts: {
       rocket: {
         name: '工业火箭',
-        effect: '基础推力 155N',
+        effect: '稳定直推，不挑对手 · 新手首选',
         perk: '首撞热浪灼伤敌方前件',
       },
       firework: {
@@ -372,7 +508,7 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       },
       gas_canister: {
         name: '失控煤气罐',
-        effect: '高推力 185N · 被毁或震脱后化作 26 HP 爆裂飞弹',
+        effect: '推力强劲 · 被毁或震脱后化作 26 HP 爆裂飞弹',
         perk: '飞弹附带击退',
       },
       warp_thruster: {
@@ -382,7 +518,7 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       },
       anvil: {
         name: '铸铁重砧',
-        effect: '撞击力 ×2.0',
+        effect: '纯粹的重击：没有花招，靠分量砸穿',
         perk: '耐久提至 190，每次碰撞眩晕减半',
       },
       spring: {
@@ -554,6 +690,13 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       swapOnly: '重洗的零件只能替换已装零件',
       retry: '复仇重战',
       reshufflesUsed: '本次重洗已用',
+      advice: {
+        wall_cleared: '这轮已通关，无需调整',
+        out_of_bounds: '被撞出轨道：换一个更重的前件，或把超频降一档',
+        core_destroyed: '底盘被打穿：换更耐撞的零件，别把超频拧进黄区',
+        mutual_destruction: '同归于尽：多装一个耐久件，下一次就能多撑一下',
+        timeout: '推力不够：换更强的火箭，或把超频提高一档',
+      },
     },
     codex: {
       title: '零件图鉴',
@@ -668,15 +811,15 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       anti_toybox: '针对玩具',
       balanced_rival: '势均力敌',
     },
-  },
-  en: {
+};
+
+const EN_MESSAGES: ClashMessages = {
     meta: {
       title: 'RIG-0 // MONSTER MACHINE WORKS',
       subtitle: 'Build Prototype Unit Zero',
     },
     lang: {
-      toggle: '中文',
-      toggleTitle: 'Switch language / 切换语言',
+      toggleTitle: '语言 / Language',
     },
     units: {
       joules: 'J',
@@ -706,6 +849,78 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       noFreeSlot: 'No free slot: drag onto one to replace',
       install: 'Install',
       starUp: 'Star up',
+    },
+    info: {
+      mass: 'Mass',
+      hp: 'Durability',
+      thrust: 'Thrust',
+      power: 'Impact',
+      slot: 'Slot',
+      perk: 'Lv.3',
+      close: 'Close',
+      inspect: 'Info',
+      inspectOn: 'Tap a part for stats',
+      inspectHint: 'Tap any part to read its stats (no install)',
+      opponent: 'Foe',
+      opponentTitle: 'Opponent preview',
+      opponentOc: 'Overclock',
+      wall: 'Junk wall: no parts, just smash through',
+      startBattle: 'Start battle',
+      startLocked: 'Install a part first',
+      pickFirst: 'Pick a part first',
+      installed: 'Installed',
+      offered: 'Conveyor',
+      battle: 'Battle',
+      prep: 'Prep',
+      menu: 'Menu',
+      backToPrep: 'Back to prep',
+      turnSideways: 'Turn your phone sideways for a bigger fight',
+      turnUpright: 'Turn your phone upright to prep',
+      resultWin: 'Round cleared',
+      resultLoss: 'Round lost',
+      seeCertificate: 'View certificate',
+      tapToRead: 'Tap a part to read its stats',
+      details: 'Details',
+      installAndGo: 'Install & fight',
+      impact: 'Impact',
+      you: 'You',
+      evShake: '{who}: {part} shook loose',
+      evYank: '{part} yanked by the magnet',
+      evFirst: 'First impact',
+    },
+    preview: {
+      target: 'Target slot {slot}',
+      stat: '{mass}kg · durability {hp}',
+      replace: 'Replaces {name}',
+      star: 'Star up Lv.{from} → Lv.{to}',
+      delta: 'Mass {mass}kg · durability {hp}',
+      install: 'Install',
+      snapNew: '{slot} · install',
+      snapReplace: 'Replace {name}',
+      snapStar: 'Star up Lv.{to}',
+      predicted: 'Predicted {from} → {to} J',
+      recommended: 'Pick',
+      tapAgain: 'Tap again or press Install to confirm',
+    },
+    guide: {
+      card: '1. Tap the glowing rocket to read its stats',
+      slot: '2. Fit it into the glowing tail slot (or just drag it over)',
+      lever: '3. Pull the red lever, or press Start battle',
+    },
+    brief: {
+      threat: {
+        lift: 'The foe has a spring or wedge: it will fling you up',
+        blast: 'The foe carries a bomb core: it blows up up close',
+        speed: 'The foe runs a high overclock: it hits harder',
+        punch: 'The foe has a heavy front part: a big hit',
+        plain: 'A plain build: it comes down to thrust and durability',
+      },
+      recommend: 'Try "{name}": {reason}',
+      reason: {
+        mass: 'heavier, harder to fling',
+        hp: 'tougher, takes the hit',
+        power: 'more impact, strike first',
+      },
     },
     hint: {
       build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',
@@ -763,7 +978,7 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
     parts: {
       rocket: {
         name: 'Rocket Thruster',
-        effect: 'Base thrust 155 N',
+        effect: 'Steady straight push, no tricks - the safe first pick',
         perk: 'First impact scorches the enemy front line',
       },
       firework: {
@@ -783,7 +998,7 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       },
       gas_canister: {
         name: 'Rogue Tank',
-        effect: 'High thrust 185 N - goes down as a 26 HP blast missile',
+        effect: 'Strong push - goes down as a 26 HP blast missile',
         perk: 'The missile adds knockback',
       },
       warp_thruster: {
@@ -793,7 +1008,7 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       },
       anvil: {
         name: 'Cast Anvil',
-        effect: 'Impact power x2.0',
+        effect: 'Pure heavy hitter - no tricks, it just lands hard',
         perk: 'Durability raised to 190, stun halved on every collision',
       },
       spring: {
@@ -965,6 +1180,13 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       swapOnly: 'A reshuffled part can only swap out an installed one',
       retry: 'Rematch',
       reshufflesUsed: 'Reshuffle used',
+      advice: {
+        wall_cleared: 'Round cleared: nothing to fix',
+        out_of_bounds: 'Knocked off the rail: fit a heavier front part, or drop the overclock one notch',
+        core_destroyed: 'Chassis broken: fit a sturdier part and keep the knob out of the yellow zone',
+        mutual_destruction: 'Mutual wipe-out: add one more durable part to outlast them',
+        timeout: 'Not enough push: fit a stronger thruster, or raise the overclock one notch',
+      },
     },
     codex: {
       title: 'Unit codex',
@@ -1079,10 +1301,54 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       anti_toybox: 'Anti-Toy',
       balanced_rival: 'Even Match',
     },
-  },
 };
 
-/** `?lang=` beats the stored preference; anything unknown falls back to the default. */
+/**
+ * Language registry: the single place a language is declared. Adding one means writing a dictionary
+ * (`ClashMessages`) and appending one entry here; the `Locale` type, the language list, `?lang=`
+ * parsing and the stored preference all follow from it, and no UI code changes.
+ */
+export interface LocaleEntry {
+  /** Lower-case code used in `?lang=` and localStorage. */
+  readonly code: string;
+  /** The language's own name, shown in the picker. */
+  readonly name: string;
+  /** 1-2 character badge on the language button. */
+  readonly badge: string;
+  readonly messages: ClashMessages;
+}
+
+export const LOCALE_REGISTRY = [
+  { code: 'zh', name: '中文', badge: '中', messages: ZH_MESSAGES },
+  { code: 'en', name: 'English', badge: 'EN', messages: EN_MESSAGES },
+] as const satisfies readonly LocaleEntry[];
+
+export type Locale = (typeof LOCALE_REGISTRY)[number]['code'];
+
+export const DEFAULT_LOCALE: Locale = DEFAULT_LOCALE_CODE;
+export const LOCALES: readonly Locale[] = LOCALE_REGISTRY.map((e) => e.code);
+
+export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = Object.fromEntries(LOCALE_REGISTRY.map((e) => [e.code, e.messages])) as Record<
+  Locale,
+  ClashMessages
+>;
+
+export function isLocale(value: unknown): value is Locale {
+  return typeof value === 'string' && LOCALES.includes(value as Locale);
+}
+
+/** Any code the registry knows, else the default (`zh`). Case and whitespace are forgiven. */
+export function resolveLocale(code: string | null | undefined): Locale {
+  const norm = code?.trim().toLowerCase();
+  return isLocale(norm) ? norm : DEFAULT_LOCALE;
+}
+
+/** Registry entry of a locale (name and badge for the picker). */
+export function localeEntry(locale: Locale): LocaleEntry {
+  return LOCALE_REGISTRY.find((e) => e.code === locale) ?? LOCALE_REGISTRY[0];
+}
+
+/** `?lang=<code>` beats the stored preference; anything unknown falls back to the default. */
 export function resolveInitialLocale(search: string, stored: string | null): Locale {
   const param = new URLSearchParams(search).get('lang')?.trim().toLowerCase();
   if (isLocale(param)) return param;
@@ -1091,14 +1357,15 @@ export function resolveInitialLocale(search: string, stored: string | null): Loc
   return DEFAULT_LOCALE;
 }
 
-export function isLocale(value: unknown): value is Locale {
-  return value === 'zh' || value === 'en';
-}
-
 /**
  * Fill the `{name}` tokens of a dictionary string. Unknown tokens are left in
  * place so a missing value is visible instead of silently blank.
  */
+/** Banner copy with the real round number filled in (zh and en templates both carry `{n}`). */
+export function bannerText(locale: Locale, kind: 'clear' | 'scrap' | 'repair' | 'factory' | 'finalClear', round: number): string {
+  return formatMessage(MESSAGES[locale].banner[kind], { n: round });
+}
+
 export function formatMessage(template: string, values: Readonly<Record<string, string | number>> = {}): string {
   return template.replace(/\{(\w+)\}/g, (token, key: string) => (Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : token));
 }

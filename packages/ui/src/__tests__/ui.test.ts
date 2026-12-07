@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeVsCode, encodeVsCode } from '@core/codec';
 import { SEED_GHOSTS } from '@core/draft';
-import { MESSAGES, type Locale } from '@core/i18n';
+import { isTameGhostBuild } from '@core/seedGhosts';
+import { LOCALE_REGISTRY, MESSAGES, localeEntry, type Locale } from '@core/i18n';
 import { makeBuild } from '@core/parts';
 import type { AssetEntry, CertificateParams, HudState, ManifestV2 } from '@core/contracts';
 import type { EnemyIntel, RoundStatus } from '@core/clashTypes';
@@ -139,6 +140,17 @@ describe('ghostClient', () => {
   it('seed pool reuses core SEED_GHOSTS and covers rounds 2..6', () => {
     for (let r = 2; r <= 6; r++) expect(seedGhostsForRound(r).length).toBeGreaterThan(0);
     expect(seedGhostsForRound(1)).toEqual([]);
+  });
+  it('R2/R3 on-ramp: seeds are tame and a spiky live ghost is dropped back to the seeds', async () => {
+    for (const g of SEED_GHOSTS.filter((x) => x.round <= 3)) expect(isTameGhostBuild(g, g.round), g.name).toBe(true);
+    const spiky = makeBuild({ back: 'rocket', top: 'duck_head' }, { overclock: 2.4 });
+    expect(isTameGhostBuild(spiky, 2)).toBe(false);
+    expect(isTameGhostBuild(spiky, 4)).toBe(true);
+    const body = { source: 'kv', round: 2, ghosts: [{ name: '@SPIKY', vsCode: encodeVsCode(spiky), round: 2 }] };
+    const fetchImpl = vi.fn(async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => body }) as unknown as Response);
+    const feed = await fetchGhostFeed(2, { search: '', fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(feed.live).toBe(false);
+    expect(feed.ghosts.every((g) => g.name !== '@SPIKY')).toBe(true);
   });
   it('aborts after 900ms and falls back to seeds', async () => {
     vi.useFakeTimers();
@@ -391,13 +403,13 @@ describe('brawlerHud', () => {
   });
   it('isModalOpen tracks codex, certificate, overlays and focused inputs', () => {
     const { doc, hud, root } = makeHud();
-    hud.render(hudState({ intel: intel() }));
+    hud.render(hudState({ intel: intel(), round: 3 }));
     expect(hud.isModalOpen()).toBe(false);
     hud.codex.open();
     expect(hud.isModalOpen()).toBe(true);
     hud.codex.close();
     expect(hud.isModalOpen()).toBe(false);
-    click(byClass(root, 'pb-pills'), 'bounty');
+    click(byClass(root, 'pb-chips'), 'bounty');
     expect(hud.isModalOpen()).toBe(true);
     click(root, 'closeOverlay');
     expect(hud.isModalOpen()).toBe(false);
@@ -435,9 +447,45 @@ describe('brawlerHud', () => {
     expect(onLocaleChange).toHaveBeenCalledWith('en');
     expect((hud.codex.element as unknown as FakeEl).innerHTML).toContain(MESSAGES.en.parts.rocket.name);
     const utilHtml = byClass(hud.element as unknown as FakeEl, 'pb-util-row').innerHTML;
-    expect(utilHtml).toContain(MESSAGES.zh.lang.toggle);
-    expect(utilHtml).toContain(MESSAGES.en.lang.toggle);
+    // one globe button whose corner badge follows the registry entry of the current language
+    expect(utilHtml.match(/data-act="langmenu"/g)).toHaveLength(1);
+    expect(utilHtml).toContain(`>${localeEntry('en').badge}<`);
     expect(doc.getElementById('pb-v2-styles')).not.toBeNull();
+  });
+  it('language list is registry driven: one row per registered language, own names, current ticked, scrollable', () => {
+    const { hud, root } = makeHud();
+    hud.render(hudState());
+    click(root, 'langmenu');
+    const sheet = byClass(root, 'pb-lang__sheet');
+    expect(sheet.className).toContain('pb-lang__sheet--open');
+    for (const e of LOCALE_REGISTRY) {
+      expect(sheet.innerHTML).toContain(`data-arg="${e.code}"`);
+      expect(sheet.innerHTML).toContain(`>${e.name}<`);
+    }
+    expect(sheet.innerHTML.match(/role="option"/g)).toHaveLength(LOCALE_REGISTRY.length);
+    expect(sheet.innerHTML).toContain('aria-selected="true"');
+    expect(hud.isModalOpen()).toBe(true);
+    expect(BRAWLER_CSS).toMatch(/\.pb-lang__list \{[^}]*overflow-y: auto/);
+    click(root, 'lang', 'en');
+    expect(byClass(root, 'pb-lang__sheet').className).not.toContain('--open');
+  });
+  it('top bar: prep page has language + menu (mute lives in the menu), battle page has language + mute', () => {
+    const { hud, root } = makeHud();
+    hud.render(hudState({ phase: 'build' }));
+    let util = byClass(root, 'pb-util-row').innerHTML;
+    expect(util).toContain('data-act="menu"');
+    expect(util).not.toContain('pb-mutebtn');
+    expect(util).toContain('data-act="badges"');
+    hud.render(hudState({ phase: 'clash' }));
+    util = byClass(root, 'pb-util-row').innerHTML;
+    expect(util).toContain('pb-mutebtn');
+    expect(util).not.toContain('data-act="menu"');
+    expect(util.match(/data-act="langmenu"/g)).toHaveLength(1);
+  });
+  it('foe name is shortened to 8 characters with an ellipsis', async () => {
+    const { shortName } = await import('../brawlerHud');
+    expect(shortName('@SPRINGY_BOI')).toBe('@SPRINGY…');
+    expect(shortName('@DUCK')).toBe('@DUCK');
   });
   it('setLocale re-renders an open certificate', () => {
     const { hud } = makeHud();
@@ -450,9 +498,8 @@ describe('brawlerHud', () => {
     const onChooseBounty = vi.fn();
     const onRestart = vi.fn();
     const { hud, root } = makeHud({ onPickChassis, onChooseBounty, onRestart });
-    hud.render({ ...hudState({ intel: intel(), synergies: ['trickster'] }), loadout: build.loadout, stars: build.stars } as HudState);
+    hud.render({ ...hudState({ round: 3, intel: intel(), synergies: ['trickster'] }), loadout: build.loadout, stars: build.stars } as HudState);
     const html = sectionHtml(root);
-    expect(html).toContain(`data-star="3"`);
     expect(html).toContain(`data-synergy="trickster"`);
     expect(html).toContain('data-act="refit"');
     click(root, 'refit');
@@ -496,7 +543,7 @@ describe('brawlerHud', () => {
   it('banner wraps with max-width 94vw (no nowrap) and modals never clip the top', () => {
     const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
     const banner = rule('.pb-banner');
-    expect(banner).toContain('max-width: 94vw');
+    expect(banner).toContain('max-width: 94cqw');
     expect(banner).not.toContain('nowrap');
     expect(banner).toContain('white-space: normal');
     expect(rule('.pb-modal')).toContain('align-items: flex-start');
@@ -513,7 +560,7 @@ describe('review fixes', () => {
   afterEach(() => vi.useRealTimers());
   it('mute label follows state on the very same render', () => {
     const { hud, root } = makeHud();
-    const label = (): string => byClass(root, 'pb-actions').innerHTML;
+    const label = (): string => byClass(root, 'pb-util-row').innerHTML;
     hud.render(hudState({ muted: false }));
     expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
     hud.render(hudState({ muted: true }));
@@ -521,27 +568,26 @@ describe('review fixes', () => {
     hud.render(hudState({ muted: false }));
     expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
   });
-  it('only the language switch lives in the fixed util row; actions sit in the HUD flow', () => {
+  it('util row holds the language switch and the menu; the actions live in the menu panel', () => {
     const { hud, root } = makeHud();
     hud.render(hudState({ phase: 'repair', intel: intel() }));
-    const util = byClass(root, 'pb-util-row').innerHTML;
-    expect(util).toContain('data-act="lang"');
-    for (const a of ['mute', 'codex', 'restart']) {
-      expect(util).not.toContain(`data-act="${a}"`);
-      expect(byClass(root, 'pb-actions').innerHTML).toContain(`data-act="${a}"`);
-    }
+    const util = byClass(root, 'pb-util-row');
+    expect(util.innerHTML).toContain('data-act="langmenu"');
+    expect(util.innerHTML).toContain('data-act="menu"');
+    expect(util.innerHTML).toContain('pb-menu__panel');
+    for (const a of ['mute', 'codex', 'garage', 'restart']) expect(util.innerHTML).toContain(`data-act="${a}"`);
     const stack = byClass(root, 'pb-hud-stack');
-    for (const c of ['pb-top', 'pb-pills', 'pb-repair']) expect(flat(stack)).toContain(byClass(root, c));
-    expect(flat(byClass(root, 'pb-top'))).toContain(byClass(root, 'pb-actions'));
+    expect(flat(stack)).toContain(byClass(root, 'pb-top'));
+    for (const c of ['pb-strip', 'pb-chips', 'pb-oc', 'pb-pred', 'pb-bar']) expect(byClass(root, c)).toBeDefined();
   });
-  it('layout CSS: util row reservation, flow stack, codex above certificate', () => {
+  it('layout CSS: one 48px top bar above the modals, compact strip, codex above certificate', () => {
     const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
-    expect(Number(/max-width: (\d+)px/.exec(rule('.pb-util-row'))?.[1])).toBeLessThanOrEqual(88);
-    expect(rule('.pb-hud-stack')).toContain('padding-right: 88px');
+    expect(rule('.pb-hud-stack')).toContain('height: 48px');
+    expect(rule('.pb-hud-stack')).toContain('gap: 8px');
+    expect(rule('.pb-hud-stack')).toContain('flex-wrap: nowrap');
+    expect(rule('.pb-modal')).toContain('padding: 60px');
     expect(rule('.pb-modal__head')).toContain('padding-right: 88px');
-    expect(rule('.pb-hud-stack')).toContain('flex-direction: column');
-    expect(rule('.pb-pills')).not.toMatch(/position: absolute|top:/);
-    expect(rule('.pb-repair')).not.toMatch(/position: absolute|top:/);
+    expect(rule('.pb-strip')).toContain('position: fixed');
     const z = (sel: string): number => Number(/z-index: (\d+)/.exec(rule(sel))?.[1] ?? 0);
     expect(z('.pb-modal--codex')).toBeGreaterThan(z('.pb-modal'));
     expect(z('.pb-modal')).toBeGreaterThan(10);

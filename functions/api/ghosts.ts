@@ -12,8 +12,9 @@ import { AI_INTENT_KEYS, type AiTag, type ChassisId, type GhostSource } from '..
 import { PART_SPECS } from '../../packages/core/src/parts';
 import { decodeVsCode, isLegalBuildForRound, type VsCode } from '../../packages/core/src/codec';
 import type { GhostRecord } from '../../packages/core/src/contracts';
-import { SEED_GHOSTS } from '../../packages/core/src/seedGhosts';
-import { jevBgTimeoutMs, jevModeFor, logFallback, pickWithJev, type JevEnv, type JevMode, type JevSummary } from '../lib/jevClient';
+import { SEED_GHOSTS, isTameGhostBuild } from '../../packages/core/src/seedGhosts';
+import { adaptivePool } from '../../packages/core/src/matchmaker';
+import { JEV_MAX_CANDIDATES, jevBgTimeoutMs, jevModeFor, logFallback, pickWithJev, type JevEnv, type JevMode, type JevSummary } from '../lib/jevClient';
 
 export interface Env extends JevEnv {
   RIG0_GHOSTS?: KVNamespace;
@@ -134,7 +135,7 @@ const summaryBucket = (s: JevSummary): string => [s.losses, s.chassis ?? '-', s.
 
 function ghostFromCode(name: string, vsCode: string, round: number): GhostRecord | null {
   const decoded: VsCode | null = decodeVsCode(vsCode);
-  if (!decoded || !isLegalBuildForRound(decoded, round)) return null;
+  if (!decoded || !isLegalBuildForRound(decoded, round) || !isTameGhostBuild(decoded.build, round)) return null;
   return {
     name,
     vsCode,
@@ -182,6 +183,21 @@ function shuffle<T>(list: readonly T[]): T[] {
   return out;
 }
 
+/**
+ * What Jev gets to choose from: the adaptive pool (lighter half after a lost round), de-duplicated
+ * by code, then up to four picks spread from its lightest to its heaviest end, so Jev is choosing a
+ * difficulty, not a random handful.
+ */
+export function jevShortlist(pool: readonly GhostRecord[], losses: number): GhostRecord[] {
+  const seen = new Set<string>();
+  const unique = pool.filter((g) => (seen.has(g.vsCode) ? false : (seen.add(g.vsCode), true)));
+  const ranked = adaptivePool(unique, losses);
+  if (ranked.length <= JEV_MAX_CANDIDATES) return ranked;
+  const picks = new Set<number>();
+  for (let i = 0; i < JEV_MAX_CANDIDATES; i++) picks.add(Math.round((i * (ranked.length - 1)) / (JEV_MAX_CANDIDATES - 1)));
+  return [...picks].map((i) => ranked[i]);
+}
+
 // ---------------------------------------------------------------------------
 // Edge cache helpers (caches.default; no KV involved)
 // ---------------------------------------------------------------------------
@@ -219,7 +235,7 @@ async function readJevCache(round: number, mode: JevMode, bucket: string): Promi
     if (!ghost || typeof ghost.vsCode !== 'string' || !tag) return null;
     if (tag.provider !== 'jev' || tag.mode !== mode || !(AI_INTENT_KEYS as readonly unknown[]).includes(tag.intentKey)) return null;
     const decoded = decodeVsCode(ghost.vsCode);
-    if (!decoded || !isLegalBuildForRound(decoded, round)) return null;
+    if (!decoded || !isLegalBuildForRound(decoded, round) || !isTameGhostBuild(decoded.build, round)) return null;
     return { ...ghost, aiTag: { provider: 'jev', mode, intentKey: tag.intentKey } };
   } catch {
     return null;
@@ -302,7 +318,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // 3) Jev miss: answer now, ask Jev in the background for the next request.
   if (mode) {
     const seeds = SEED_GHOSTS.filter((g) => g.round === round);
-    const candidates = shuffle([...pool, ...seeds]).slice(0, 4);
+    const candidates = jevShortlist([...pool, ...seeds], summary.losses);
     context.waitUntil(startJevInBackground(env, request, round, mode, bucket, candidates, summary));
   }
 

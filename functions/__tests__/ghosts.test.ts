@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEED_GHOSTS } from '../../packages/core/src/seedGhosts';
-import { onRequestGet, onRequestPost, sanitizeName, type Env } from '../api/ghosts';
-import { jevBgTimeoutMs } from '../lib/jevClient';
+import { jevShortlist, onRequestGet, onRequestPost, sanitizeName, type Env } from '../api/ghosts';
+import { describeCandidate, jevBgTimeoutMs } from '../lib/jevClient';
+import { ghostHeft } from '../../packages/core/src/matchmaker';
 
 const SECRET = 'sk-or-test-SECRET-123';
 const R2 = SEED_GHOSTS.filter((g) => g.round === 2);
@@ -65,8 +66,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const jevOk = (choice: string, intentKey: string) =>
-  new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ choice, intentKey }) } }] }), { status: 200 });
+/** A Jev decisions answer: two `choice` questions, opponent and intent. */
+const jevOk = (choice: string, intentKey: string, confidence = 0.8) =>
+  new Response(
+    JSON.stringify({
+      model: 'typesafe/jev-1.14-20261014',
+      answers: {
+        opponent: { type: 'choice', choice, probabilities: { [choice]: 0.9 }, confidence },
+        intent: { type: 'choice', choice: intentKey, probabilities: { [intentKey]: 0.9 }, confidence: 0.7 },
+      },
+      usage: { cost: 0.00002 },
+      provider: 'TypeSafe',
+    }),
+    { status: 200 },
+  );
 
 describe('GET /api/ghosts', () => {
   it('reports unbound, disabled, empty and kv', async () => {
@@ -116,14 +129,20 @@ describe('Jev (async budget)', () => {
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(url).toBe('https://openrouter.ai/api/alpha/decisions');
     const headers = init.headers as Record<string, string>;
     expect(headers.authorization).toBe(`Bearer ${SECRET}`);
     const sent = JSON.parse(init.body as string);
-    expect(sent.model).toBe('minimax/minimax-m3.1-flash');
-    expect(sent.max_tokens).toBe(120);
-    expect(sent.response_format).toEqual({ type: 'json_object' });
-    expect(JSON.stringify(sent.messages)).not.toContain('@A');
+    expect(sent.model).toBe('typesafe/jev-1.14-20261014');
+    expect(sent.messages).toBeUndefined();
+    expect(sent.questions.opponent.type).toBe('choice');
+    expect(Object.keys(sent.questions.opponent.criteria).length).toBeGreaterThan(0);
+    expect(Object.keys(sent.questions.opponent.criteria).length).toBeLessThanOrEqual(4);
+    expect(sent.questions.intent).toEqual({ type: 'choice', criteria: expect.objectContaining({ anti_heavy: expect.any(String), balanced_rival: expect.any(String) }) });
+    expect(typeof sent.state.task).toBe('string');
+    // Names never leave the server; only hull, parts and knob do.
+    expect(JSON.stringify(sent)).not.toContain('@A');
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
 
     const second = await read(get('round=2', env));
     expect(second.source).toBe('jev');
@@ -224,14 +243,28 @@ describe('Jev (async budget)', () => {
     await expectFallback({}, 'http_error');
   });
 
-  it('falls back on empty content', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }), { status: 200 })));
+  it('falls back on an answer without the two questions', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ answers: {} }), { status: 200 })));
     await expectFallback({}, 'http_error');
   });
 
-  it('falls back on non-JSON content', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'sorry, no json' } }] }), { status: 200 })));
+  it('falls back on a non-JSON body', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('sorry, no json', { status: 200 })));
     await expectFallback({}, 'http_error');
+  });
+
+  it('falls back when Jev shrugs (low confidence) and keeps the deterministic pick', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jevOk('c1', 'anti_heavy', 0.1)));
+    await expectFallback({}, 'low_confidence');
+  });
+
+  it('honours JEV_API_URL and JEV_MODEL overrides', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jevOk('c1', 'balanced_rival'));
+    vi.stubGlobal('fetch', fetchMock);
+    await get('round=2', { ...baseEnv(), JEV_API_URL: 'https://example.test/decide', JEV_MODEL: 'typesafe/jev-next' });
+    await flush();
+    expect(fetchMock.mock.calls[0][0]).toBe('https://example.test/decide');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).model).toBe('typesafe/jev-next');
   });
 
   it('falls back on an illegal or unknown choice', async () => {
@@ -273,6 +306,46 @@ describe('Jev (async budget)', () => {
     expect(jevBgTimeoutMs({ JEV_BG_TIMEOUT_MS: '99999' })).toBe(8000);
     expect(jevBgTimeoutMs({ JEV_BG_TIMEOUT_MS: 'abc' })).toBe(5000);
     expect(jevBgTimeoutMs({ JEV_BG_TIMEOUT_MS: '3000' })).toBe(3000);
+  });
+});
+
+describe('Jev shortlist (matchmaker)', () => {
+  const r4 = SEED_GHOSTS.filter((g) => g.round === 4);
+
+  it('spreads at most four candidates from lightest to heaviest on a clean run', () => {
+    const list = jevShortlist(r4, 0);
+    expect(list.length).toBe(4);
+    const hefts = list.map(ghostHeft);
+    expect([...hefts].sort((a, b) => a - b)).toEqual(hefts);
+    expect(hefts[0]).toBe(Math.min(...r4.map(ghostHeft)));
+    expect(hefts[3]).toBe(Math.max(...r4.map(ghostHeft)));
+  });
+
+  it('keeps only the lighter half after a lost round', () => {
+    const median = [...r4.map(ghostHeft)].sort((a, b) => a - b)[Math.ceil(r4.length / 2) - 1];
+    const list = jevShortlist(r4, 1);
+    expect(list.length).toBe(Math.ceil(r4.length / 2));
+    for (const g of list) expect(ghostHeft(g)).toBeLessThanOrEqual(median);
+  });
+
+  it('sends Jev the lighter shortlist when the history has a loss', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jevOk('c1', 'balanced_rival'));
+    vi.stubGlobal('fetch', fetchMock);
+    const history = encodeURIComponent(JSON.stringify([{ round: 2, won: false }, { round: 2, won: true }, { round: 3, won: true }]));
+    await get(`round=4&history=${history}`, { RIG0_GHOSTS: makeKv().kv, JEV_API_KEY: SECRET, JEV_MODE: 'matchmaker_only' });
+    await flush();
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(Object.keys(sent.questions.opponent.criteria)).toHaveLength(Math.ceil(r4.length / 2));
+    expect(sent.state.player.lostRounds).toBe(1);
+    expect(sent.state.player.integrityLeft).toBe(1);
+    expect(sent.state.task).toContain('already lost');
+  });
+
+  it('describes a candidate in plain words without its name', () => {
+    const text = describeCandidate(r4[0], 1, 4);
+    expect(text).toContain('hull');
+    expect(text).toContain('lightest');
+    expect(text).not.toContain(r4[0].name);
   });
 });
 

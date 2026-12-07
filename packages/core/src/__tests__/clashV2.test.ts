@@ -2009,3 +2009,78 @@ describe('assets manifest v2 and optimize pipeline audit', () => {
     expect(script).toContain('256');
   });
 });
+
+describe('v0.2.2 guidance and banner copy', () => {
+  it('banner templates get the real round number in zh and en (no stray {n})', async () => {
+    const { bannerText } = await import('../i18n');
+    for (const locale of ['zh', 'en'] as const) {
+      for (const kind of ['clear', 'scrap', 'repair', 'factory', 'finalClear'] as const) {
+        const text = bannerText(locale, kind, 3);
+        expect(text, `${locale}.${kind}`).not.toMatch(/[{}]/);
+      }
+      expect(bannerText(locale, 'clear', 3)).toContain('3');
+    }
+  });
+  it('previewInstall mirrors a plain tap and reports deltas', async () => {
+    const { createDraft, installOffer, previewInstall } = await import('../index');
+    let st = createDraft(5);
+    const first = previewInstall(st, st.conveyors[0][0].uid)!;
+    expect(first.kind).toBe('new');
+    expect(first.part).toBe('rocket');
+    expect(first.slot).toBe('back');
+    expect(first.massDelta).toBeGreaterThan(0);
+    expect(first.hpDelta).toBeGreaterThan(0);
+    st = installOffer(st, st.conveyors[0][0].uid, null)!;
+    expect(st.build.loadout.back).toBe('rocket');
+    expect(previewInstall(st, 'nope')).toBeNull();
+  });
+  it('adviseOffer names one threat and recommends exactly one offered card', async () => {
+    const { adviseOffer, threatOf, makeBuild } = await import('../index');
+    const spring = makeBuild({ back: 'rocket', front: 'spring' });
+    expect(threatOf(spring)).toBe('lift');
+    const offers = [
+      { uid: 'a', part: 'duck_head' as const },
+      { uid: 'b', part: 'anvil' as const },
+      { uid: 'c', part: 'firework' as const },
+    ];
+    const advice = adviseOffer(spring, offers)!;
+    expect(advice.pick).toBe('b');
+    expect(advice.reason).toBe('mass');
+    expect(adviseOffer(null, offers)).toBeNull();
+  });
+});
+
+describe('v0.2.2 language registry', () => {
+  it('registry drives LOCALES, MESSAGES and the Locale type; zh is the default', async () => {
+    const m = await import('../i18n');
+    expect(m.LOCALES).toEqual(m.LOCALE_REGISTRY.map((e) => e.code));
+    for (const e of m.LOCALE_REGISTRY) {
+      expect(m.MESSAGES[e.code]).toBe(e.messages);
+      expect(m.isLocale(e.code)).toBe(true);
+      expect(m.localeEntry(e.code).name.length).toBeGreaterThan(0);
+      expect(m.localeEntry(e.code).badge.length).toBeLessThanOrEqual(2);
+    }
+    expect(m.DEFAULT_LOCALE).toBe('zh');
+    expect(new Set(m.LOCALES).size).toBe(m.LOCALES.length);
+  });
+  it('every registered dictionary has the same key shape as zh', async () => {
+    const m = await import('../i18n');
+    const shape = (v: unknown, path = ''): string[] =>
+      v && typeof v === 'object' ? Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => shape(x, `${path}.${k}`)) : [path];
+    const base = shape(m.MESSAGES.zh).sort();
+    for (const code of m.LOCALES) expect(shape(m.MESSAGES[code]).sort(), code).toEqual(base);
+  });
+  it('?lang=<code> and storage accept any registered code (case-insensitive), unknown codes fall back to zh', async () => {
+    const m = await import('../i18n');
+    for (const code of m.LOCALES) {
+      expect(m.resolveInitialLocale(`?lang=${code.toUpperCase()}`, null)).toBe(code);
+      expect(m.resolveInitialLocale('', code)).toBe(code);
+    }
+    expect(m.resolveInitialLocale('?lang=klingon', null)).toBe('zh');
+    expect(m.resolveInitialLocale('?lang=', 'xx')).toBe('zh');
+    expect(m.resolveInitialLocale('?lang=klingon', 'en')).toBe('en');
+    expect(m.resolveLocale('  ZH ')).toBe('zh');
+    expect(m.resolveLocale(null)).toBe('zh');
+    expect(m.resolveLocale('fr-CA')).toBe('zh');
+  });
+});

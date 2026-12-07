@@ -26,6 +26,8 @@
         position: relative;
         width: 100%;
         height: 100%;
+        /* The HUD sizes itself against the app frame, not the viewport: a phone may show it turned a quarter. */
+        container: rig / size;
       }
       canvas#rig-canvas {
         display: block;

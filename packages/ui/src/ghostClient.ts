@@ -5,7 +5,7 @@
  */
 
 import { decodeVsCode, isLegalBuildForRound } from '@core/codec';
-import { SEED_GHOSTS } from '@core/seedGhosts';
+import { SEED_GHOSTS, isTameGhostBuild } from '@core/seedGhosts';
 import type { GhostSource } from '@core/clashTypes';
 import type { GhostFeedResponse, GhostRecord, GhostSubmitPayload } from '@core/contracts';
 
@@ -91,7 +91,7 @@ function validGhosts(raw: unknown, round: number): GhostRecord[] {
     const rec = item as Partial<GhostRecord> | null;
     if (!rec || typeof rec.name !== 'string' || typeof rec.vsCode !== 'string') continue;
     const decoded = decodeVsCode(rec.vsCode);
-    if (!decoded || !isLegalBuildForRound(decoded, round)) continue;
+    if (!decoded || !isLegalBuildForRound(decoded, round) || !isTameGhostBuild(decoded.build, round)) continue;
     // Build fields always come from the code itself, never from the payload.
     const ghost: GhostRecord & { aiTag?: unknown } = {
       name: rec.name,
