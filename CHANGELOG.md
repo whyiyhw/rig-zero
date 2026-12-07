@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## 已上线 v0.2.4（后端）· 2026-12-07（部署提交 3b5b528；远端 D1 已应用 0001_init.sql）
+- c_sjuwlg：每日排行榜与匿名流失统计后端。新开 D1 `rig-zero-stats`（绑定 `DB`，`migrations/0001_init.sql`）；`POST /api/runs`（一局一行，start / leave / end / share，服务端重放对局记录重算成绩，日赛校验每场种子）与 `GET /api/leaderboard`（每日前 20 与「击败 X%」，边缘缓存 45s）；`packages/core/src/daily.ts`（UTC+8 日期、每日种子、排名分）与 `runReplay.ts`；前端 `packages/ui/src/statsClient.ts`（未接线，由 c_77rchn 接）。不存 IP / UA；`STATS_MODE=off` 熔断。
+- c_sjuwlg 安全返修：日赛对手固定为 `dailyTarget`（种子对手 / 预设悬赏 / Boss，不走幽灵池与 `?vs=`）；档位与胜负按重放结果，谎报胜利只记 mismatch 并截断；失败次数按 `INTEGRITY_CELLS`，J 只算赢下的场次；日赛逐轮核对选件来自当天传送带（`bad_draft`）；限流改为加盐 IP 哈希 + 每 IP 每日 200 次；昵称不再被默认名覆盖、过滤加入博彩词；body 流式限长；写库统一 `internal`；榜单改读 `daily_best`，超 5000 人时百分位用缓存切片 + 分桶 COUNT；昨日宽限缩到跨日后 2 小时；他人 runId 返回 `not_owner`。
+- c_sjuwlg 安全复审返修：日榜昵称不再被后续不带名字的上报覆盖；限流按 IPv4 / IPv6 /64 计、每 2 秒 3 次，日上限放宽为 start/leave 300、end/share 500，客户端 end/share 遇 429 退避重试；同日同一份对局记录（规范化指纹）后到者不进前 20（`duplicate_log`）；读榜只收今天和昨天、未命中缓存才查 D1 且每网络每分钟 20 次、前 20 用 LIMIT、百分位用走覆盖索引的 COUNT、人数由触发器计数；同分按 `achieved_at` 先到先排；免费局跨午夜结束不再 403；昵称过滤做全角/大小写/分隔符/形近字归一化并补繁体词。
+- c_sjuwlg 第三轮返修：日志指纹保留槽位与旋钮、只统一编码（指纹相同必同分）；每网络每天最多 5 个新上榜身份（`network_cap`，计数在边缘缓存，D1 不存任何 IP 派生值）；百分位改走触发器维护的分数直方图 `daily_hist`（200 人以内精确），GET 把整天直方图缓存为一条；同一客户端并发首报不再丢高分；触发器不用 `INSERT OR IGNORE`（被外层 UPSERT 改写会中止）；昵称词表补彩票、百家乐、slot、lotto。
+- c_sjuwlg 第四轮返修（B6）：`dup` 进索引等值前缀——`daily_best_rank(day, dup, score DESC, achieved_at)`、`daily_best_fp(day, log_fp, dup)`，前 20 与日志归属查询不再随重复行线性变长；小人数精确路径用 `dup IN (0, 1)` 保持覆盖索引。
+
 ## 已上线 v0.2.3 · 2026-12-07（部署提交 b47274d）
 - c_byjjge：撤回自动横屏，全程竖屏；手机横放时备战页显示「竖起手机」遮罩，对战页照常播放。进入对战时镜头先对准自己的车，再用 280ms 淡入过渡；对战镜头按双方车的包围盒取景，左右各留 5% 边距。
 - 安装：零件拖进槽位圈（投影半径 + 12px）就能装上，拖动时的瞄准点取卡片中心。槽位圈按颜色区分：绿色装入、金色升星、橙色替换、暗色不可用。圈旁标签带槽名，如「装入·尾舱」，窄屏上标签自动错开不重叠。目标圈有脉冲光晕，并画在车身之上。
@@ -24,13 +31,6 @@
 ## 已进 main、未部署
 
 （空）
-
-## 未发布（分支 drive/c_sjuwlg）
-- c_sjuwlg：每日排行榜与匿名流失统计后端。新开 D1 `rig-zero-stats`（绑定 `DB`，`migrations/0001_init.sql`）；`POST /api/runs`（一局一行，start / leave / end / share，服务端重放对局记录重算成绩，日赛校验每场种子）与 `GET /api/leaderboard`（每日前 20 与「击败 X%」，边缘缓存 45s）；`packages/core/src/daily.ts`（UTC+8 日期、每日种子、排名分）与 `runReplay.ts`；前端 `packages/ui/src/statsClient.ts`（未接线，由 c_77rchn 接）。不存 IP / UA；`STATS_MODE=off` 熔断。
-- c_sjuwlg 安全返修：日赛对手固定为 `dailyTarget`（种子对手 / 预设悬赏 / Boss，不走幽灵池与 `?vs=`）；档位与胜负按重放结果，谎报胜利只记 mismatch 并截断；失败次数按 `INTEGRITY_CELLS`，J 只算赢下的场次；日赛逐轮核对选件来自当天传送带（`bad_draft`）；限流改为加盐 IP 哈希 + 每 IP 每日 200 次；昵称不再被默认名覆盖、过滤加入博彩词；body 流式限长；写库统一 `internal`；榜单改读 `daily_best`，超 5000 人时百分位用缓存切片 + 分桶 COUNT；昨日宽限缩到跨日后 2 小时；他人 runId 返回 `not_owner`。
-- c_sjuwlg 安全复审返修：日榜昵称不再被后续不带名字的上报覆盖；限流按 IPv4 / IPv6 /64 计、每 2 秒 3 次，日上限放宽为 start/leave 300、end/share 500，客户端 end/share 遇 429 退避重试；同日同一份对局记录（规范化指纹）后到者不进前 20（`duplicate_log`）；读榜只收今天和昨天、未命中缓存才查 D1 且每网络每分钟 20 次、前 20 用 LIMIT、百分位用走覆盖索引的 COUNT、人数由触发器计数；同分按 `achieved_at` 先到先排；免费局跨午夜结束不再 403；昵称过滤做全角/大小写/分隔符/形近字归一化并补繁体词。
-- c_sjuwlg 第三轮返修：日志指纹保留槽位与旋钮、只统一编码（指纹相同必同分）；每网络每天最多 5 个新上榜身份（`network_cap`，计数在边缘缓存，D1 不存任何 IP 派生值）；百分位改走触发器维护的分数直方图 `daily_hist`（200 人以内精确），GET 把整天直方图缓存为一条；同一客户端并发首报不再丢高分；触发器不用 `INSERT OR IGNORE`（被外层 UPSERT 改写会中止）；昵称词表补彩票、百家乐、slot、lotto。
-- c_sjuwlg 第四轮返修（B6）：`dup` 进索引等值前缀——`daily_best_rank(day, dup, score DESC, achieved_at)`、`daily_best_fp(day, log_fp, dup)`，前 20 与日志归属查询不再随重复行线性变长；小人数精确路径用 `dup IN (0, 1)` 保持覆盖索引。
 
 ## 已上线 v0.2.1 · 2026-12-06（部署提交 adac854）
 
