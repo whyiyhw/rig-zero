@@ -27,11 +27,17 @@ export function isPortraitViewport(width: number, height: number): boolean {
   return height > width;
 }
 
-/** CSS pixel height reserved for the 3D console deck under the stage. */
+/** Bottom strip of the prep page that belongs to the DOM thumb-zone bar (the "start battle" button). */
+export const PREP_BAR_PX = 84;
+
+/**
+ * CSS pixel height reserved for the 3D console deck under the stage. `height` is the canvas height
+ * minus the prep bar. The deck is generous on a phone: it is where all the drag work happens.
+ */
 export function consoleHeightFor(width: number, height: number): number {
-  const raw = isPortraitViewport(width, height) ? height * 0.34 : height * 0.3;
-  const lo = isPortraitViewport(width, height) ? 220 : 190;
-  const hi = isPortraitViewport(width, height) ? 300 : 250;
+  const raw = isPortraitViewport(width, height) ? height * 0.4 : height * 0.32;
+  const lo = isPortraitViewport(width, height) ? 250 : 190;
+  const hi = isPortraitViewport(width, height) ? 340 : 270;
   // A tiny window must still leave room for the stage above the deck.
   return Math.round(Math.min(Math.max(raw, lo), hi, height * 0.5));
 }
@@ -77,7 +83,8 @@ export function computeFraming(
   focusX = 0,
   spread = 0,
 ): Framing {
-  const consoleH = consoleHeightFor(width, height);
+  // The battle page owns the whole canvas: no deck, no bar.
+  const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height);
   const stageH = Math.max(1, height - consoleH);
   const aspect = Math.max(0.1, width / stageH);
   const portrait = isPortraitViewport(width, height);

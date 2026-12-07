@@ -109,6 +109,40 @@ export function partPower(part: PartId, star: StarLevel): number {
   return PART_SPECS[part].power * starEffectMult(star);
 }
 
+/** Read-only numbers the info card shows for one part at one star level. */
+export interface PartInfo {
+  readonly id: PartId;
+  readonly star: StarLevel;
+  readonly rarity: Rarity;
+  readonly family: PartFamily;
+  readonly synergy: SynergyId;
+  readonly slot: SlotId;
+  /** kg, star adjusted */
+  readonly mass: number;
+  /** durability, star adjusted */
+  readonly hp: number;
+  /** N at 1.0x overclock (0 for non-thrusters) */
+  readonly thrust: number;
+  /** outgoing impact multiplier (1 = neutral) */
+  readonly power: number;
+}
+
+export function partInfoOf(id: PartId, star: StarLevel = 1): PartInfo {
+  const spec = PART_SPECS[id];
+  return {
+    id,
+    star,
+    rarity: spec.rarity,
+    family: spec.family,
+    synergy: spec.synergy,
+    slot: spec.slot,
+    mass: Math.round(partMass(id, star) * 10) / 10,
+    hp: Math.round(partMaxHp(id, star)),
+    thrust: Math.round(partThrust(id, star)),
+    power: Math.round(partPower(id, star) * 100) / 100,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Chassis
 // ---------------------------------------------------------------------------

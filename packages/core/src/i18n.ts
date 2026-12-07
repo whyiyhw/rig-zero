@@ -91,6 +91,35 @@ export interface ClashMessages {
     readonly install: string;
     readonly starUp: string;
   };
+  /** Part info card, opponent preview and the two-page (prep / battle) controls. */
+  readonly info: {
+    readonly mass: string;
+    readonly hp: string;
+    readonly thrust: string;
+    readonly power: string;
+    readonly slot: string;
+    readonly perk: string;
+    readonly close: string;
+    readonly inspect: string;
+    readonly inspectOn: string;
+    readonly inspectHint: string;
+    readonly opponent: string;
+    readonly opponentTitle: string;
+    readonly opponentOc: string;
+    readonly wall: string;
+    readonly startBattle: string;
+    readonly startLocked: string;
+    readonly pickFirst: string;
+    readonly backToPrep: string;
+    readonly menu: string;
+    readonly installed: string;
+    readonly offered: string;
+    readonly battle: string;
+    readonly prep: string;
+    readonly resultWin: string;
+    readonly resultLoss: string;
+    readonly seeCertificate: string;
+  };
   readonly hint: {
     readonly build: string;
     readonly repair: string;
@@ -295,6 +324,34 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       noFreeSlot: '没有空槽，拖到槽位可替换',
       install: '装入',
       starUp: '叠星',
+    },
+    info: {
+      mass: '重量',
+      hp: '耐久',
+      thrust: '推力',
+      power: '冲击',
+      slot: '槽位',
+      perk: 'Lv.3',
+      close: '关闭',
+      inspect: '看属性',
+      inspectOn: '点零件看属性中',
+      inspectHint: '点任意零件看属性（暂不装入）',
+      opponent: '对手',
+      opponentTitle: '对手预览',
+      opponentOc: '超频',
+      wall: '杂物墙：没有零件，撞开就行',
+      startBattle: '开始对战',
+      startLocked: '先装上零件',
+      pickFirst: '先选 1 个零件',
+      installed: '已装',
+      offered: '传送带',
+      battle: '对战',
+      prep: '备战',
+      menu: '菜单',
+      backToPrep: '回到备战',
+      resultWin: '本轮通过',
+      resultLoss: '本轮失利',
+      seeCertificate: '查看证书',
     },
     hint: {
       build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 拉红杆发车',
@@ -706,6 +763,34 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       noFreeSlot: 'No free slot: drag onto one to replace',
       install: 'Install',
       starUp: 'Star up',
+    },
+    info: {
+      mass: 'Mass',
+      hp: 'Durability',
+      thrust: 'Thrust',
+      power: 'Impact',
+      slot: 'Slot',
+      perk: 'Lv.3',
+      close: 'Close',
+      inspect: 'Info',
+      inspectOn: 'Tap a part for stats',
+      inspectHint: 'Tap any part to read its stats (no install)',
+      opponent: 'Foe',
+      opponentTitle: 'Opponent preview',
+      opponentOc: 'Overclock',
+      wall: 'Junk wall: no parts, just smash through',
+      startBattle: 'Start battle',
+      startLocked: 'Install a part first',
+      pickFirst: 'Pick a part first',
+      installed: 'Installed',
+      offered: 'Conveyor',
+      battle: 'Battle',
+      prep: 'Prep',
+      menu: 'Menu',
+      backToPrep: 'Back to prep',
+      resultWin: 'Round cleared',
+      resultLoss: 'Round lost',
+      seeCertificate: 'View certificate',
     },
     hint: {
       build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',

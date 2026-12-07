@@ -6,7 +6,7 @@
  * only touches the DOM when its markup changed.
  */
 
-import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type RoundStatus, type StarMap, type SynergyId } from '@core/clashTypes';
+import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type PartId, type RoundStatus, type StarLevel, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
@@ -16,6 +16,7 @@ import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
 import { getLocale, setLocale as setSharedLocale } from './locale';
+import { renderOpponentCard, renderPartCard } from './partInfo';
 import { actionOf, ensureStyles, esc, isTextFieldFocused, localeButtonLabel, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
 
@@ -30,6 +31,12 @@ export interface BrawlerHudActions {
   onRepairRetry?(): void;
   /** Close button of a garage certificate re-view. */
   onCloseArchive?(): void;
+  /** The thumb-zone primary button of the prep page. */
+  onStartBattle?(): void;
+  /** The "back to prep" button of the battle page's result panel. */
+  onReturnToPrep?(): void;
+  /** Inspect toggle: while on, tapping a part shows its stats instead of installing it. */
+  onToggleInspect?(): void;
 }
 
 export interface BrawlerHudOptions {
@@ -50,6 +57,22 @@ export interface HudBuildExtras {
   readonly loadout?: Loadout;
   readonly stars?: StarMap;
   readonly chassis?: ChassisId;
+}
+
+/** Prep-page extras the entry may pass along on `HudState`; all optional. */
+export interface HudViewExtras {
+  /** Conveyor offers with the canvas-px point of their belt slot (for the stat chips). */
+  readonly belt?: readonly { readonly uid: string; readonly part: PartId; readonly x: number; readonly y: number }[];
+  readonly inspect?: boolean;
+  readonly leverLocked?: boolean;
+  /** Result panel may show "back to prep" (false on the final verdict, which opens the certificate). */
+  readonly canReturn?: boolean;
+}
+
+export type HudView = 'prep' | 'battle';
+
+export function viewOfPhase(phase: HudState['phase']): HudView {
+  return phase === 'build' || phase === 'repair' ? 'prep' : 'battle';
 }
 
 /** Forward-compatible AI opponent tag (Batch 4A). Read only through local narrowing. */
@@ -129,7 +152,9 @@ export function renderPills(state: HudState, locale: Locale): string {
   const out: string[] = [];
   if (extras.loadout) {
     for (const p of installedParts({ loadout: extras.loadout, stars: extras.stars })) {
-      out.push(`<span class="pb-pill pb-pill--star${p.star}" data-star="${p.star}">${esc(M.parts[p.id].name)} ${esc(M.star[p.star - 1])}</span>`);
+      out.push(
+        `<button type="button" class="pb-pill pb-pill--star${p.star}" data-star="${p.star}" data-act="info" data-part="${p.id}" data-hover="1">${esc(M.parts[p.id].name)} ${esc(M.star[p.star - 1])}</button>`,
+      );
     }
   }
   for (const id of state.synergies) {
@@ -194,6 +219,47 @@ export function renderChassisPicker(state: HudState, locale: Locale): string {
   );
 }
 
+export function renderShelf(state: HudState, locale: Locale): string {
+  const belt = (state as HudState & HudViewExtras).belt ?? [];
+  const M = MESSAGES[locale];
+  return belt
+    .map(
+      (o) =>
+        `<button type="button" class="pb-chip" data-act="info" data-part="${o.part}" data-hover="1" data-uid="${esc(o.uid)}" style="left:${Math.round(o.x)}px" aria-label="${esc(M.parts[o.part].name)}">` +
+        `<span class="pb-chip__name">${esc(M.parts[o.part].name)}</span><span class="pb-chip__i" aria-hidden="true">ⓘ</span></button>`,
+    )
+    .join('');
+}
+
+export function renderPrepBar(state: HudState, locale: Locale): string {
+  const M = MESSAGES[locale];
+  const x = state as HudState & HudViewExtras;
+  if (state.phase === 'repair') {
+    return (
+      `<button class="pb-bar__side" type="button" data-act="reshuffle">${esc(M.repair.reshuffle)}</button>` +
+      `<button class="pb-bar__go" type="button" data-act="retry">${esc(M.repair.retry)}</button>`
+    );
+  }
+  const locked = x.leverLocked === true;
+  const pickFirst = (x.belt?.length ?? 0) > 0;
+  const foe = state.intel
+    ? `<button class="pb-bar__side" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-bar__lbl">${esc(M.info.opponent)}</span></button>`
+    : `<span class="pb-bar__side pb-bar__side--empty" aria-hidden="true"></span>`;
+  return (
+    foe +
+    `<button class="pb-bar__go${locked ? ' pb-bar__go--locked' : ''}" type="button" data-act="start" aria-disabled="${locked}">▶ ${esc(pickFirst ? M.info.pickFirst : locked ? M.info.startLocked : M.info.startBattle)}</button>` +
+    `<button class="pb-bar__side${x.inspect ? ' pb-bar__side--on' : ''}" type="button" data-act="inspect" aria-pressed="${x.inspect === true}"><span aria-hidden="true">ⓘ</span><span class="pb-bar__lbl">${esc(x.inspect ? M.info.inspectOn : M.info.inspect)}</span></button>`
+  );
+}
+
+export function renderResult(state: HudState, locale: Locale): string {
+  const M = MESSAGES[locale];
+  const b = state.banner;
+  if (!b) return '';
+  const can = (state as HudState & HudViewExtras).canReturn === true;
+  return `<div class="pb-result__text">${esc(b.text)}</div>` + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(M.info.backToPrep)}</button>` : '');
+}
+
 export function renderRepair(state: HudState, locale: Locale): string {
   const M = MESSAGES[locale];
   const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
@@ -204,16 +270,26 @@ export function renderRepair(state: HudState, locale: Locale): string {
   );
 }
 
+/** Title row of the repair panel; the buttons live in the thumb-zone bar. */
+export function renderRepairTitle(state: HudState, locale: Locale): string {
+  const M = MESSAGES[locale];
+  const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
+  return `<strong>${esc(M.repair.title)}</strong><span class="pb-shield">${cells}</span>`;
+}
+
 export interface BrawlerHud extends HudController {
   readonly element: HostElement;
   readonly codex: CodexModal;
   readonly certificate: CertificateModal;
   readonly garage: GarageModal;
   getLocale(): Locale;
+  getView(): HudView;
+  showPartInfo(part: PartId, star?: StarLevel): void;
+  hidePartInfo(): void;
   dispose(): void;
 }
 
-type Overlay = 'chassis' | 'bounty' | null;
+type Overlay = 'chassis' | 'bounty' | 'opponent' | null;
 
 export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions = {}): BrawlerHud {
   ensureStyles(parent);
@@ -261,6 +337,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const hint = make('pb-hint');
   const repair = makeIn(stack, 'pb-repair');
   const overlayEl = make('pb-modal');
+  const shelf = make('pb-shelf');
+  const infoEl = make('pb-info');
+  const result = make('pb-result');
+  const bar = make('pb-bar');
+  const wipe = make('pb-wipe');
+  let menuOpen = false;
+  let view: HudView | null = null;
+  let info: { part: PartId; star: StarLevel; hover: boolean } | null = null;
 
   const html = new Map<HostElement, string>();
   const put = (el: HostElement, markup: string): void => {
@@ -281,28 +365,66 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const paint = (): void => {
     const s = state;
     if (s) muted = s.muted;
-    put(util, renderUtilRow(locale));
-    put(actionsEl, renderActions(locale, muted));
+    const M0 = MESSAGES[locale];
+    put(
+      util,
+      renderUtilRow(locale) +
+        `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M0.info.menu)}">☰</button>` +
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, muted)}</div></div>`,
+    );
+    actionsEl.style.display = 'none';
     if (!s) return;
+    const nextView = viewOfPhase(s.phase);
+    if (nextView !== view) {
+      const first = view === null;
+      view = nextView;
+      info = null;
+      menuOpen = false;
+      if (root.dataset) root.dataset.view = nextView;
+      if (!first) {
+        wipe.classList?.remove('pb-wipe--go');
+        void (wipe as HTMLElement).offsetWidth;
+        wipe.classList?.add('pb-wipe--go');
+      }
+    }
+    root.classList?.toggle('pb-hud--prep', view === 'prep');
+    root.classList?.toggle('pb-hud--battle', view === 'battle');
+    const prep = view === 'prep';
+    put(bar, prep ? renderPrepBar(s, locale) : '');
+    bar.style.display = prep && !overlay ? 'flex' : 'none';
+    put(shelf, prep && s.phase === 'build' ? renderShelf(s, locale) : '');
+    shelf.style.bottom = `${Math.round(s.consoleHeight) + 6}px`;
+    infoEl.style.bottom = `${Math.round(s.consoleHeight) + 58}px`;
+    put(infoEl, info && prep ? renderPartCard(info.part, info.star, locale) : '');
+    infoEl.style.display = info && prep ? 'block' : 'none';
+    const showResult = s.phase === 'roundEnd' && !!s.banner;
+    put(result, showResult ? renderResult(s, locale) : '');
+    result.style.display = showResult ? 'flex' : 'none';
+    result.className = `pb-result pb-result--${s.banner?.kind ?? 'clear'}`;
     const capsule = renderBountyCapsule(s, locale);
     put(topCard, renderTopCard(s, locale));
     put(pills, renderPills(s, locale) + capsule);
-    if (s.banner) {
+    if (s.banner && s.phase !== 'roundEnd') {
       put(banner, esc(s.banner.text));
       banner.className = `pb-banner pb-banner--${s.banner.kind}`;
       banner.style.display = 'block';
     } else {
       banner.style.display = 'none';
     }
-    if (s.hint) {
+    if (s.hint && prep && (s.round <= 3 || s.phase === 'repair')) {
+      if (html.get(hint) !== esc(s.hint)) {
+        hint.classList?.remove('pb-hint--fade');
+        void (hint as HTMLElement).offsetWidth;
+        hint.classList?.add('pb-hint--fade');
+      }
       put(hint, esc(s.hint));
-      hint.style.bottom = `${Math.round(s.consoleHeight) + 12}px`;
+      hint.style.bottom = `${Math.round(s.consoleHeight) + 56}px`;
       hint.style.display = 'block';
     } else {
       hint.style.display = 'none';
     }
     if (s.phase === 'repair') {
-      put(repair, renderRepair(s, locale));
+      put(repair, renderRepairTitle(s, locale));
       repair.style.display = 'flex';
     } else {
       repair.style.display = 'none';
@@ -310,7 +432,17 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     if (overlay === 'bounty' && !s.intel) overlay = null;
     if (overlay === 'chassis' && s.phase !== 'build') overlay = null;
     overlayEl.className = `pb-modal${overlay ? ' pb-modal--open' : ''}`;
-    put(overlayEl, overlay === 'bounty' ? renderBountyDetail(s, locale) : overlay === 'chassis' ? renderChassisPicker(s, locale) : '');
+    if (overlay === 'opponent' && (!s.intel || view !== 'prep')) overlay = null;
+    put(
+      overlayEl,
+      overlay === 'bounty'
+        ? renderBountyDetail(s, locale)
+        : overlay === 'chassis'
+          ? renderChassisPicker(s, locale)
+          : overlay === 'opponent' && s.intel
+            ? renderOpponentCard(s.intel.name, s.intel.build, locale)
+            : '',
+    );
     if (s.certificate) certificate.show({ ...(s.certificate as CertificateParams), locale });
     else certificate.hide();
   };
@@ -329,6 +461,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       if (ev.target === overlayEl && overlay) {
         overlay = null;
         paint();
+      } else if (menuOpen) {
+        menuOpen = false;
+        paint();
       }
       return;
     }
@@ -345,12 +480,18 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         actions.onToggleMute?.();
         break;
       case 'codex':
+        menuOpen = false;
+        paint();
         codex.open();
         break;
       case 'garage':
+        menuOpen = false;
+        paint();
         garage.open();
         break;
       case 'restart':
+        menuOpen = false;
+        paint();
         actions.onRestart?.();
         break;
       case 'refit':
@@ -365,6 +506,37 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         overlay = null;
         paint();
         break;
+      case 'menu':
+        menuOpen = !menuOpen;
+        paint();
+        break;
+      case 'start':
+        actions.onStartBattle?.();
+        break;
+      case 'returnPrep':
+        actions.onReturnToPrep?.();
+        break;
+      case 'inspect':
+        actions.onToggleInspect?.();
+        break;
+      case 'opponent':
+        overlay = 'opponent';
+        paint();
+        break;
+      case 'closeInfo':
+        info = null;
+        paint();
+        break;
+      case 'info': {
+        const el = (ev.target as Element).closest('[data-act="info"]') as HTMLElement | null;
+        const part = el?.dataset.part as PartId | undefined;
+        if (part) {
+          const star = (Number(el?.dataset.star) || 1) as StarLevel;
+          info = info && info.part === part && info.star === star && !info.hover ? null : { part, star, hover: false };
+          paint();
+        }
+        break;
+      }
       case 'pickChassis': {
         const id = CHASSIS_IDS.find((c) => c === a.arg);
         overlay = null;
@@ -388,6 +560,41 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     }
   });
 
+  // Desktop hover shows the same card; touch never hovers (the chips and long-press cover it).
+  root.addEventListener('pointerover', (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (pe.pointerType !== 'mouse' || view !== 'prep') return;
+    const el = (ev.target as Element | null)?.closest?.('[data-hover]') as HTMLElement | null;
+    const part = el?.dataset.part as PartId | undefined;
+    if (!part) return;
+    const star = (Number(el?.dataset.star) || 1) as StarLevel;
+    if (info && info.part === part && info.star === star) return;
+    info = { part, star, hover: true };
+    paint();
+  });
+  root.addEventListener('pointerout', (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (pe.pointerType !== 'mouse' || !info?.hover) return;
+    const el = (ev.target as Element | null)?.closest?.('[data-hover]');
+    const to = (pe as unknown as { relatedTarget?: Node | null }).relatedTarget;
+    if (!el || (to && el.contains(to))) return;
+    info = null;
+    paint();
+  });
+  // A press anywhere outside the card dismisses a tap-opened card (the canvas keeps its own drags).
+  const onDocDown = (ev: Event): void => {
+    const t = ev.target as Node | null;
+    if (info && !info.hover && t && !infoEl.contains(t) && !((t as Element).closest?.('[data-act="info"]'))) {
+      info = null;
+      paint();
+    }
+    if (menuOpen && t && !util.contains(t)) {
+      menuOpen = false;
+      paint();
+    }
+  };
+  doc.addEventListener?.('pointerdown', onDocDown, true);
+
   parent.appendChild(root);
   paint();
 
@@ -398,6 +605,16 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     certificate,
     garage,
     getLocale: () => locale,
+    getView: () => view ?? 'prep',
+    showPartInfo(part, star = 1) {
+      info = { part, star, hover: false };
+      paint();
+    },
+    hidePartInfo() {
+      if (!info) return;
+      info = null;
+      paint();
+    },
     render(next) {
       state = next;
       if (next.locale !== locale) {
@@ -433,6 +650,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     isModalOpen: () => codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
+      doc.removeEventListener?.('pointerdown', onDocDown, true);
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();
       certificate.hide();

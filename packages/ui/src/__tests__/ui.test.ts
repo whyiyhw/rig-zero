@@ -525,7 +525,7 @@ describe('review fixes', () => {
   afterEach(() => vi.useRealTimers());
   it('mute label follows state on the very same render', () => {
     const { hud, root } = makeHud();
-    const label = (): string => byClass(root, 'pb-actions').innerHTML;
+    const label = (): string => byClass(root, 'pb-util-row').innerHTML;
     hud.render(hudState({ muted: false }));
     expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
     hud.render(hudState({ muted: true }));
@@ -533,18 +533,16 @@ describe('review fixes', () => {
     hud.render(hudState({ muted: false }));
     expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
   });
-  it('only the language switch lives in the fixed util row; actions sit in the HUD flow', () => {
+  it('util row holds the language switch and the menu; the actions live in the menu panel', () => {
     const { hud, root } = makeHud();
     hud.render(hudState({ phase: 'repair', intel: intel() }));
-    const util = byClass(root, 'pb-util-row').innerHTML;
-    expect(util).toContain('data-act="lang"');
-    for (const a of ['mute', 'codex', 'restart']) {
-      expect(util).not.toContain(`data-act="${a}"`);
-      expect(byClass(root, 'pb-actions').innerHTML).toContain(`data-act="${a}"`);
-    }
+    const util = byClass(root, 'pb-util-row');
+    expect(util.innerHTML).toContain('data-act="lang"');
+    expect(util.innerHTML).toContain('data-act="menu"');
+    expect(util.innerHTML).toContain('pb-menu__panel');
+    for (const a of ['mute', 'codex', 'garage', 'restart']) expect(util.innerHTML).toContain(`data-act="${a}"`);
     const stack = byClass(root, 'pb-hud-stack');
     for (const c of ['pb-top', 'pb-pills', 'pb-repair']) expect(flat(stack)).toContain(byClass(root, c));
-    expect(flat(byClass(root, 'pb-top'))).toContain(byClass(root, 'pb-actions'));
   });
   it('layout CSS: util row reservation, flow stack, codex above certificate', () => {
     const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';

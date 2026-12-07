@@ -63,7 +63,7 @@ import {
 import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
-import { createBrawlerHud } from '@ui/brawlerHud';
+import { createBrawlerHud, type HudViewExtras } from '@ui/brawlerHud';
 import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
 import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
@@ -76,6 +76,8 @@ export interface Rig0TestBridge {
   getConsoleHeight(): number;
   isPortrait(): boolean;
   isModalOpen(): boolean;
+  /** Which page is showing: the prep page (build / repair) or the battle page. */
+  getView(): 'prep' | 'battle';
   getReadyAssets(): ClashSceneHandle['readyAssets'];
   /** Read-only snapshots of the cross-run collections (copies; nothing here can write). */
   getGarage(): readonly GarageEntry[];
@@ -174,7 +176,10 @@ function bootstrap(): void {
   let uiPhase: Phase = 'build';
   let banner: HudState['banner'] = null;
   let muted = false;
+  let inspectMode = false;
   let launchedThisRound = false;
+  /** Verdict waiting for the player to leave the battle page. */
+  let pendingReturn: { token: number; next: DraftState } | null = null;
   let clash: Clash | null = null;
   let clashToken = 0;
   let clashSeed = 0;
@@ -268,6 +273,7 @@ function bootstrap(): void {
       spotlight: d.round === 1 && belt.length > 0,
       repair: d.phase === 'repair',
       locale: localeStore.get(),
+      inspectMode,
     };
   };
 
@@ -282,9 +288,14 @@ function bootstrap(): void {
     return M.hint.build;
   };
 
-  const hudState = (): HudState & { loadout: DraftState['build']['loadout']; stars: DraftState['build']['stars']; chassis: ChassisId } => {
+  const hudState = (): HudState & HudViewExtras & { loadout: DraftState['build']['loadout']; stars: DraftState['build']['stars']; chassis: ChassisId } => {
     const d = withGhost(draft);
     const locale = localeStore.get();
+    const beltPoints = d.conveyors.length > 0 ? scene.getScreenPoints().parts : {};
+    const belt = (d.conveyors[0] ?? []).flatMap((o) => {
+      const pt = beltPoints[o.uid];
+      return pt ? [{ uid: o.uid, part: o.part, x: pt.x, y: pt.y }] : [];
+    });
     return {
       phase: uiPhase,
       round: d.round,
@@ -305,6 +316,10 @@ function bootstrap(): void {
       loadout: d.build.loadout,
       stars: d.build.stars,
       chassis: d.build.chassis,
+      belt,
+      inspect: inspectMode,
+      leverLocked: locked(),
+      canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
     };
   };
 
@@ -458,18 +473,30 @@ function bootstrap(): void {
     }
     render();
     const next = resolved;
-    void timeout(q.testMode ? 0 : ROUND_CLEAR_MS).then(() => {
-      if (token !== clashToken) return;
-      banner = null;
-      if (next.phase === 'done') {
+    if (next.phase === 'done') {
+      // The final verdict opens the certificate by itself after a short beat.
+      void timeout(q.testMode ? 0 : ROUND_CLEAR_MS).then(() => {
+        if (token !== clashToken) return;
+        banner = null;
         void showCertificate();
-        return;
-      }
-      uiPhase = next.phase === 'repair' ? 'repair' : 'build';
-      launchedThisRound = false;
-      void ensureGhost(next.round);
-      refresh();
-    });
+      });
+      return;
+    }
+    // Otherwise the battle page waits on the result panel until the player taps "back to prep".
+    pendingReturn = { token, next };
+  };
+
+  /** Result panel -> prep page. Every guard of the old timed hand-off still applies. */
+  const returnToPrep = (): boolean => {
+    const pending = pendingReturn;
+    if (!pending || pending.token !== clashToken || uiPhase !== 'roundEnd') return false;
+    pendingReturn = null;
+    banner = null;
+    uiPhase = pending.next.phase === 'repair' ? 'repair' : 'build';
+    launchedThisRound = false;
+    void ensureGhost(pending.next.round);
+    refresh();
+    return true;
   };
 
   const launch = (): boolean => {
@@ -484,6 +511,7 @@ function bootstrap(): void {
     clashSeed = q.testMode ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0 : randomSeed();
     liveToken = ++clashToken;
     uiPhase = 'clash';
+    pendingReturn = null;
     banner = null;
     clash = createClash({ player: d.build, target: d.target, seed: clashSeed });
     render();
@@ -528,6 +556,16 @@ function bootstrap(): void {
         if (draft.phase !== 'build' && draft.phase !== 'repair') return;
         if (!apply(movePart(draft, from, to))) scene.flashSlots();
       },
+      onInspect(target) {
+        if (uiPhase !== 'build' && uiPhase !== 'repair') return;
+        if (target.kind === 'offer') {
+          const offer = draft.conveyors[0]?.find((o) => o.uid === target.uid);
+          if (offer) hud.showPartInfo(offer.part, 1);
+        } else {
+          const id = draft.build.loadout[target.slot];
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1);
+        }
+      },
       onLeverPull() {
         requestLaunch();
       },
@@ -563,6 +601,7 @@ function bootstrap(): void {
     runId++;
     liveToken = 0;
     clashToken++;
+    pendingReturn = null;
     certToken++;
     clash = null;
     synth.roar(0, 0);
@@ -645,6 +684,17 @@ function bootstrap(): void {
         archivedCert = null;
         render();
       },
+      onStartBattle() {
+        if (!requestLaunch()) scene.flashSlots();
+      },
+      onReturnToPrep() {
+        returnToPrep();
+      },
+      onToggleInspect() {
+        inspectMode = !inspectMode;
+        hud.hidePartInfo();
+        refresh();
+      },
       onToggleMute() {
         muted = !muted;
         synth.setMuted(muted);
@@ -721,6 +771,7 @@ function bootstrap(): void {
       getConsoleHeight: () => scene.getConsoleHeight(),
       isPortrait: () => scene.isPortrait(),
       isModalOpen: () => hud.isModalOpen(),
+      getView: () => hud.getView(),
       getReadyAssets: () => scene.readyAssets,
       getGarage: () => garage.slice(),
       getAchievements: () => owned.slice(),

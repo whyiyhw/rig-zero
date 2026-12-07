@@ -145,7 +145,12 @@ export interface BuildView {
   /** True while the player is re-arranging after a lost round (parts may move, lever dark). */
   readonly repair: boolean;
   readonly locale: Locale;
+  /** While true a plain tap on a part asks for its info card instead of installing it. */
+  readonly inspectMode?: boolean;
 }
+
+/** What a long-press (or an inspect-mode tap) landed on. */
+export type InspectTarget = { readonly kind: 'offer'; readonly uid: string } | { readonly kind: 'mounted'; readonly slot: SlotId };
 
 /** Sound cues the stage can ask the synth for. */
 export type ClashCue =
@@ -188,6 +193,8 @@ export interface SceneCallbacks {
   onLeverPull(): void;
   /** Optional: drag an installed part to another slot (build/repair only); the target may swap. */
   onMovePart?(from: SlotId, to: SlotId): void;
+  /** Optional: long-press, or a tap while `inspectMode` is on, on a conveyor part or an installed part. */
+  onInspect?(target: InspectTarget): void;
   onOverclockChange(next: number): void;
   onUserGesture(): void;
   onAudio(cue: ClashCue, intensity?: number, step?: number): void;
