@@ -143,24 +143,18 @@ export const BRAWLER_CSS = `
 .pb-result--scrap .pb-result__text { color: #ff4040; }
 .pb-result--repair .pb-result__text { color: #ffd000; }
 .pb-result .pb-bar__go { flex: none; min-height: 60px; }
-.pb-wipe { position: fixed; inset: 0; background: #1e1f22; opacity: 0; pointer-events: none; z-index: 40; }
-.pb-wipe--go { animation: pb-wipe 480ms ease-in-out; }
-@keyframes pb-wipe { 0% { opacity: 0; } 30% { opacity: 0.9; } 100% { opacity: 0; } }
+/* Page switch (prep <-> battle): the new page fades in from the stage colour while the camera glides
+   into its new shot; the cover is opaque on the very first frame so the layout swap is never seen. */
+.pb-wipe { position: fixed; inset: 0; background: #e4e4df; opacity: 0; pointer-events: none; z-index: 40; will-change: opacity; }
+.pb-wipe--go { animation: pb-wipe 280ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+@keyframes pb-wipe { 0% { opacity: 1; } 100% { opacity: 0; } }
 .pb-hud--battle .pb-menu, .pb-hud--battle .pb-strip, .pb-hud--battle .pb-oc, .pb-hud--battle .pb-chips, .pb-hud--battle .pb-pred, .pb-hud--battle .pb-bar { display: none !important; }
 .pb-hud--battle .pb-banner { top: 28%; }
-/* ---- phone on its side (battle page turned to landscape): result panel docks to the right ---- */
+/* ---- phone on its side: result panel docks to the right ---- */
 [data-frame="landscape-short"] .pb-hud--battle .pb-result { left: auto; top: 48px; right: 0; bottom: 0; width: min(300px, 38%); justify-content: center; border-top: 0; border-left: 3px solid #141416; overflow-y: auto; }
 [data-frame="landscape-short"] .pb-hud--battle .pb-events { bottom: 12px; }
 [data-frame="landscape-short"] .pb-hud--battle .pb-vs { top: 52px; }
 [data-frame="landscape-short"] .pb-hud--battle .pb-vs__side { flex-basis: 200px; }
-.pb-turn { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 10px; padding: 16px 22px; background: rgba(30, 31, 34, 0.92); color: #ededeb; border: 3px solid #141416; border-radius: 14px; font-weight: 900; font-size: 15px; text-align: center; max-width: 80%; z-index: 130; pointer-events: none; }
-.pb-turn--on { display: flex; animation: pb-turn-fade 1.5s ease-in-out forwards; }
-.pb-turn__icon { width: 30px; height: 50px; border: 4px solid #ffd000; border-radius: 7px; animation: pb-turn-spin 1.1s ease-in-out forwards; }
-.pb-turn--upright .pb-turn__icon { animation-name: pb-turn-spin-back; }
-@keyframes pb-turn-spin { 0% { transform: rotate(0deg); } 70%, 100% { transform: rotate(-90deg); } }
-@keyframes pb-turn-spin-back { 0% { transform: rotate(-90deg); } 70%, 100% { transform: rotate(0deg); } }
-@keyframes pb-turn-fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .pb-turn__icon { animation: none; } }
 .pb-hud--prep .pb-ticker { display: none !important; }
 .pb-foe-part .pb-stats { grid-template-columns: repeat(2, 1fr); }
 @media (prefers-reduced-motion: reduce) { .pb-wipe--go { animation: none; } }
@@ -171,6 +165,17 @@ export const BRAWLER_CSS = `
   .pb-top { gap: 4px; }
 }
 
+.pb-slotchips { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 14; pointer-events: none; }
+.pb-slotchip { position: absolute; transform: translateX(-50%); padding: 2px 7px; border: 2px solid #141416; border-radius: 7px; font-size: 11px; font-weight: 900; line-height: 1.3; white-space: nowrap; color: #141416; box-shadow: 1.5px 1.5px 0 #141416; opacity: 0.92; }
+.pb-slotchip--new { background: #8ff0b8; }
+.pb-slotchip--star { background: #ffe066; }
+.pb-slotchip--replace { background: #ffc29a; }
+.pb-slotchip.is-target { font-size: 12.5px; padding: 3px 9px; opacity: 1; outline: 2.5px solid #fff; }
+.pb-slotchip.is-hover { font-size: 13px; opacity: 1; outline: 3px solid #fff; }
+.pb-hud--battle .pb-slotchips { display: none !important; }
+.pb-strip__row3--tip { color: #5c6370; font-weight: 800; }
+.pb-strip__say--notice { background: #ffe1d1; border-color: #141416; }
+.pb-strip__go--off { background: #e8e8e4; }
 .pb-slottag-host { position: absolute; display: none; transform: translateX(-50%); z-index: 15; pointer-events: none; }
 .pb-slottag { display: inline-block; background: #fff; color: #141416; border: 2.5px solid #141416; border-radius: 8px; padding: 4px 10px; font-size: 13px; font-weight: 900; white-space: nowrap; box-shadow: 2px 2px 0 #141416; }
 .pb-slottag[data-kind="replace"] { background: #ffe1d1; }
@@ -198,6 +203,8 @@ export const BRAWLER_CSS = `
 .pb-cell { width: 12px; }
 .pb-foe { flex: 0 1 auto; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font: 800 13px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; background: #2f6bff; color: #fff; border: 2px solid #141416; border-radius: 8px; cursor: pointer; max-width: 200px; }
 .pb-foe--static { cursor: default; }
+.pb-foe--icon .pb-foe__name { display: none; }
+.pb-foe--icon { padding: 0; justify-content: center; width: 44px; }
 .pb-foe__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pb-badge--ai, .pb-badge--challenge { display: none; }
 .pb-util-row { position: static; z-index: 121; display: flex; flex-direction: row; align-items: center; gap: 8px; flex: none; }
@@ -273,4 +280,6 @@ export const BRAWLER_CSS = `
   .pb-lang__panel { left: auto; right: 56px; bottom: auto; top: 54px; width: 240px; max-height: min(60cqh, 420px); border: 3px solid #141416; border-radius: 12px; box-shadow: 4px 4px 0 #141416; padding: 8px; }
 }
 @container rig (max-width: 380px) { .pb-foe__name { display: none; } .pb-foe { padding: 0; justify-content: center; width: 44px; } }
+/* 360-class phones: the bar carries 4 icons (opponent, language, sound, menu); the round dots shrink to make room. */
+@container rig (max-width: 380px) { .pb-dots { gap: 2px; } .pb-dot { width: 7px; height: 7px; border-width: 1.5px; } }
 `;

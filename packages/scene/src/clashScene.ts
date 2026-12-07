@@ -39,7 +39,6 @@ import { SHARED_ASSET_FLAG, STAR_DECOR_NAME, disposeObject3D } from '@assets/pro
 import { PALETTE, updateOutlineResolution } from './toonOutline';
 import { prepReserveAbove } from '@core/layout';
 import {
-  SNAP_RADIUS_PX,
   applyFraming,
   PREP_BAR_PX,
   computeFraming,
@@ -50,9 +49,12 @@ import {
   type WorldBox,
   consoleHeightFor,
   isPortraitViewport,
-  nearestSlot,
   pickMountedSlot,
   resolveMountedDrop,
+  slotUnderPoint,
+  machineZone,
+  insideZone,
+  SLOT_HIT_TOLERANCE_PX,
   projectToCanvasPx,
   slotWorld,
   type Framing,
@@ -65,11 +67,6 @@ export interface ClashSceneOptions {
   readonly locale?: Locale;
   /** Share a loader (the entry owns it then). Omitted: the scene creates and frees its own. */
   readonly loader?: AssetLoader;
-  /**
-   * Client (viewport) coordinates -> canvas CSS px. Defaults to the canvas bounding box; the entry
-   * passes its own when the app is turned sideways with a CSS rotation (the box is then rotated).
-   */
-  readonly clientToCanvas?: (x: number, y: number) => ScreenPoint;
 }
 
 /** Height (m) the camera treats as "the car" when framing a verdict. */
@@ -290,7 +287,11 @@ export function createClashScene(
     readonly cross: THREE.Group;
   }
   const sockets = new Map<SlotId, Socket>();
-  const socketGeo = new THREE.TorusGeometry(0.26, 0.022, 8, 36);
+  const SOCKET_R = 0.26;
+  const SOCKET_TUBE = 0.022;
+  /** Rings rest at this scale (smaller than the torus geometry) so neighbours never overlap the parts. */
+  const RING_REST = 0.82;
+  const socketGeo = new THREE.TorusGeometry(SOCKET_R, SOCKET_TUBE, 8, 36);
   const crossGeo = new THREE.BoxGeometry(0.3, 0.025, 0.02);
   const crossMat = new THREE.MeshBasicMaterial({ color: 0x555a63 });
   for (const slot of SLOT_IDS) {
@@ -444,7 +445,8 @@ export function createClashScene(
     const b = carBox(settleCar(side));
     let x0 = b.x0;
     let x1 = b.x1;
-    let y1 = b.y1;
+    // the rail line is always part of the context: above a machine that fell below it, below one in the air
+    let y1 = Math.max(b.y1, 0.1);
     const y0 = Math.min(b.y0, -0.1);
     const cx = (b.x0 + b.x1) / 2;
     // flew past the end of the rail: keep the rail end in the frame
@@ -956,15 +958,46 @@ export function createClashScene(
   type Drag =
     | { kind: 'part'; uid: string; pointerId: number; sx: number; sy: number; moved: boolean; ghost: THREE.Object3D; press: number }
     | { kind: 'mounted'; from: SlotId; pointerId: number; sx: number; sy: number; moved: boolean; press: number }
+    | { kind: 'slotTap'; slot: SlotId; uid: string; pointerId: number; sx: number; sy: number; moved: boolean }
     | { kind: 'knob'; pointerId: number }
     | { kind: 'lever'; pointerId: number }
     | null;
   let drag: Drag = null;
   /** A held press that has not moved becomes an info request (touch has no hover). */
   const LONG_PRESS_MS = 420;
-  /** Drag preview: 76px disc, lifted 70px above the fingertip. */
+  /**
+   * Drag preview: 76px disc, lifted 70px above the fingertip so the finger never hides the socket.
+   * The disc's CENTRE is the aim point for a card from the belt: a card drops where the player sees
+   * it, i.e. when that centre is inside a ring (`slotUnderPoint`). Re-arranging an installed part
+   * draws its marker under the finger, so there the finger is the aim point.
+   */
   const GHOST_PX = 76;
   const GHOST_LIFT_PX = 70;
+  const aimOf = (p: ScreenPoint): ScreenPoint => ({ x: p.x, y: p.y - GHOST_LIFT_PX });
+  const optionsFor = (uid: string | null | undefined): Readonly<Record<SlotId, 'new' | 'star' | 'replace' | null>> | null =>
+    uid ? (build?.offerSlots?.[uid] ?? null) : null;
+  /** Socket under `p` that can take `uid` (null = none, or that socket refuses it). */
+  const legalSlotFor = (uid: string, p: ScreenPoint): { slot: SlotId | null; refused: boolean } => {
+    const all = slotScreenPoints();
+    const r = slotRadiusPx();
+    const opts = optionsFor(uid);
+    // Round-1 coaching points at the tail socket only; a hidden ring is never a target.
+    const shown = (slot: SlotId): boolean => !build?.guide || slot === 'back';
+    const takes = (slot: SlotId): boolean => shown(slot) && (opts ? opts[slot] !== null : !!build?.unlockedSlots.includes(slot));
+    const legal = SLOT_IDS.filter(takes);
+    const pick = legal.length > 0 ? slotUnderPoint(p, all, r, SLOT_HIT_TOLERANCE_PX, legal) : null;
+    if (pick) return { slot: pick, refused: false };
+    const any = slotUnderPoint(p, all, r, SLOT_HIT_TOLERANCE_PX, SLOT_IDS.filter(shown));
+    return { slot: null, refused: any !== null };
+  };
+  let dragUid: string | null = null;
+  let dragFrom: SlotId | null = null;
+  function announceDrag(uid: string | null, from: SlotId | null): void {
+    if (uid === dragUid && from === dragFrom) return;
+    dragUid = uid;
+    dragFrom = from;
+    callbacks.onDragState?.(uid || from ? { uid, from } : null);
+  }
   function setHover(slot: SlotId | null, uid: string | null, from: SlotId | null): void {
     if (slot === hoverSlot) return;
     hoverSlot = slot;
@@ -1019,15 +1052,33 @@ export function createClashScene(
   overlay.add(moveMarker);
 
   const localPoint = (e: PointerEvent): ScreenPoint => {
-    if (options.clientToCanvas) return options.clientToCanvas(e.clientX, e.clientY);
     const r = canvas.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / Math.max(1, r.width)) * W, y: ((e.clientY - r.top) / Math.max(1, r.height)) * H };
   };
 
+  /** Centres of the drawn socket rings (their real world position, not the bare slot offset). */
+  const ringWorld = new THREE.Vector3();
   function slotScreenPoints(): Record<SlotId, ScreenPoint> {
     const out = {} as Record<SlotId, ScreenPoint>;
-    for (const slot of SLOT_IDS) out[slot] = projectToCanvasPx(buildCam, slotWorld({ x: 0, y: 0 }, slot), W, prepStageHeight());
+    for (const slot of SLOT_IDS) {
+      const sk = sockets.get(slot);
+      if (sk) {
+        sk.group.updateWorldMatrix(true, false);
+        sk.group.getWorldPosition(ringWorld);
+        out[slot] = projectToCanvasPx(buildCam, ringWorld, W, prepStageHeight());
+      } else out[slot] = projectToCanvasPx(buildCam, slotWorld({ x: 0, y: 0 }, slot), W, prepStageHeight());
+    }
     return out;
+  }
+  /** Drawn ring radius in canvas px (outer edge of the torus at rest scale). */
+  function slotRadiusPx(): number {
+    const sk = sockets.get('back');
+    if (!sk) return 24;
+    sk.group.updateWorldMatrix(true, false);
+    sk.group.getWorldPosition(ringWorld);
+    const a = projectToCanvasPx(buildCam, ringWorld, W, prepStageHeight());
+    const b = projectToCanvasPx(buildCam, ringWorld.clone().add(new THREE.Vector3((SOCKET_R + SOCKET_TUBE) * RING_REST, 0, 0)), W, prepStageHeight());
+    return Math.max(8, Math.hypot(b.x - a.x, b.y - a.y));
   }
 
   function applyKnob(p: ScreenPoint): void {
@@ -1049,7 +1100,22 @@ export function createClashScene(
     const p = localPoint(e);
     const hit = deck.hitTest(p.x, p.y);
     if (!hit) {
-      const from = callbacks.onMovePart ? pickMountedSlot(p, slotScreenPoints(), build.loadout) : null;
+      // A previewed card: tapping one of the lit sockets installs it right there.
+      const pv = build.previewUid;
+      if (pv) {
+        const lit = legalSlotFor(pv, p);
+        if (lit.slot) {
+          e.preventDefault();
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch {
+            // synthetic pointers may not be capturable
+          }
+          drag = { kind: 'slotTap', slot: lit.slot, uid: pv, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false };
+          return;
+        }
+      }
+      const from = callbacks.onMovePart ? pickMountedSlot(p, slotScreenPoints(), build.loadout, slotRadiusPx() + SLOT_HIT_TOLERANCE_PX) : null;
       if (from && build.unlockedSlots.includes(from)) {
         e.preventDefault();
         try {
@@ -1125,15 +1191,20 @@ export function createClashScene(
       applyKnob(p);
       return;
     }
+    if (drag.kind === 'slotTap') {
+      if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 12) drag.moved = true;
+      return;
+    }
     if (drag.kind === 'mounted') {
       if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) {
         drag.moved = true;
         clearPress(drag);
+        announceDrag(null, drag.from);
       }
       if (drag.moved) {
         moveMarker.visible = true;
         moveMarker.position.set(p.x, H - p.y, 150);
-        const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
+        const slot = slotUnderPoint(p, slotScreenPoints(), slotRadiusPx());
         setHover(slot && slot !== drag.from && build?.unlockedSlots.includes(slot) ? slot : null, null, drag.from);
       }
       return;
@@ -1141,25 +1212,33 @@ export function createClashScene(
     if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8) {
       drag.moved = true;
       clearPress(drag);
+      announceDrag(drag.uid, null);
     }
     drag.ghost.position.set(p.x, H - (p.y - GHOST_LIFT_PX), 160);
-    const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
-    setHover(slot && build?.unlockedSlots.includes(slot) ? slot : null, drag.uid, null);
+    setHover(drag.moved ? legalSlotFor(drag.uid, aimOf(p)).slot : null, drag.uid, null);
   };
 
   const endDrag = (e: PointerEvent, cancelled: boolean): void => {
     if (!drag || e.pointerId !== drag.pointerId) return;
     const d = drag;
-    clearPress(d);
+    if (d.kind !== 'slotTap') clearPress(d);
     drag = null;
     hoverSlot = null;
     callbacks.onDragHover?.(null);
+    announceDrag(null, null);
     try {
       canvas.releasePointerCapture(e.pointerId);
     } catch {
       // already released
     }
     if (d.kind === 'knob' || d.kind === 'lever') return;
+    if (d.kind === 'slotTap') {
+      if (cancelled || d.moved || !build) return;
+      audio('snap');
+      kick(0.35);
+      callbacks.onInstall(d.uid, d.slot);
+      return;
+    }
     if (d.kind === 'mounted') {
       moveMarker.visible = false;
       if (cancelled || !build) return;
@@ -1167,7 +1246,10 @@ export function createClashScene(
         callbacks.onInspect?.({ kind: 'mounted', slot: d.from });
         return;
       }
-      const drop = resolveMountedDrop(d.from, localPoint(e), slotScreenPoints(), build.unlockedSlots);
+      const at = localPoint(e);
+      const slots = slotScreenPoints();
+      const r = slotRadiusPx();
+      const drop = resolveMountedDrop(d.from, at, slots, build.unlockedSlots, r + SLOT_HIT_TOLERANCE_PX);
       if (drop.kind === 'move') {
         audio('snap');
         kick(0.35);
@@ -1175,6 +1257,15 @@ export function createClashScene(
       } else if (drop.locked) {
         audio('locked');
         flashSlots();
+      } else if (!insideZone(at, machineZone(slots, build.unlockedSlots, r * 2 + 16))) {
+        // Released off the machine: this round's pick comes off; an earlier part only says why not.
+        if (build.undoSlot === d.from) {
+          audio('offer');
+          callbacks.onUninstall?.();
+        } else {
+          audio('locked');
+          callbacks.onRemoveDenied?.(d.from);
+        }
       }
       return;
     }
@@ -1188,17 +1279,14 @@ export function createClashScene(
       else callbacks.onInstall(d.uid, null);
       return;
     }
-    const all = slotScreenPoints();
-    const near = nearestSlot(p, all, SNAP_RADIUS_PX);
-    if (near) {
-      if (build.unlockedSlots.includes(near)) {
-        audio('snap');
-        kick(0.35);
-        callbacks.onInstall(d.uid, near);
-      } else {
-        audio('locked');
-        flashSlots();
-      }
+    const aim = legalSlotFor(d.uid, aimOf(p));
+    if (aim.slot) {
+      audio('snap');
+      kick(0.35);
+      callbacks.onInstall(d.uid, aim.slot);
+    } else if (aim.refused) {
+      audio('locked');
+      flashSlots();
     }
   };
   const onUp = (e: PointerEvent): void => endDrag(e, false);
@@ -1301,15 +1389,39 @@ export function createClashScene(
       slotPulse.t += dt;
       if (slotPulse.t > 0.42) slotPulse = null;
     }
+    // While a card is dragged (or previewed), every socket says what it would do with it:
+    // green = install, gold = star up, orange = replace, dark = cannot take it.
+    const liveUid = drag && drag.kind === 'part' && drag.moved ? drag.uid : (build?.previewUid ?? null);
+    const opts = optionsFor(liveUid);
+    const target = !drag ? (build?.previewSlot ?? null) : null;
     for (const [slot, s] of sockets) {
-      s.group.visible = mode === 'build' && (!guide || (guide === 'slot' && slot === 'back'));
+      s.group.visible = mode === 'build' && (!guide || ((guide === 'slot' || !!opts) && slot === 'back'));
+      if (opts) {
+        const kind = guide && slot !== 'back' ? null : opts[slot];
+        let color = kind === 'star' ? 0xffd000 : kind === 'replace' ? 0xff7a1a : kind === 'new' ? 0x2fd27a : 0x4a4e56;
+        // Options stay small so neighbouring rings never overlap; the target pulses, the hovered one swells.
+        let scale = kind ? RING_REST + pulse * 0.05 : 0.6;
+        if (kind && target === slot) scale = 1.0 + pulse * 0.12;
+        if (kind && hoverSlot === slot) scale = 1.15;
+        if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
+        if (slotPulse && slotPulse.slot === slot) {
+          const k = slotPulse.t / 0.42;
+          scale = k < 0.5 ? 1.5 - 1.36 * (k / 0.5) : 0.82 + 0.18 * ((k - 0.5) / 0.5);
+          color = 0xffffff;
+        }
+        s.ringMat.color.setHex(color);
+        s.ring.scale.setScalar(scale);
+        s.cross.visible = !kind;
+        continue;
+      }
+      s.cross.visible = !open.has(slot);
       if (!open.has(slot)) continue;
       let color = placing ? PALETTE.calibYellow : 0x7d8794;
-      let scale = 1 + pulse * (guide === 'slot' ? 0.2 : 0.06);
+      let scale = RING_REST * (1 + pulse * (guide === 'slot' ? 0.2 : 0.06));
       if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
       if (hoverSlot === slot) {
         color = 0xffffff;
-        scale = 1.35;
+        scale = 1.15;
       }
       if (slotPulse && slotPulse.slot === slot) {
         // ring snaps tight: wide -> 0.82 -> rest
@@ -1458,7 +1570,7 @@ export function createClashScene(
 
   function getScreenPoints(): ClashScreenPoints {
     const d = deck.getPoints();
-    return { lever: d.lever, knob: d.knob, parts: d.parts, slots: slotScreenPoints() };
+    return { lever: d.lever, knob: d.knob, parts: d.parts, slots: slotScreenPoints(), slotRadius: slotRadiusPx(), dragLift: GHOST_LIFT_PX };
   }
 
   function dispose(): void {

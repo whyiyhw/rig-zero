@@ -109,10 +109,6 @@ export interface ClashMessages {
     readonly startLocked: string;
     readonly pickFirst: string;
     readonly backToPrep: string;
-    /** Cue when the battle page turns a portrait phone's view sideways. */
-    readonly turnSideways: string;
-    /** Cue when the prep page turns a landscape phone's view upright. */
-    readonly turnUpright: string;
     readonly menu: string;
     readonly installed: string;
     readonly offered: string;
@@ -144,6 +140,22 @@ export interface ClashMessages {
     readonly predicted: string;
     readonly recommended: string;
     readonly tapAgain: string;
+    /** Confirm buttons that name the socket: install / star up / replace. */
+    readonly goNew: string;
+    readonly goStar: string;
+    readonly goReplace: string;
+    /** Prep bar while a card is previewed: install there, then fight. */
+    readonly goAndFight: string;
+    /** Short labels on the sockets while a card is dragged or previewed. */
+    readonly chipNew: string;
+    readonly chipStar: string;
+    readonly chipReplace: string;
+    /** Under the preview: the lit sockets are tappable. */
+    readonly tapSlot: string;
+    /** Info strip of this round's pick, and the note for an earlier part. */
+    readonly uninstall: string;
+    readonly uninstalled: string;
+    readonly onlyReplace: string;
   };
   readonly guide: {
     readonly card: string;
@@ -384,8 +396,6 @@ const ZH_MESSAGES: ClashMessages = {
       prep: '备战',
       menu: '菜单',
       backToPrep: '回到备战',
-      turnSideways: '横过手机，对战看得更大',
-      turnUpright: '竖起手机，回到备战',
       resultWin: '本轮通过',
       resultLoss: '本轮失利',
       seeCertificate: '查看证书',
@@ -405,12 +415,23 @@ const ZH_MESSAGES: ClashMessages = {
       star: '叠星 Lv.{from} → Lv.{to}',
       delta: '重量 {mass}kg · 耐久 {hp}',
       install: '安装',
-      snapNew: '{slot} · 安装',
-      snapReplace: '替换 {name}',
-      snapStar: '叠星 Lv.{to}',
+      snapNew: '装入 ⟶ {slot}',
+      snapReplace: '替换 ⟶ {slot} {name}',
+      snapStar: '升星 ⟶ {slot} ★{to}',
       predicted: '预测 {from} → {to} J',
       recommended: '推荐',
       tapAgain: '再点一次或按「安装」确认',
+      goNew: '装到 {slot}',
+      goStar: '升星 {slot} ★{to}',
+      goReplace: '替换 {slot}',
+      goAndFight: '装到{slot}并开战',
+      chipNew: '装入',
+      chipStar: '升星',
+      chipReplace: '替换',
+      tapSlot: '点车上亮起的槽，可改装到那里',
+      uninstall: '卸下',
+      uninstalled: '已卸下，可重新选',
+      onlyReplace: '之前回合的零件只能被替换',
     },
     guide: {
       card: '① 点亮着的火箭，先看它的属性',
@@ -874,8 +895,6 @@ const EN_MESSAGES: ClashMessages = {
       prep: 'Prep',
       menu: 'Menu',
       backToPrep: 'Back to prep',
-      turnSideways: 'Turn your phone sideways for a bigger fight',
-      turnUpright: 'Turn your phone upright to prep',
       resultWin: 'Round cleared',
       resultLoss: 'Round lost',
       seeCertificate: 'View certificate',
@@ -895,12 +914,23 @@ const EN_MESSAGES: ClashMessages = {
       star: 'Star up Lv.{from} → Lv.{to}',
       delta: 'Mass {mass}kg · durability {hp}',
       install: 'Install',
-      snapNew: '{slot} · install',
-      snapReplace: 'Replace {name}',
-      snapStar: 'Star up Lv.{to}',
+      snapNew: 'Install ⟶ {slot}',
+      snapReplace: 'Replace ⟶ {slot} {name}',
+      snapStar: 'Star up ⟶ {slot} ★{to}',
       predicted: 'Predicted {from} → {to} J',
       recommended: 'Pick',
       tapAgain: 'Tap again or press Install to confirm',
+      goNew: 'Install to {slot}',
+      goStar: 'Star up {slot} ★{to}',
+      goReplace: 'Replace {slot}',
+      goAndFight: 'Install to {slot} & fight',
+      chipNew: 'Install',
+      chipStar: 'Star up',
+      chipReplace: 'Replace',
+      tapSlot: 'Tap a lit socket on the machine to put it there',
+      uninstall: 'Take off',
+      uninstalled: 'Taken off - pick again',
+      onlyReplace: "Earlier rounds' parts can only be replaced",
     },
     guide: {
       card: '1. Tap the glowing rocket to read its stats',

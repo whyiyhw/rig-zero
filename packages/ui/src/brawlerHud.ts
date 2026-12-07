@@ -40,6 +40,8 @@ export interface BrawlerHudActions {
   onReturnToPrep?(): void;
   /** The confirming "Install" button of the first-tap preview card. */
   onConfirmInstall?(uid: string): void;
+  /** "Take off" on this round's pick (info strip of a mounted part). */
+  onUninstall?(): void;
   /** A conveyor chip was tapped: preview that card (a second tap installs). */
   onPreviewOffer?(uid: string): void;
   /** The preview card's close button (or tapping outside it). */
@@ -59,11 +61,6 @@ export interface BrawlerHudOptions {
   readonly garage?: GarageBindings;
   /** UNIT CODEX lighting; absent = no logged / unlogged state. */
   readonly getCodexProgress?: () => CodexProgress;
-  /**
-   * Client (viewport) px -> the app's own frame. The entry passes this when a phone shows the app
-   * turned a quarter; sliders read pointer positions through it so dragging follows the bar.
-   */
-  readonly clientToLocal?: (x: number, y: number) => { x: number; y: number };
 }
 
 /** Build details the entry may pass along on `HudState` for the star pills; all optional. */
@@ -97,6 +94,13 @@ export interface HudViewExtras {
   readonly canReturn?: boolean;
   /** Result panel: who got knocked about and why (`who` null = the player's own machine, '' = the wall). */
   readonly verdict?: { readonly who: string | null; readonly reason: WinReason } | null;
+  /**
+   * Labels on the sockets while a card is dragged or previewed (canvas px of each ring centre, ring
+   * radius): what a drop there does; `target` = where the preview will go, `hover` = under the card.
+   */
+  readonly slotChips?: readonly { readonly slot: SlotId; readonly x: number; readonly y: number; readonly r: number; readonly kind: 'new' | 'star' | 'replace'; readonly target: boolean; readonly hover: boolean }[];
+  /** One short prep-page notice (e.g. why a part cannot come off); replaces the strip's tip line. */
+  readonly notice?: string | null;
 }
 
 export type HudView = 'prep' | 'battle';
@@ -193,25 +197,33 @@ export function renderLangSheet(locale: Locale): string {
   );
 }
 
-/** Right end of the top bar: language, then the menu (prep page) or the mute button (battle page). */
-export function renderUtilRow(locale: Locale, view: HudView = 'prep', muted = false, menuOpen = false, langOpen = false): string {
+/** The sound toggle: one icon button, same place on both pages (right of the language globe). */
+export function renderMuteButton(locale: Locale, muted: boolean): string {
   const M = MESSAGES[locale];
-  const tail =
-    view === 'battle'
-      ? `<button class="pb-btn pb-btn--icon pb-mutebtn" type="button" data-act="mute" aria-label="${esc(muted ? M.hud.unmute : M.hud.mute)}">${muted ? '🔇' : '🔊'}</button>`
-      : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
-        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, muted)}</div></div>`;
-  return renderLangButton(locale, langOpen) + tail;
+  return (
+    `<button class="pb-btn pb-btn--icon pb-mutebtn${muted ? ' is-muted' : ''}" type="button" data-act="mute" aria-pressed="${muted}" data-muted="${muted}" ` +
+    `aria-label="${esc(muted ? M.hud.unmute : M.hud.mute)}" title="${esc(muted ? M.hud.unmute : M.hud.mute)}">${muted ? '🔇' : '🔊'}</button>`
+  );
 }
 
-export function renderActions(locale: Locale, muted: boolean): string {
+/** Right end of the top bar: language, sound, then (prep page only) the menu. */
+export function renderUtilRow(locale: Locale, view: HudView = 'prep', muted = false, menuOpen = false, langOpen = false): string {
+  const M = MESSAGES[locale];
+  const menu =
+    view === 'battle'
+      ? ''
+      : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale)}</div></div>`;
+  return renderLangButton(locale, langOpen) + renderMuteButton(locale, muted) + menu;
+}
+
+export function renderActions(locale: Locale): string {
   const M = MESSAGES[locale];
   return (
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
     `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
-    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>` +
-    `<button class="pb-btn" type="button" data-act="mute">${esc(muted ? M.hud.unmute : M.hud.mute)}</button>`
+    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
   );
 }
 
@@ -299,22 +311,47 @@ function statChip(label: string, value: string, delta: number, good: 'up' | 'neu
   return `<span class="pb-schip"><i>${esc(label)}</i><span class="pb-schip__v"><b>${esc(value)}</b>${d ? `<em class="${cls}">${esc(d)}</em>` : ''}</span></span>`;
 }
 
-function partRows(part: PartId, star: StarLevel, locale: Locale, p: PreviewCardData | null, closeAct: string): string {
+/** The confirm button text names where the part goes: "Install to Tail", "Star up Tail ★2", "Replace Tail". */
+export function goLabel(p: PreviewCardData, locale: Locale): string {
+  const M = MESSAGES[locale];
+  const slot = M.slot[p.slot];
+  if (p.kind === 'star') return formatMessage(M.preview.goStar, { slot, to: p.toStar });
+  if (p.kind === 'replace') return formatMessage(M.preview.goReplace, { slot });
+  return formatMessage(M.preview.goNew, { slot });
+}
+
+function partRows(
+  part: PartId,
+  star: StarLevel,
+  locale: Locale,
+  p: PreviewCardData | null,
+  closeAct: string,
+  mounted: { readonly undoable: boolean } | null = null,
+): string {
   const M = MESSAGES[locale];
   const info = partInfoOf(part, star);
+  // In a preview the confirm button already names the socket; the tail then only says what is pushed out.
   const tail = !p
     ? `${esc(M.slot[info.slot])}`
     : p.kind === 'replace' && p.replaced
-      ? `${esc(M.slot[p.slot])} · ${esc(formatMessage(M.preview.snapReplace, { name: M.parts[p.replaced].name }))}`
-      : p.kind === 'star'
-        ? `${esc(M.slot[p.slot])} · ${esc(formatMessage(M.preview.snapStar, { to: p.toStar }))}`
-        : `→ ${esc(M.slot[p.slot])}`;
+      ? `${esc(formatMessage(M.preview.replace, { name: M.parts[p.replaced].name }))}`
+      : '';
+  const action = p
+    ? `<button class="pb-btn pb-strip__go" type="button" data-act="confirmInstall" data-uid="${esc(p.uid)}" data-slot="${p.slot}">${esc(goLabel(p, locale))}</button>`
+    : mounted?.undoable
+      ? `<button class="pb-btn pb-strip__go pb-strip__go--off" type="button" data-act="uninstall">${esc(M.preview.uninstall)}</button>`
+      : '';
+  const row3 = p
+    ? `${esc(M.preview.tapSlot)}`
+    : mounted && !mounted.undoable
+      ? `${esc(M.preview.onlyReplace)}`
+      : esc(M.parts[part].effect);
   // A part going into an empty socket has nothing to compare with: its delta would just repeat the value.
   const d = p && p.kind !== 'new' ? p : { massDelta: 0, hpDelta: 0, thrustDelta: 0, powerDelta: 0 };
   return (
     `<div class="pb-strip__row1"><span class="pb-rarity pb-rarity--${info.rarity.toLowerCase()}">${esc(M.rarity[info.rarity])}</span>` +
     `<strong class="pb-strip__name">${esc(M.parts[part].name)}</strong><span class="pb-strip__slot">${tail}</span>` +
-    (p ? `<button class="pb-btn pb-strip__go" type="button" data-act="confirmInstall" data-uid="${esc(p.uid)}">${esc(M.preview.install)}</button>` : '') +
+    action +
     `<button class="pb-btn pb-btn--icon" type="button" data-act="details" data-part="${part}" data-star="${star}" aria-label="${esc(M.info.details)}">ⓘ</button>` +
     `<button class="pb-btn pb-btn--icon" type="button" data-act="${closeAct}" aria-label="${esc(M.info.close)}">✕</button></div>` +
     `<div class="pb-strip__row2">` +
@@ -322,12 +359,16 @@ function partRows(part: PartId, star: StarLevel, locale: Locale, p: PreviewCardD
     statChip(M.info.hp, `${info.hp}`, d.hpDelta, 'up') +
     statChip(M.info.thrust, info.thrust > 0 ? `${info.thrust}${M.units.newtons}` : '-', d.thrustDelta, 'up') +
     statChip(M.info.power, `×${info.power}`, d.powerDelta, 'up', 2) +
-    `</div><div class="pb-strip__row3">${esc(M.parts[part].effect)}</div>`
+    `</div><div class="pb-strip__row3${p || mounted ? ' pb-strip__row3--tip' : ''}">${row3}</div>`
   );
 }
 
 /** The single compact info strip above the candidates: at most three lines, never over the machine. */
-export function renderStrip(state: HudState, locale: Locale, info: { part: PartId; star: StarLevel } | null): string {
+export function renderStrip(
+  state: HudState,
+  locale: Locale,
+  info: { part: PartId; star: StarLevel; mounted?: { readonly undoable: boolean } | null } | null,
+): string {
   const x = state as HudState & HudViewExtras;
   const M = MESSAGES[locale];
   if (state.phase === 'repair') {
@@ -340,8 +381,9 @@ export function renderStrip(state: HudState, locale: Locale, info: { part: PartI
         : '')
     );
   }
+  if (x.notice) return `<div class="pb-strip__say pb-strip__say--notice" role="status">${esc(x.notice)}</div>`;
   if (x.preview) return partRows(x.preview.part, x.preview.toStar, locale, x.preview, 'closePreview');
-  if (info) return partRows(info.part, info.star, locale, null, 'closeInfo');
+  if (info) return partRows(info.part, info.star, locale, null, 'closeInfo', info.mounted ?? null);
   if (x.guide) return `<div class="pb-strip__say pb-strip__say--${x.guide}" data-guide="${x.guide}">${esc(M.guide[x.guide])}</div>`;
   if (x.briefing) {
     const rec = formatMessage(M.brief.recommend, { name: M.parts[x.briefing.part].name, reason: M.brief.reason[x.briefing.reason] });
@@ -355,13 +397,28 @@ export function renderSlotTag(state: HudState, locale: Locale): string {
   const t = (state as HudState & HudViewExtras).slotTag;
   if (!t) return '';
   const M = MESSAGES[locale];
+  const slot = M.slot[t.slot];
   const text =
     t.kind === 'replace' && t.replaced
-      ? formatMessage(M.preview.snapReplace, { name: M.parts[t.replaced].name })
+      ? formatMessage(M.preview.snapReplace, { slot, name: M.parts[t.replaced].name })
       : t.kind === 'star'
-        ? formatMessage(M.preview.snapStar, { to: t.toStar })
-        : formatMessage(M.preview.snapNew, { slot: M.slot[t.slot] });
+        ? formatMessage(M.preview.snapStar, { slot, to: t.toStar })
+        : formatMessage(M.preview.snapNew, { slot });
   return `<span class="pb-slottag" data-kind="${t.kind}">${esc(text)}</span>`;
+}
+
+/** Small labels on every socket that can take the dragged / previewed card. */
+export function renderSlotChips(state: HudState, locale: Locale): string {
+  const chips = (state as HudState & HudViewExtras).slotChips;
+  if (!chips || chips.length === 0) return '';
+  const M = MESSAGES[locale];
+  return chips
+    .map((c) => {
+      const text = c.kind === 'star' ? M.preview.chipStar : c.kind === 'replace' ? M.preview.chipReplace : M.preview.chipNew;
+      const cls = `pb-slotchip pb-slotchip--${c.kind}${c.target ? ' is-target' : ''}${c.hover ? ' is-hover' : ''}`;
+      return `<span class="${cls}" data-slot="${c.slot}" data-kind="${c.kind}" style="left:${Math.round(c.x)}px;top:${Math.round(c.y + c.r + 4)}px">${esc(text)}</span>`;
+    })
+    .join('');
 }
 
 export function renderPrepBar(state: HudState, locale: Locale): string {
@@ -375,7 +432,13 @@ export function renderPrepBar(state: HudState, locale: Locale): string {
   }
   const locked = x.leverLocked === true;
   const pickFirst = (x.belt?.length ?? 0) > 0;
-  const label = pickFirst ? (x.preview ? M.info.installAndGo : M.info.pickFirst) : locked ? M.info.startLocked : M.info.startBattle;
+  const label = pickFirst
+    ? x.preview
+      ? formatMessage(M.preview.goAndFight, { slot: M.slot[x.preview.slot] })
+      : M.info.pickFirst
+    : locked
+      ? M.info.startLocked
+      : M.info.startBattle;
   const disabled = pickFirst ? !x.preview : locked;
   return `<button class="pb-bar__go${disabled ? ' pb-bar__go--locked' : ''}${x.guide === 'lever' ? ' pb-bar__go--guide' : ''}" type="button" data-act="start" aria-disabled="${disabled}">▶ ${esc(label)}</button>`;
 }
@@ -410,14 +473,14 @@ export interface BrawlerHud extends HudController {
   readonly garage: GarageModal;
   getLocale(): Locale;
   getView(): HudView;
-  showPartInfo(part: PartId, star?: StarLevel): void;
+  /** `mounted`: the part sits on the machine; `undoable` = this round's pick (offer "Take off"). */
+  showPartInfo(part: PartId, star?: StarLevel, mounted?: { readonly undoable: boolean }): void;
   /** Both machines' durability fractions for the battle page; null clears it. */
   setBattle(status: { playerName: string; enemyName: string; player: number; enemy: number } | null): void;
   /** One short key-event line on the battle page. */
   pushEvent(text: string): void;
   hidePartInfo(): void;
   /** ~1.5 s cue: the page just turned a quarter, turn the phone to match. */
-  flashTurnHint(kind: 'sideways' | 'upright'): void;
   dispose(): void;
 }
 
@@ -484,18 +547,17 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   let ocDragging = false;
   const strip = make('pb-strip');
   const slotTag = make('pb-slottag-host');
+  const slotChips = make('pb-slotchips');
   const vs = make('pb-vs');
   const events = make('pb-events');
   const result = make('pb-result');
   const bar = make('pb-bar');
   const wipe = make('pb-wipe');
   const langEl = make('pb-lang__sheet');
-  const turnEl = make('pb-turn');
-  let turnTimer: ReturnType<typeof setTimeout> | null = null;
   let langOpen = false;
   let menuOpen = false;
   let view: HudView | null = null;
-  let info: { part: PartId; star: StarLevel; hover: boolean } | null = null;
+  let info: { part: PartId; star: StarLevel; hover: boolean; mounted?: { readonly undoable: boolean } | null } | null = null;
   let detail: { part: PartId; star: StarLevel } | null = null;
   let predDelta: { from: number; to: number } | null = null;
   let lastPred: number | null = null;
@@ -600,6 +662,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     put(pred, prep ? renderPred(s, locale, predDelta) : '');
     pred.style.display = prep ? 'flex' : 'none';
 
+    put(slotChips, prep ? renderSlotChips(s, locale) : '');
     put(slotTag, prep ? renderSlotTag(s, locale) : '');
     if (xs.slotTag && prep) {
       slotTag.style.left = `${Math.round(xs.slotTag.x)}px`;
@@ -613,6 +676,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     result.style.display = showResult ? 'flex' : 'none';
     result.className = `pb-result pb-result--${s.banner?.kind ?? 'clear'}`;
     put(topCard, renderTopCard(s, locale));
+    // The opponent button gives way first: if its name would be cut off (any language, any width), it
+    // shows the icon only and the full name stays one tap away in the opponent sheet.
+    const foe = (topCard as HTMLElement).querySelector?.('.pb-foe') as HTMLElement | null;
+    const foeName = foe?.querySelector('.pb-foe__name') as HTMLElement | null;
+    if (foe && foeName) {
+      foe.classList.remove('pb-foe--icon');
+      if (foeName.scrollWidth > foeName.clientWidth + 1) foe.classList.add('pb-foe--icon');
+    }
     if (s.banner && s.phase !== 'roundEnd') {
       put(banner, esc(s.banner.text));
       banner.className = `pb-banner pb-banner--${s.banner.kind}`;
@@ -752,6 +823,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       case 'confirmInstall':
         actions.onConfirmInstall?.(a.arg || ((ev.target as Element).closest('[data-uid]') as HTMLElement | null)?.dataset.uid || '');
         break;
+      case 'uninstall':
+        info = null;
+        actions.onUninstall?.();
+        paint();
+        break;
       case 'closePreview':
         actions.onClosePreview?.();
         break;
@@ -822,18 +898,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     }
   };
   doc.addEventListener?.('pointerdown', onDocDown, true);
-  // Pointer drags drive the slider ourselves, in the app's own frame: a native range input does not
-  // follow a finger when the page is turned a quarter (the drag reads as a scroll). Keyboard input
-  // still goes through the native `input` event below.
-  const toLocal = options.clientToLocal ?? ((x: number, y: number) => ({ x, y }));
+  // Pointer drags drive the slider ourselves (a native range input in a scrolling page can read a
+  // finger drag as a scroll). Keyboard input still goes through the native `input` event below.
   let ocPointer: number | null = null;
   const ocFromPointer = (e: PointerEvent): void => {
     const box = (ocRange as HTMLElement).getBoundingClientRect();
-    const a = toLocal(box.left, box.top);
-    const c = toLocal(box.right, box.bottom);
-    const left = Math.min(a.x, c.x);
-    const width = Math.max(1, Math.abs(c.x - a.x));
-    const p = toLocal(e.clientX, e.clientY);
+    const left = box.left;
+    const width = Math.max(1, box.width);
+    const p = { x: e.clientX };
     const thumb = 15;
     const k = Math.max(0, Math.min(1, (p.x - left - thumb) / Math.max(1, width - thumb * 2)));
     const idx = String(Math.round(k * (OVERCLOCK_DETENTS - 1)));
@@ -877,8 +949,8 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     garage,
     getLocale: () => locale,
     getView: () => view ?? 'prep',
-    showPartInfo(part, star = 1) {
-      info = { part, star, hover: false };
+    showPartInfo(part, star = 1, mounted) {
+      info = { part, star, hover: false, mounted: mounted ?? null };
       paint();
     },
     hidePartInfo() {
@@ -946,23 +1018,10 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       }, 2200);
       popTimers.add(t);
     },
-    flashTurnHint(kind) {
-      const M = MESSAGES[locale].info;
-      turnEl.innerHTML = `<span class="pb-turn__icon" aria-hidden="true"></span><span>${esc(kind === 'sideways' ? M.turnSideways : M.turnUpright)}</span>`;
-      turnEl.className = 'pb-turn';
-      void (turnEl as HTMLElement).offsetWidth;
-      turnEl.className = `pb-turn pb-turn--on pb-turn--${kind}`;
-      if (turnTimer) clearTimeout(turnTimer);
-      turnTimer = setTimeout(() => {
-        turnTimer = null;
-        turnEl.className = 'pb-turn';
-      }, 1600);
-    },
     isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
       if (predTimer) clearTimeout(predTimer);
-      if (turnTimer) clearTimeout(turnTimer);
       doc.removeEventListener?.('pointerdown', onDocDown, true);
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();

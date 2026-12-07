@@ -278,6 +278,20 @@ export interface DraftState {
   readonly target: ClashTarget;
   /** Machine handed in through `?vs=CODE`; it waits in round 6. */
   readonly vs: MachineBuild | null;
+  /**
+   * This round's regular pick, while it can still be taken back (before the launch): the belt it
+   * came from, the socket it sits in now and what that socket held before. Null otherwise.
+   */
+  readonly lastPick?: LastPick | null;
+}
+
+export interface LastPick {
+  readonly belt: readonly ConveyorOffer[];
+  readonly part: PartId;
+  readonly slot: SlotId;
+  readonly kind: 'new' | 'star' | 'replace';
+  /** What `slot` held before the pick (null = empty). */
+  readonly prev: { readonly part: PartId; readonly star: StarLevel } | null;
 }
 
 export interface DraftOptions {
@@ -407,12 +421,16 @@ export function installOffer(state: DraftState, uid: string, slot: SlotId | null
   const loadout: Loadout = { ...state.build.loadout };
   const stars: Partial<Record<SlotId, StarLevel>> = { ...state.build.stars };
   const starAt = (s: SlotId): StarLevel => stars[s] ?? 1;
+  const before = state.build.loadout;
+  const beforeStar = (s: SlotId): StarLevel => state.build.stars[s] ?? 1;
+  let landed: SlotId | null = null;
 
   if (slot === null) {
     const same = SLOT_IDS.find((s) => loadout[s] === offer.part);
     const stackable = SLOT_IDS.find((s) => loadout[s] === offer.part && starAt(s) < 3);
     if (!repair && stackable !== undefined) {
       stars[stackable] = (starAt(stackable) + 1) as StarLevel;
+      landed = stackable;
     } else if (repair) {
       const home = PART_SPECS[offer.part].slot;
       const target =
@@ -423,15 +441,19 @@ export function installOffer(state: DraftState, uid: string, slot: SlotId | null
       const keepStar = loadout[target] === offer.part ? starAt(target) : 1;
       loadout[target] = offer.part;
       stars[target] = keepStar;
+      landed = target;
     } else {
       const target = suggestSlot(loadout, offer.part, state.unlockedSlots);
       if (target === null) return null;
       loadout[target] = offer.part;
       stars[target] = 1;
+      landed = target;
     }
   } else {
     if (!state.unlockedSlots.includes(slot)) return null;
     if (repair && loadout[slot] === undefined) return null;
+    // The same part at Lv.3 cannot take another copy (it would only knock the stars back to 1).
+    if (!repair && loadout[slot] === offer.part && starAt(slot) >= 3) return null;
     const stacks = !repair && loadout[slot] === offer.part && starAt(slot) < 3;
     if (stacks) stars[slot] = (starAt(slot) + 1) as StarLevel;
     else {
@@ -441,13 +463,61 @@ export function installOffer(state: DraftState, uid: string, slot: SlotId | null
     }
   }
 
+  if (landed === null) landed = slot;
+  const prevPart = landed ? before[landed] : undefined;
+  const lastPick: LastPick | null =
+    repair || !landed
+      ? null
+      : {
+          belt,
+          part: offer.part,
+          slot: landed,
+          kind: prevPart === offer.part ? 'star' : prevPart ? 'replace' : 'new',
+          prev: prevPart ? { part: prevPart, star: beforeStar(landed) } : null,
+        };
+
   return {
     ...state,
     build: { ...state.build, loadout, stars },
     conveyors: state.conveyors.slice(1),
     picksTaken: state.picksTaken + (repair ? 0 : 1),
     repairSwapsLeft: repair ? state.repairSwapsLeft - 1 : state.repairSwapsLeft,
+    lastPick,
   };
+}
+
+/**
+ * Take this round's pick back before the launch: the socket gets back what it held (empty, the
+ * lower star, or the replaced part) and the belt returns to the rollers. Earlier rounds' parts
+ * cannot be taken off, only replaced; the repair bench keeps its own rules.
+ */
+export function uninstallThisRound(state: DraftState): DraftState | null {
+  const pick = state.lastPick;
+  if (!pick || state.phase !== 'build') return null;
+  if (state.build.loadout[pick.slot] !== pick.part) return null;
+  const loadout: Loadout = { ...state.build.loadout };
+  const stars: Partial<Record<SlotId, StarLevel>> = { ...state.build.stars };
+  if (pick.prev) {
+    loadout[pick.slot] = pick.prev.part;
+    stars[pick.slot] = pick.prev.star;
+  } else {
+    delete loadout[pick.slot];
+    delete stars[pick.slot];
+  }
+  return {
+    ...state,
+    build: { ...state.build, loadout, stars },
+    conveyors: [pick.belt, ...state.conveyors],
+    picksTaken: Math.max(0, state.picksTaken - 1),
+    lastPick: null,
+  };
+}
+
+/** Socket holding this round's pick (it can be taken off), or null. */
+export function undoableSlot(state: DraftState): SlotId | null {
+  const pick = state.lastPick;
+  if (!pick || state.phase !== 'build') return null;
+  return state.build.loadout[pick.slot] === pick.part ? pick.slot : null;
 }
 
 /** Move an installed part to another unlocked slot, swapping if one is there. Always free. */
@@ -468,7 +538,13 @@ export function movePart(state: DraftState, from: SlotId, to: SlotId): DraftStat
     loadout[from] = displaced;
     stars[from] = state.build.stars[to] ?? 1;
   }
-  return { ...state, build: { ...state.build, loadout, stars } };
+  // This round's pick follows its part; whatever it displaced stays where it was put back.
+  let lastPick = state.lastPick ?? null;
+  if (lastPick) {
+    if (lastPick.slot === from) lastPick = { ...lastPick, slot: to };
+    else if (lastPick.slot === to) lastPick = { ...lastPick, slot: from };
+  }
+  return { ...state, build: { ...state.build, loadout, stars }, lastPick };
 }
 
 /** Turn the overclock knob. Locked in round 1: the first launch is always 1.00x. */
@@ -502,8 +578,10 @@ export function chooseBounty(state: DraftState, mode: BountyMode): DraftState | 
  * one integrity cell and opens the repair bench, or ends the run when the
  * last cell goes.
  */
-export function resolveClash(state: DraftState, result: ClashResult, clashSeconds: number, seed = 0): DraftState {
-  if (state.phase !== 'build') return state;
+export function resolveClash(input: DraftState, result: ClashResult, clashSeconds: number, seed = 0): DraftState {
+  if (input.phase !== 'build') return input;
+  // A launch makes this round's pick final.
+  const state: DraftState = { ...input, lastPick: null };
   const round = state.round;
   const bounty = state.bounty === 'bounty' && roundPlan(round).bountyChoice;
   const won = result.winner === 'player';
