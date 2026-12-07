@@ -106,10 +106,15 @@ export const BRAWLER_CSS = `
 .pb-garage-card { cursor: pointer; text-align: left; font-family: inherit; color: inherit; }
 .pb-empty { border: 2px dashed #141416; border-radius: 8px; padding: 14px; font-size: 12px; font-weight: 700; line-height: 1.6; background: #fff; overflow-wrap: anywhere; }
 .pb-cert__photo--empty { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; font-weight: 800; color: #3a3d43; padding: 8px; }
+.pb-badge-card { flex-direction: row; align-items: center; gap: 10px; }
+.pb-badge-card__icon { width: 56px; height: 56px; flex: none; object-fit: contain; display: block; filter: drop-shadow(1.5px 1.5px 0 rgba(20, 20, 22, 0.35)); }
+.pb-badge-card__body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .pb-badge-card--on { background: #fff6c8; border-color: #b88700; }
 .pb-badge-card--off { background: #e6e6e2; color: #43454b; }
+.pb-badge-card--off .pb-badge-card__icon { filter: grayscale(1) opacity(0.45); }
 .pb-toasts { position: fixed; bottom: 8px; left: 8px; right: 8px; z-index: 120; display: flex; flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; pointer-events: none; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
-.pb-toast { pointer-events: none; display: inline-flex; flex-direction: row; align-items: baseline; gap: 6px; background: rgba(30, 31, 34, 0.94); color: #ededeb; border: 2px solid #ffd000; border-radius: 999px; padding: 3px 10px; box-shadow: 2px 2px 0 #141416; font-weight: 800; font-size: 11px; overflow-wrap: anywhere; }
+.pb-toast { pointer-events: none; display: inline-flex; flex-direction: row; align-items: center; gap: 6px; background: rgba(30, 31, 34, 0.94); color: #ededeb; border: 2px solid #ffd000; border-radius: 999px; padding: 3px 10px 3px 6px; box-shadow: 2px 2px 0 #141416; font-weight: 800; font-size: 11px; overflow-wrap: anywhere; }
+.pb-toast__icon { width: 24px; height: 24px; flex: none; object-fit: contain; display: block; }
 .pb-toast__tag { color: #ffd000; font-size: 11px; letter-spacing: 0.04em; }
 .pb-toast__name { font-size: 12px; font-weight: 900; }
 .pb-row { display: flex; flex-wrap: wrap; gap: 8px; }

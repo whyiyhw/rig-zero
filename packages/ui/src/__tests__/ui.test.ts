@@ -12,7 +12,7 @@ import { createCodexModal, DEFAULT_MANIFEST, renderCodexHtml } from '../codexMod
 import { fetchGhostFeed, GHOST_TIMEOUT_MS, seedGhostsForRound, submitGhost } from '../ghostClient';
 import { createLocaleStore } from '../locale';
 import { createGarageStore, ACHIEVEMENTS_STORAGE_KEY, CODEX_STORAGE_KEY, GARAGE_STORAGE_KEY } from '../garageStorage';
-import { createGarageModal, renderGarageHtml, renderToastsHtml, type GarageView } from '../garageModal';
+import { badgeIconUrl, createGarageModal, renderGarageHtml, renderToastsHtml, type GarageView } from '../garageModal';
 import { addToGarage, makeGarageEntry, recordBuildInCodex, EMPTY_CODEX, ACHIEVEMENT_IDS, type GarageEntry } from '@core/achievements';
 import { BRAWLER_CSS } from '../uiKit';
 
@@ -892,6 +892,18 @@ describe('garageModal', () => {
     expect(html).toContain('data-badge="anti_predict_master" data-state="locked"');
     expect(html).toContain(MESSAGES.en.garage.badgePreview);
     expect(html).toContain('1 / 9');
+    for (const id of ACHIEVEMENT_IDS) {
+      expect(html).toContain(`src="${badgeIconUrl(id)}"`);
+    }
+    expect(BRAWLER_CSS).toMatch(/\.pb-badge-card--off \.pb-badge-card__icon \{[^}]*grayscale\(1\)/);
+  });
+
+  it('every QC badge sticker asset exists in public/badges', () => {
+    const badges = import.meta.glob<string>('../../../../public/badges/*.webp', { query: '?url', import: 'default', eager: true });
+    const names = new Set(Object.keys(badges).map((p) => p.split('/').pop()));
+    for (const id of ACHIEVEMENT_IDS) {
+      expect(names.has(`${id}.webp`), `missing ${id}.webp`).toBe(true);
+    }
   });
 
   it('empty garage explains itself; close and backdrop both close', () => {
@@ -919,7 +931,9 @@ describe('garageModal', () => {
       expect(t.innerHTML).toBe('');
       expect(BRAWLER_CSS).toMatch(/\.pb-toasts \{[^}]*pointer-events: none/);
       expect(BRAWLER_CSS).toMatch(/\.pb-toast \{[^}]*pointer-events: none/);
-      expect(renderToastsHtml(['flawless_factory'], 'zh')).toContain('pb-toast');
+      const toastHtml = renderToastsHtml(['flawless_factory'], 'zh');
+      expect(toastHtml).toContain('pb-toast');
+      expect(toastHtml).toContain(`src="${badgeIconUrl('flawless_factory')}"`);
     } finally {
       vi.useRealTimers();
     }
