@@ -930,8 +930,8 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       const pct = (v: number): number => Math.max(0, Math.min(100, Math.round(v * 100)));
       put(
         vs,
-        `<div class="pb-vs__side"><span class="pb-vs__name">${esc(M.info.you)} · ${esc(status.playerName)}</span><span class="pb-vs__bar" role="img" aria-label="HP ${pct(status.player)}%"><i style="width:${pct(status.player)}%"></i></span></div>` +
-          `<div class="pb-vs__side pb-vs__side--foe"><span class="pb-vs__name">${esc(status.enemyName)}</span><span class="pb-vs__bar pb-vs__bar--foe" role="img" aria-label="HP ${pct(status.enemy)}%"><i style="width:${pct(status.enemy)}%"></i></span></div>`,
+        `<div class="pb-vs__side"><span class="pb-vs__name">${esc(M.info.you)} · ${esc(status.playerName)}</span><span class="pb-vs__bar" role="img" aria-label="${esc(M.info.hp)} ${pct(status.player)}%"><i style="width:${pct(status.player)}%"></i></span></div>` +
+          `<div class="pb-vs__side pb-vs__side--foe"><span class="pb-vs__name">${esc(status.enemyName)}</span><span class="pb-vs__bar pb-vs__bar--foe" role="img" aria-label="${esc(M.info.hp)} ${pct(status.enemy)}%"><i style="width:${pct(status.enemy)}%"></i></span></div>`,
       );
     },
     pushEvent(text) {

@@ -30,13 +30,6 @@ const SEED_GHOST_ROWS: readonly SeedGhostRow[] = [
   ['@OIL_CAN_SAM', 3, 'standard', [['back', 'firework'], ['front', 'oil_sprayer'], ['top', 'duck_head']], [], 1],
   ['@WELD_HOG', 3, 'standard', [['back', 'rocket'], ['front', 'anvil'], ['top', 'duck_head']], [], 1],
   ['@QUACKEN', 3, 'standard', [['back', 'firework'], ['top', 'duck_head'], ['core', 'bomb']], [], 1],
-  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue-to-yellow band.
-  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue-to-yellow band.
-  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
-  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
-  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
-  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
-  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
   // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
   ['@MAG_BARON', 4, 'standard', [['back', 'rocket'], ['core', 'magnet'], ['front', 'spring']], [], 1],
   ['@WEDGE_WEDNESDAY', 4, 'standard', [['back', 'firework'], ['front', 'wedge'], ['top', 'duck_head']], [], 1],
