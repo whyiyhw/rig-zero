@@ -158,8 +158,8 @@ export interface BuildView {
   readonly offerSlots?: Readonly<Record<string, Readonly<Record<SlotId, SlotDropKind | null>>>>;
   /** Where the previewed card will go (the socket pulses in its kind colour). */
   readonly previewSlot?: SlotId | null;
-  /** Socket holding this round's pick, which may still be taken off (dragged off the machine). */
-  readonly undoSlot?: SlotId | null;
+  /** Sockets holding this round's picks, which may still be taken off (dragged off the machine). */
+  readonly undoSlots?: readonly SlotId[];
 }
 
 export type SlotDropKind = 'new' | 'star' | 'replace';
@@ -216,8 +216,8 @@ export interface SceneCallbacks {
   onDragHover?(hover: { readonly slot: SlotId; readonly x: number; readonly y: number; readonly uid: string | null; readonly from: SlotId | null } | null): void;
   /** A drag started (card from the belt, or an installed part) or ended (null): the HUD labels the sockets. */
   onDragState?(drag: { readonly uid: string | null; readonly from: SlotId | null } | null): void;
-  /** This round's pick was dragged off the machine: take it back to the belt. */
-  onUninstall?(): void;
+  /** This round's pick on `slot` was dragged off the machine: take it back to its belt. */
+  onUninstall?(slot: SlotId): void;
   /** An earlier round's part was dragged off the machine: it can only be replaced. */
   onRemoveDenied?(slot: SlotId): void;
   onOverclockChange(next: number): void;

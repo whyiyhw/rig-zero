@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  undoableSlots,
   createDraft,
   installOffer,
   movePart,
@@ -45,7 +46,7 @@ describe("this round's pick can be taken off before the launch", () => {
     const other = st.conveyors[0].find((o) => o.part !== oldPart)!;
     const next: DraftState = { ...st, build: { ...st.build, stars: { ...st.build.stars, [slot]: 2 } } };
     const replaced = installOffer(next, other.uid, slot)!;
-    expect(replaced.lastPick?.kind).toBe('replace');
+    expect(replaced.roundPicks?.at(-1)?.kind).toBe('replace');
     expect(undoableSlot(st)).toBeNull(); // the round-1 part itself can only be replaced
     const back = uninstallThisRound(replaced)!;
     expect(back.build.loadout[slot]).toBe(oldPart);
@@ -66,7 +67,7 @@ describe("this round's pick can be taken off before the launch", () => {
     const st = createDraft(42);
     const after = installOffer(st, st.conveyors[0][0].uid, null)!;
     const resolved = resolveClash(after, win, 3);
-    expect(resolved.lastPick ?? null).toBeNull();
+    expect(resolved.roundPicks ?? []).toEqual([]);
     expect(uninstallThisRound(resolved)).toBeNull();
   });
 });
@@ -86,7 +87,7 @@ describe('slot options and explicit-slot preview', () => {
     const offer = st.conveyors[0][0];
     const after = installOffer(st, offer.uid, null)!;
     const slot = undoableSlot(after)!;
-    const again: DraftState = { ...after, conveyors: [[offer]], lastPick: null };
+    const again: DraftState = { ...after, conveyors: [[offer]], roundPicks: [] };
     expect(slotOptions(again, offer.part)[slot]).toBe('star');
     expect(previewInstall(again, offer.uid, slot)?.toStar).toBe(2);
     const lv3: DraftState = { ...again, build: { ...again.build, stars: { ...again.build.stars, [slot]: 3 } } };
@@ -102,5 +103,38 @@ describe('slot options and explicit-slot preview', () => {
       expect(p?.slot).toBe(s);
       expect(p?.kind).toBe('new');
     }
+  });
+});
+
+describe('a bounty round has two belts: both picks can come off', () => {
+  const twoBelts = (): DraftState => {
+    const st = round2();
+    const belt2 = st.conveyors[0].map((o) => ({ ...o, uid: `${o.uid}-b` }));
+    return { ...st, conveyors: [st.conveyors[0], belt2] };
+  };
+  it('the first pick stays undoable after the second', () => {
+    const st = twoBelts();
+    const free = st.unlockedSlots.filter((s) => !st.build.loadout[s]);
+    const a = installOffer(st, st.conveyors[0][0].uid, free[0])!;
+    const b = installOffer(a, a.conveyors[0][1].uid, free[1])!;
+    expect(undoableSlots(b).sort()).toEqual([free[0], free[1]].sort());
+    const offFirst = uninstallThisRound(b, free[0])!;
+    expect(offFirst.build.loadout[free[0]]).toBeUndefined();
+    expect(offFirst.build.loadout[free[1]]).toBe(a.conveyors[0][1].part);
+    expect(offFirst.conveyors[0]).toEqual(st.conveyors[0]);
+    expect(undoableSlots(offFirst)).toEqual([free[1]]);
+  });
+  it('two picks on one socket come off latest first', () => {
+    const st = twoBelts();
+    const free = st.unlockedSlots.find((s) => !st.build.loadout[s])!;
+    const a = installOffer(st, st.conveyors[0][0].uid, free)!;
+    const other = a.conveyors[0].find((o) => o.part !== st.conveyors[0][0].part)!;
+    const b = installOffer(a, other.uid, free)!; // replaces the first pick
+    expect(undoableSlots(b)).toEqual([free]);
+    const back1 = uninstallThisRound(b, free)!;
+    expect(back1.build.loadout[free]).toBe(st.conveyors[0][0].part);
+    const back2 = uninstallThisRound(back1, free)!;
+    expect(back2.build.loadout[free]).toBeUndefined();
+    expect(back2.conveyors.length).toBe(2);
   });
 });

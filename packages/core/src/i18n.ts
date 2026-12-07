@@ -110,6 +110,8 @@ export interface ClashMessages {
     readonly pickFirst: string;
     readonly backToPrep: string;
     readonly menu: string;
+    /** Prep page on a phone held sideways: the game is played upright. */
+    readonly holdUpright: string;
     readonly installed: string;
     readonly offered: string;
     readonly battle: string;
@@ -395,6 +397,7 @@ const ZH_MESSAGES: ClashMessages = {
       battle: '对战',
       prep: '备战',
       menu: '菜单',
+      holdUpright: '竖起手机继续备战',
       backToPrep: '回到备战',
       resultWin: '本轮通过',
       resultLoss: '本轮失利',
@@ -421,13 +424,13 @@ const ZH_MESSAGES: ClashMessages = {
       predicted: '预测 {from} → {to} J',
       recommended: '推荐',
       tapAgain: '再点一次或按「安装」确认',
-      goNew: '装到 {slot}',
-      goStar: '升星 {slot} ★{to}',
-      goReplace: '替换 {slot}',
+      goNew: '装到{slot}',
+      goStar: '升星{slot} ★{to}',
+      goReplace: '替换{slot}',
       goAndFight: '装到{slot}并开战',
-      chipNew: '装入',
-      chipStar: '升星',
-      chipReplace: '替换',
+      chipNew: '装入·{slot}',
+      chipStar: '升星·{slot}',
+      chipReplace: '替换·{slot}',
       tapSlot: '点车上亮起的槽，可改装到那里',
       uninstall: '卸下',
       uninstalled: '已卸下，可重新选',
@@ -894,6 +897,7 @@ const EN_MESSAGES: ClashMessages = {
       battle: 'Battle',
       prep: 'Prep',
       menu: 'Menu',
+      holdUpright: 'Hold your phone upright to keep building',
       backToPrep: 'Back to prep',
       resultWin: 'Round cleared',
       resultLoss: 'Round lost',
@@ -924,9 +928,9 @@ const EN_MESSAGES: ClashMessages = {
       goStar: 'Star up {slot} ★{to}',
       goReplace: 'Replace {slot}',
       goAndFight: 'Install to {slot} & fight',
-      chipNew: 'Install',
-      chipStar: 'Star up',
-      chipReplace: 'Replace',
+      chipNew: 'Install·{slot}',
+      chipStar: 'Star·{slot}',
+      chipReplace: 'Replace·{slot}',
       tapSlot: 'Tap a lit socket on the machine to put it there',
       uninstall: 'Take off',
       uninstalled: 'Taken off - pick again',

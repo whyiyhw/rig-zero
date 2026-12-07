@@ -16,7 +16,7 @@ import {
   encodeVsCode,
   installOffer,
   uninstallThisRound,
-  undoableSlot,
+  undoableSlots,
   slotOptions,
   SLOT_IDS,
   isLegalBuildForRound,
@@ -344,7 +344,7 @@ function bootstrap(): void {
       recommendUid: briefingOf(d)?.uid ?? null,
       offerSlots: Object.fromEntries(belt.map((o) => [o.uid, slotOptions(d, o.part)])),
       previewSlot: previewUid ? previewSlot : null,
-      undoSlot: uiPhase === 'build' && !launchedThisRound ? undoableSlot(d) : null,
+      undoSlots: uiPhase === 'build' && !launchedThisRound ? undoableSlots(d) : [],
     };
   };
 
@@ -729,12 +729,12 @@ function bootstrap(): void {
     refresh();
   };
 
-  const mountedUndoable = (slot: SlotId): boolean => uiPhase === 'build' && !launchedThisRound && undoableSlot(draft) === slot;
+  const mountedUndoable = (slot: SlotId): boolean => uiPhase === 'build' && !launchedThisRound && undoableSlots(draft).includes(slot);
 
   /** This round's pick comes off the machine and its belt is back on the rollers. */
-  const takeOffPick = (): void => {
+  const takeOffPick = (slot?: SlotId): void => {
     if (uiPhase !== 'build' || launchedThisRound) return;
-    const next = uninstallThisRound(draft);
+    const next = uninstallThisRound(draft, slot);
     if (!next) return;
     previewUid = null;
     previewSlot = null;
@@ -778,7 +778,7 @@ function bootstrap(): void {
           if (offer) hud.showPartInfo(offer.part, 1);
         } else {
           const id = draft.build.loadout[target.slot];
-          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot) });
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot), slot: target.slot });
         }
       },
       onInspect(target) {
@@ -787,16 +787,22 @@ function bootstrap(): void {
           previewOrConfirm(target.uid);
         } else {
           const id = draft.build.loadout[target.slot];
-          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot) });
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot), slot: target.slot });
         }
       },
       onDragState(d) {
         dragging = d;
-        if (d) hud.hidePartInfo();
+        if (d) {
+          hud.hidePartInfo();
+          // a new drag means the last notice ("taken off") has been read
+          notice = null;
+          if (noticeTimer) clearTimeout(noticeTimer);
+          noticeTimer = null;
+        }
         render();
       },
-      onUninstall() {
-        takeOffPick();
+      onUninstall(slot) {
+        takeOffPick(slot);
       },
       onRemoveDenied() {
         if (uiPhase !== 'build' && uiPhase !== 'repair') return;
@@ -985,8 +991,8 @@ function bootstrap(): void {
         previewSlot = null;
         refresh();
       },
-      onUninstall() {
-        takeOffPick();
+      onUninstall(slot) {
+        takeOffPick(slot ?? undefined);
       },
       onToggleMute() {
         // The tap itself is the user gesture, so unlocking here never breaks the first-gesture rule.

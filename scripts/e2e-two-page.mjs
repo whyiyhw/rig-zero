@@ -1,6 +1,6 @@
 /**
  * Two-page flow e2e (prep page <-> battle page) with REAL pointer gestures.
- *   desktop 1280x800: page.mouse   |   phones 390x844 / 360x740: CDP touch events
+ *   desktop 1280x800: page.mouse   |   phones 390x844 / 360x740: CDP touch events   |   844x390: turned mid-battle
  * The game is played upright: nothing is ever rotated. Only reads `window.__RIG0_TEST__`
  * (getStatus / getScreenPoints / getView ...); never calls core.
  * Usage: node scripts/e2e-two-page.mjs [outDir]    (starts its own vite dev server)
@@ -137,7 +137,14 @@ async function run(label, viewport, touch) {
     const res = await box('.pb-result');
     const clear = !res || res.left >= f.car.r - tol || res.top >= f.car.b - tol;
     check(`${label}: ${tag} knocked-about machine whole inside the free area`, inside(f.box) && inside(f.car) && clear, JSON.stringify({ vis, car: f.car }).replace(/(\.\d)\d+/g, '$1'));
-    check(`${label}: ${tag} machine >= 25% of the free height, or >= 70% of the width (portrait)`, share >= 0.25 || wide >= 0.7, `h ${Math.round(share * 100)}% w ${Math.round(wide * 100)}%`);
+    const portrait = viewport.height > viewport.width;
+    if (portrait) {
+      // Portrait cannot reach 25% height: the machine is ~3x wider than tall and already spans the
+      // width. The size check there is the width share (reported, not hidden).
+      check(`${label}: ${tag} [portrait] machine spans >= 70% of the free width (height share ${Math.round(share * 100)}%)`, wide >= 0.7, `w ${Math.round(wide * 100)}%`);
+    } else {
+      check(`${label}: ${tag} machine >= 25% of the free height`, share >= 0.25, `h ${Math.round(share * 100)}%`);
+    }
     const why = await page.locator('.pb-result__why').innerText().catch(() => '');
     check(`${label}: ${tag} result panel names who got knocked about and why`, why.trim().length > 0, why);
   }
@@ -205,13 +212,15 @@ async function run(label, viewport, touch) {
   await sleep(200);
   const langItems = await page.locator('.pb-lang__item').allInnerTexts();
   check(`${label}: language list shows each language by its own name`, langItems.length >= 2 && /中文/.test(langItems[0]) && /English/.test(langItems[1]));
+  check(`${label}: current language is ticked`, (await page.locator('.pb-lang__item.is-on').count()) === 1 && /中文/.test(await page.locator('.pb-lang__item.is-on').innerText()));
   await shot('11-lang-open');
   await page.locator('.pb-lang__item[data-arg="en"]').click();
   await sleep(300);
-  check(`${label}: English is live, sound button label follows`, (await page.locator('.pb-lang__code').innerText()) === 'EN' && /mute/i.test(await page.locator('.pb-util-row [data-act="mute"]').getAttribute('aria-label')));
+  check(`${label}: English is live, sound button label follows`, (await page.locator('.pb-lang__code').innerText()) === 'EN' && /mute/i.test(await page.locator('.pb-util-row [data-act="mute"]').getAttribute('aria-label')) && /Pick|Start/i.test(await page.locator('.pb-bar__go').innerText()));
   await page.locator('.pb-lang').click();
   await page.locator('.pb-lang__item[data-arg="zh"]').click();
   await sleep(300);
+  check(`${label}: back to Chinese`, (await page.locator('.pb-lang__code').innerText()) === '中');
 
   // ---- prep page layout ----
   async function layoutChecks(tag) {
@@ -229,6 +238,24 @@ async function run(label, viewport, touch) {
       return { stageTop: top ? top.bottom : 0, stageBottom, topH: top ? top.h : 0, stripOverflow: strip ? strip.sh - strip.ch : 0, vh: innerHeight };
     });
     const stageH = m.stageBottom - m.stageTop;
+    const ov = await page.evaluate(() => {
+      const sels = ['.pb-hud-stack', '.pb-chips', '.pb-oc', '.pb-strip', '.pb-bar'];
+      const rs = sels
+        .map((q) => [q, document.querySelector(q)])
+        .filter(([, el]) => el && getComputedStyle(el).display !== 'none')
+        .map(([q, el]) => [q, el.getBoundingClientRect()]);
+      const hits = [];
+      for (let i = 0; i < rs.length; i++)
+        for (let j = i + 1; j < rs.length; j++) {
+          const [qa, a] = rs[i];
+          const [qb, b] = rs[j];
+          const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (ix > 1 && iy > 1) hits.push(`${qa}x${qb}`);
+        }
+      return hits;
+    });
+    check(`${label}: ${tag} prep rows do not overlap`, ov.length === 0, ov.join(' '));
     check(`${label}: ${tag} top bar one row <=48px`, m.topH <= 48.5, String(m.topH));
     check(`${label}: ${tag} 3D stage >=40% of viewport`, stageH / m.vh >= 0.4, `${Math.round((stageH / m.vh) * 100)}%`);
     check(`${label}: ${tag} info strip needs no scrolling`, m.stripOverflow <= 1, String(m.stripOverflow));
@@ -240,9 +267,18 @@ async function run(label, viewport, touch) {
   let s = await st();
   let p = await pts();
   const uid = s.conveyor[0].uid;
+  const say = () => page.locator('.pb-strip__say').getAttribute('data-guide').catch(() => null);
+  check(`${label}: guide step 1 = card`, (await say()) === 'card');
+  check(`${label}: main button greyed until a part is picked`, (await page.locator('.pb-bar__go--locked').count()) === 1);
   await press(p.parts[uid]);
   check(`${label}: first tap previews, does not install`, (await page.locator('.pb-strip__row2 .pb-schip').count()) === 4 && !(await st()).build.loadout.back);
-  check(`${label}: preview button names the target socket`, /装到 尾舱/.test(await page.locator('.pb-strip__go').innerText()));
+  check(`${label}: guide step 2 = socket (only the tail ring lit)`, (await page.locator('.pb-slotchip').count()) === 1 && (await page.locator('.pb-slotchip[data-slot="back"]').count()) === 1);
+  {
+    const strip = await page.locator('.pb-strip').innerText();
+    check(`${label}: strip shows weight, durability, thrust`, /kg/.test(strip) && /耐久/.test(strip) && /155/.test(strip), strip.replace(/\n/g, ' | ').slice(0, 100));
+  }
+  check(`${label}: preview button names the target socket`, /装到尾舱/.test(await page.locator('.pb-strip__go').innerText()));
+  check(`${label}: socket label names the socket`, /装入·尾舱/.test(await page.locator('.pb-slotchip.is-target').innerText()));
   check(`${label}: main button names the target too`, /装到尾舱并开战/.test(await page.locator('.pb-bar__go').innerText()));
   check(`${label}: preview lights the target socket (labelled)`, (await page.locator('.pb-slotchip.is-target[data-slot="back"]').count()) === 1);
   await layoutChecks('R1-selected');
@@ -269,11 +305,19 @@ async function run(label, viewport, touch) {
   // (3) ring centre, with the sockets labelled mid-drag
   p = await pts();
   await dropCardAt(uid, p.slots.back, async () => {
+    check(`${label}: mid-drag: the "taken off" notice is gone`, !/已卸下/.test(await page.locator('.pb-strip').innerText().catch(() => '')));
     check(`${label}: mid-drag: sockets labelled, the hovered one says what a release does`, (await page.locator('.pb-slotchip').count()) >= 1 && /装入 ⟶ 尾舱/.test(await page.locator('.pb-slottag').innerText().catch(() => '')), await page.locator('.pb-slottag').innerText().catch(() => ''));
     await shot('12-drag-hover');
   });
   check(`${label}: drop on the ring centre installs`, (await st()).build.loadout.back === 'rocket');
+  check(`${label}: guide step 3 = lever`, (await say()) === 'lever');
   await sleep(1800);
+  {
+    const pred = await page.locator('.pb-pred__chip').innerText();
+    check(`${label}: predicted impact chip beside the car`, /J/.test(pred) && /\d/.test(pred), pred.replace(/\n/g, ' '));
+    const sb = await box('.pb-bar__go');
+    check(`${label}: start button in thumb zone (bottom, >=44px)`, sb.height >= 44 && sb.y + sb.height > viewport.height - 100, JSON.stringify(sb));
+  }
 
   // ---- to the battle page: a short fade, no rotation ----
   await page.locator('.pb-bar__go').click({ noWaitAfter: true }).catch(async () => tapDom('.pb-bar__go'));
@@ -292,6 +336,10 @@ async function run(label, viewport, touch) {
   await sleep(1300);
   await shot('03-result-r1');
   await settleChecks('R1');
+  {
+    const banner = await page.locator('.pb-result__text').innerText();
+    check(`${label}: round banner has the real round number (no {n})`, !/[{}]/.test(banner) && /1/.test(banner), banner);
+  }
   await tapDom('[data-act="returnPrep"]');
   check(`${label}: back to prep`, await waitFor(async () => (await view()) === 'prep' && (await st()).round === 2, 5000));
   check(`${label}: last round's combo layer is cleared`, (await page.locator('.pb-ticker__combo').textContent()) === '' && (await page.locator('.pb-ticker__joules').textContent()) === '');
@@ -304,6 +352,10 @@ async function run(label, viewport, touch) {
   await topbarChecks('R2 prep (with opponent)');
   await shot('04-prep-r2');
   check(`${label}: R2 briefing names one threat and one recommendation`, (await page.locator('.pb-strip__say[data-brief] .pb-strip__rec').count()) === 1);
+  await press(p.parts[s.conveyor[0].uid], 700);
+  check(`${label}: long-press on a belt card previews (and does not install)`, (await page.locator('.pb-strip__row2 .pb-schip').count()) === 4 && Object.keys((await st()).build.loadout).length === 1);
+  await tapDom('[data-act="closePreview"]');
+  check(`${label}: preview closes -> briefing returns`, (await page.locator('.pb-strip__say[data-brief]').count()) === 1);
   await tapDom('[data-act="opponent"]');
   check(`${label}: opponent preview lists parts with stats`, (await page.locator('.pb-foe-part .pb-stat').count()) >= 4);
   await shot('06-opponent');
@@ -327,7 +379,12 @@ async function run(label, viewport, touch) {
   check(`${label}: card hit areas >=44px apart`, xs[1] - xs[0] >= 44 && xs[2] - xs[1] >= 44, JSON.stringify(xs));
   const pick = uids[0];
   const part = s.conveyor[0].part;
+  const nameOf = async () => (await page.locator('.pb-strip__name').innerText().catch(() => '')).trim();
+  await press(p.parts[uids[2]]);
+  const n2 = await nameOf();
   await press(p.parts[pick]);
+  const n0 = await nameOf();
+  check(`${label}: tapping another card switches the preview`, n0 !== '' && n2 !== '' && n0 !== n2, `${n2} -> ${n0}`);
   const chips = await page.locator('.pb-slotchip').evaluateAll((els) => els.map((e) => ({ slot: e.dataset.slot, kind: e.dataset.kind, target: e.classList.contains('is-target') })));
   check(`${label}: preview labels every socket that can take it, one is the target`, chips.length >= 2 && chips.filter((c) => c.target).length === 1, JSON.stringify(chips));
   await layoutChecks('R2-selected');
@@ -340,17 +397,24 @@ async function run(label, viewport, touch) {
   p = await pts();
   await press(p.slots[other.slot]);
   check(`${label}: this round's pick offers a take-off button`, (await page.locator('[data-act="uninstall"]').count()) === 1);
+  {
+    const slotNames = { front: '前械', top: '顶舱', core: '核心', back: '尾舱', ext_front: '前扩展架', ext_rear: '后扩展架' };
+    const tail = await page.locator('.pb-strip__slot').innerText();
+    check(`${label}: info strip names the socket the part actually sits in`, tail.trim() === slotNames[other.slot], `${other.slot} -> ${tail}`);
+  }
   await shot('15-take-off-button');
   await tapDom('[data-act="uninstall"]');
   s = await st();
   check(`${label}: take-off button puts the belt back`, !s.build.loadout[other.slot] && s.conveyor.length === 3);
-  // second tap on the same card installs it where the preview showed
+  // second tap on the same card installs it where the preview showed (after the belt rolls back in)
+  await sleep(900);
   p = await pts();
   await press(p.parts[pick]);
-  const target = await page.locator('.pb-slotchip.is-target').getAttribute('data-slot');
+  const target = await page.locator('.pb-slotchip.is-target').getAttribute('data-slot', { timeout: 3000 }).catch(() => null);
+  check(`${label}: re-preview after a take-off lights a target`, target !== null);
   await press(p.parts[pick]);
   s = await st();
-  check(`${label}: second tap installs exactly at the shown target`, s.build.loadout[target] === part || ((s.build.stars[target] ?? 1) > 1), `${target} ${JSON.stringify(s.build.loadout)}`);
+  check(`${label}: second tap installs exactly at the shown target`, s.build.loadout[target] === part && Object.keys(s.build.loadout).length === 2, `${target} ${JSON.stringify(s.build.loadout)}`);
   await sleep(300);
   await tapDom('.pb-bar__go');
   await waitFor(async () => (await view()) === 'battle', 5000);
@@ -365,15 +429,87 @@ async function run(label, viewport, touch) {
   await waitFor(async () => (await view()) === 'prep');
   await sleep(200);
   await shot('16-prep-r3');
+  await tapDom('[data-act="menu"]');
+  await tapDom('[data-act="codex"]');
+  await sleep(300);
+  await shot('10-codex');
+  check(`${label}: codex modal opens`, await page.evaluate(() => window.__RIG0_TEST__.isModalOpen()));
+  await page.keyboard.press('Escape').catch(() => {});
   check(`${label}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   check(`${label}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
+}
+
+/**
+ * A phone turned on its side mid-battle (844x390, nothing rotated by the app): the battle plays on in
+ * the short-landscape layout with the result panel docked right, clear of the machine; back on the
+ * prep page a cover asks for the phone upright, and goes away when it is.
+ */
+async function runSideways() {
+  const label = 'l844';
+  if (ONLY.length && !ONLY.includes(label)) return;
+  const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+  const view = () => page.evaluate(() => window.__RIG0_TEST__.getView());
+  const tap = async (x, y) => {
+    await page.touchscreen.tap(x, y);
+    await sleep(300);
+  };
+  const tapSel = async (sel) => {
+    const b = await page.locator(sel).first().boundingBox();
+    await tap(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  const s = await st();
+  const p = await pts();
+  await tap(p.parts[s.conveyor[0].uid].x, p.parts[s.conveyor[0].uid].y);
+  await tapSel('.pb-strip__go');
+  await sleep(1800);
+  await tapSel('.pb-bar__go');
+  await page.setViewportSize({ width: 844, height: 390 });
+  check(`${label}: battle carries on after turning the phone sideways`, await waitForFn(async () => (await view()) === 'battle', 5000));
+  check(`${label}: still nothing rotated`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
+  check(`${label}: battle ends -> result panel`, await waitForFn(async () => (await st()).phase === 'roundEnd', 20000));
+  await sleep(1300);
+  await page.screenshot({ path: `${OUT}/${label}-03-result-r1.png` });
+  const f = await page.evaluate(() => window.__RIG0_TEST__.getSettleFocus());
+  const res = await page.evaluate(() => { const r = document.querySelector('.pb-result').getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; });
+  check(`${label}: result panel docks to the right`, res.l > 844 / 3 && res.t <= 60, JSON.stringify(res));
+  const clear = f && (res.l >= f.car.r - 4 || res.t >= f.car.b - 4);
+  check(`${label}: result panel does not cover the machine`, !!clear, JSON.stringify(f && f.car));
+  const share = f ? (f.car.b - f.car.t) / Math.max(1, f.height - f.insets.top - f.insets.bottom) : 0;
+  check(`${label}: machine >= 25% of the free height`, share >= 0.25, `${Math.round(share * 100)}%`);
+  await tapSel('[data-act="returnPrep"]');
+  await sleep(600);
+  check(`${label}: prep page on a sideways phone asks for upright`, await page.evaluate(() => getComputedStyle(document.querySelector('.pb-upright')).display === 'flex'));
+  await page.screenshot({ path: `${OUT}/${label}-04-prep-upright-cover.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(600);
+  check(`${label}: upright again -> cover gone, prep page usable`, await page.evaluate(() => getComputedStyle(document.querySelector('.pb-upright')).display === 'none'));
+  check(`${label}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+}
+async function waitForFn(fn, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await fn()) return true;
+    await sleep(120);
+  }
+  return false;
 }
 
 try {
   await run('desktop', { width: 1280, height: 800 }, false);
   await run('m390', { width: 390, height: 844 }, true);
   await run('m360', { width: 360, height: 740 }, true);
+  await runSideways();
 } catch (e) {
   console.log(`FAIL  e2e crashed: ${e && e.stack ? e.stack : e}`);
   failures++;

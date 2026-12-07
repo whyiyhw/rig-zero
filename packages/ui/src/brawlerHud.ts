@@ -6,7 +6,7 @@
  * only touches the DOM when its markup changed.
  */
 
-import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type PartId, type RoundStatus, type StarLevel, type StarMap, type SynergyId } from '@core/clashTypes';
+import { AI_INTENT_KEYS, CHASSIS_IDS, SLOT_IDS, type ChassisId, type Loadout, type PartId, type RoundStatus, type StarLevel, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, LOCALE_REGISTRY, localeEntry, type Locale } from '@core/i18n';
@@ -41,7 +41,7 @@ export interface BrawlerHudActions {
   /** The confirming "Install" button of the first-tap preview card. */
   onConfirmInstall?(uid: string): void;
   /** "Take off" on this round's pick (info strip of a mounted part). */
-  onUninstall?(): void;
+  onUninstall?(slot: SlotId | null): void;
   /** A conveyor chip was tapped: preview that card (a second tap installs). */
   onPreviewOffer?(uid: string): void;
   /** The preview card's close button (or tapping outside it). */
@@ -326,20 +326,21 @@ function partRows(
   locale: Locale,
   p: PreviewCardData | null,
   closeAct: string,
-  mounted: { readonly undoable: boolean } | null = null,
+  mounted: { readonly undoable: boolean; readonly slot: SlotId } | null = null,
 ): string {
   const M = MESSAGES[locale];
   const info = partInfoOf(part, star);
   // In a preview the confirm button already names the socket; the tail then only says what is pushed out.
+  // a mounted part names the socket it actually sits in; a belt card its usual one
   const tail = !p
-    ? `${esc(M.slot[info.slot])}`
+    ? `${esc(M.slot[mounted ? mounted.slot : info.slot])}`
     : p.kind === 'replace' && p.replaced
       ? `${esc(formatMessage(M.preview.replace, { name: M.parts[p.replaced].name }))}`
       : '';
   const action = p
     ? `<button class="pb-btn pb-strip__go" type="button" data-act="confirmInstall" data-uid="${esc(p.uid)}" data-slot="${p.slot}">${esc(goLabel(p, locale))}</button>`
     : mounted?.undoable
-      ? `<button class="pb-btn pb-strip__go pb-strip__go--off" type="button" data-act="uninstall">${esc(M.preview.uninstall)}</button>`
+      ? `<button class="pb-btn pb-strip__go pb-strip__go--off" type="button" data-act="uninstall" data-arg="${mounted.slot}">${esc(M.preview.uninstall)}</button>`
       : '';
   const row3 = p
     ? `${esc(M.preview.tapSlot)}`
@@ -367,7 +368,7 @@ function partRows(
 export function renderStrip(
   state: HudState,
   locale: Locale,
-  info: { part: PartId; star: StarLevel; mounted?: { readonly undoable: boolean } | null } | null,
+  info: { part: PartId; star: StarLevel; mounted?: { readonly undoable: boolean; readonly slot: SlotId } | null } | null,
 ): string {
   const x = state as HudState & HudViewExtras;
   const M = MESSAGES[locale];
@@ -414,7 +415,8 @@ export function renderSlotChips(state: HudState, locale: Locale): string {
   const M = MESSAGES[locale];
   return chips
     .map((c) => {
-      const text = c.kind === 'star' ? M.preview.chipStar : c.kind === 'replace' ? M.preview.chipReplace : M.preview.chipNew;
+      const tpl = c.kind === 'star' ? M.preview.chipStar : c.kind === 'replace' ? M.preview.chipReplace : M.preview.chipNew;
+      const text = formatMessage(tpl, { slot: M.slot[c.slot] });
       const cls = `pb-slotchip pb-slotchip--${c.kind}${c.target ? ' is-target' : ''}${c.hover ? ' is-hover' : ''}`;
       return `<span class="${cls}" data-slot="${c.slot}" data-kind="${c.kind}" style="left:${Math.round(c.x)}px;top:${Math.round(c.y + c.r + 4)}px">${esc(text)}</span>`;
     })
@@ -474,7 +476,7 @@ export interface BrawlerHud extends HudController {
   getLocale(): Locale;
   getView(): HudView;
   /** `mounted`: the part sits on the machine; `undoable` = this round's pick (offer "Take off"). */
-  showPartInfo(part: PartId, star?: StarLevel, mounted?: { readonly undoable: boolean }): void;
+  showPartInfo(part: PartId, star?: StarLevel, mounted?: { readonly undoable: boolean; readonly slot: SlotId }): void;
   /** Both machines' durability fractions for the battle page; null clears it. */
   setBattle(status: { playerName: string; enemyName: string; player: number; enemy: number } | null): void;
   /** One short key-event line on the battle page. */
@@ -553,11 +555,12 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const result = make('pb-result');
   const bar = make('pb-bar');
   const wipe = make('pb-wipe');
+  const upright = make('pb-upright');
   const langEl = make('pb-lang__sheet');
   let langOpen = false;
   let menuOpen = false;
   let view: HudView | null = null;
-  let info: { part: PartId; star: StarLevel; hover: boolean; mounted?: { readonly undoable: boolean } | null } | null = null;
+  let info: { part: PartId; star: StarLevel; hover: boolean; mounted?: { readonly undoable: boolean; readonly slot: SlotId } | null } | null = null;
   let detail: { part: PartId; star: StarLevel } | null = null;
   let predDelta: { from: number; to: number } | null = null;
   let lastPred: number | null = null;
@@ -675,6 +678,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     put(result, showResult ? renderResult(s, locale) : '');
     result.style.display = showResult ? 'flex' : 'none';
     result.className = `pb-result pb-result--${s.banner?.kind ?? 'clear'}`;
+    put(upright, `<span class="pb-upright__icon" aria-hidden="true"></span><span>${esc(M0.info.holdUpright)}</span>`);
     put(topCard, renderTopCard(s, locale));
     // The opponent button gives way first: if its name would be cut off (any language, any width), it
     // shows the icon only and the full name stays one tap away in the opponent sheet.
@@ -825,7 +829,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         break;
       case 'uninstall':
         info = null;
-        actions.onUninstall?.();
+        actions.onUninstall?.((SLOT_IDS as readonly string[]).includes(a.arg) ? (a.arg as SlotId) : null);
         paint();
         break;
       case 'closePreview':

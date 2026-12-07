@@ -150,7 +150,10 @@ export const BRAWLER_CSS = `
 @keyframes pb-wipe { 0% { opacity: 1; } 100% { opacity: 0; } }
 .pb-hud--battle .pb-menu, .pb-hud--battle .pb-strip, .pb-hud--battle .pb-oc, .pb-hud--battle .pb-chips, .pb-hud--battle .pb-pred, .pb-hud--battle .pb-bar { display: none !important; }
 .pb-hud--battle .pb-banner { top: 28%; }
-/* ---- phone on its side: result panel docks to the right ---- */
+/* ---- phone on its side: the battle plays on (result panel docks right); the prep page asks for upright ---- */
+.pb-upright { display: none; position: fixed; inset: 0; z-index: 125; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(30, 31, 34, 0.94); color: #ededeb; font-weight: 900; font-size: 17px; text-align: center; padding: 24px; }
+.pb-upright__icon { width: 34px; height: 56px; border: 4px solid #ffd000; border-radius: 8px; }
+@media (pointer: coarse) { [data-frame="landscape-short"] .pb-hud--prep .pb-upright { display: flex; } }
 [data-frame="landscape-short"] .pb-hud--battle .pb-result { left: auto; top: 48px; right: 0; bottom: 0; width: min(300px, 38%); justify-content: center; border-top: 0; border-left: 3px solid #141416; overflow-y: auto; }
 [data-frame="landscape-short"] .pb-hud--battle .pb-events { bottom: 12px; }
 [data-frame="landscape-short"] .pb-hud--battle .pb-vs { top: 52px; }

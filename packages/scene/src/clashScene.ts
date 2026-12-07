@@ -285,6 +285,8 @@ export function createClashScene(
     readonly ring: THREE.Mesh;
     readonly ringMat: THREE.MeshBasicMaterial;
     readonly cross: THREE.Group;
+    /** White pulsing halo around the previewed card's target socket. */
+    readonly halo: THREE.Mesh;
   }
   const sockets = new Map<SlotId, Socket>();
   const SOCKET_R = 0.26;
@@ -294,13 +296,20 @@ export function createClashScene(
   const socketGeo = new THREE.TorusGeometry(SOCKET_R, SOCKET_TUBE, 8, 36);
   const crossGeo = new THREE.BoxGeometry(0.3, 0.025, 0.02);
   const crossMat = new THREE.MeshBasicMaterial({ color: 0x555a63 });
+  const haloGeo = new THREE.TorusGeometry(SOCKET_R, 0.05, 8, 40);
+  const haloMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 });
   for (const slot of SLOT_IDS) {
     const ringMat = new THREE.MeshBasicMaterial({ color: PALETTE.calibYellow, toneMapped: false });
     const ring = new THREE.Mesh(socketGeo, ringMat);
+    // drawn after the machine: while a card is dragged or previewed nothing may hide a socket
+    ring.renderOrder = 20;
+    const halo = new THREE.Mesh(haloGeo, haloMat);
+    halo.renderOrder = 21;
+    halo.visible = false;
     const group = new THREE.Group();
     const [sx, sy] = SLOT_OFFSETS[slot];
     group.position.set(sx, sy, 0.42);
-    group.add(ring);
+    group.add(ring, halo);
     const cross = new THREE.Group();
     const a = new THREE.Mesh(crossGeo, crossMat);
     a.rotation.z = Math.PI / 4;
@@ -309,7 +318,9 @@ export function createClashScene(
     cross.add(a, b);
     group.add(cross);
     gantry.add(group);
-    sockets.set(slot, { group, ring, ringMat, cross });
+    a.renderOrder = 20;
+    b.renderOrder = 20;
+    sockets.set(slot, { group, ring, ringMat, cross, halo });
   }
 
   // spotlight dimmer sits behind the machine, in front of the backdrop
@@ -441,6 +452,23 @@ export function createClashScene(
   /** The machine the verdict is about (the player on a wall round). */
   const settleCar = (side: Side): CarView => (side === 'player' || enemy.root.visible ? carOf(side) : player);
   /** What should be seen around it: the rail it stood on or flew off, what is left of the wall. */
+  /** Both machines (a wall round: the player and the standing wall) as one world box, for the battle camera. */
+  function pairBox(): WorldBox {
+    const a = carBox(player);
+    let b: WorldBox | null = enemy.root.visible ? carBox(enemy) : null;
+    if (!b) {
+      for (const rec of blocks.values()) {
+        const o = rec.obj.position;
+        if (o.y < -0.2 || o.y > 3 || o.x < a.x0 || o.x > TRACK_END + 1) continue;
+        b = b
+          ? { x0: Math.min(b.x0, o.x - 0.3), x1: Math.max(b.x1, o.x + 0.3), y0: Math.min(b.y0, o.y - 0.25), y1: Math.max(b.y1, o.y + 0.42) }
+          : { x0: o.x - 0.3, x1: o.x + 0.3, y0: o.y - 0.25, y1: o.y + 0.42 };
+      }
+    }
+    if (!b) return a;
+    return { x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: Math.min(a.y0, b.y0, 0), y1: Math.max(a.y1, b.y1) };
+  }
+
   function settleContext(side: Side): WorldBox {
     const b = carBox(settleCar(side));
     let x0 = b.x0;
@@ -601,6 +629,19 @@ export function createClashScene(
     dimTarget = 0;
     run = { clash, acc: 0, doneFired: false };
     applySnapshot(clash.getSnapshot());
+    // The glide into the battle shot starts where the prep page left the player's machine: the
+    // camera first looks at it at its spawn point (same size, centred), then widens to the pair.
+    const sx = player.root.position.x;
+    const prepH = prepStageHeight();
+    const t = Math.tan((buildCam.fov * Math.PI) / 360);
+    // same pixels per metre as the prep stage, and the machine at the same height on screen
+    camNow.z = camNow.z * (H / Math.max(1, prepH));
+    const ppm = H / (2 * camNow.z * t);
+    const dy = (H / 2 - prepH / 2) / ppm;
+    camNow.lookY -= dy;
+    camNow.y -= dy;
+    camNow.x = sx;
+    camNow.lookX = sx;
   }
 
   function applySnapshot(s: ClashSnapshot): void {
@@ -1259,9 +1300,9 @@ export function createClashScene(
         flashSlots();
       } else if (!insideZone(at, machineZone(slots, build.unlockedSlots, r * 2 + 16))) {
         // Released off the machine: this round's pick comes off; an earlier part only says why not.
-        if (build.undoSlot === d.from) {
+        if (build.undoSlots?.includes(d.from)) {
           audio('offer');
-          callbacks.onUninstall?.();
+          callbacks.onUninstall?.(d.from);
         } else {
           audio('locked');
           callbacks.onRemoveDenied?.(d.from);
@@ -1360,11 +1401,13 @@ export function createClashScene(
         // the wall) sits whole between the top bar and the result panel.
         f = computeSettleFraming(W, H, battleInsets, settleContext(settleSide), carBox(settleCar(settleSide)));
       } else {
-        f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT, 0, 0, battleInsets);
+        f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT, 0, 0, battleInsets, pairBox());
       }
     }
     contactT += ((contacted ? 1 : 0) - contactT) * (1 - Math.exp(-dt * 2.5));
-    const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * 5);
+    // Pulling out (the pair spreads after a hit) must be quick or a machine slips past an edge;
+    // closing in stays gentle.
+    const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * (f.z > camNow.z + 0.01 ? 14 : 5));
     camNow.x += (f.x - camNow.x) * k;
     camNow.y += (f.y - camNow.y) * k;
     camNow.z += (f.z - camNow.z) * k;
@@ -1394,14 +1437,22 @@ export function createClashScene(
     const liveUid = drag && drag.kind === 'part' && drag.moved ? drag.uid : (build?.previewUid ?? null);
     const opts = optionsFor(liveUid);
     const target = !drag ? (build?.previewSlot ?? null) : null;
+    // Rings sit on top of the machine while they are the thing to aim at.
+    crossMat.depthTest = !opts;
     for (const [slot, s] of sockets) {
       s.group.visible = mode === 'build' && (!guide || ((guide === 'slot' || !!opts) && slot === 'back'));
+      s.ringMat.depthTest = !opts;
+      s.halo.visible = false;
       if (opts) {
         const kind = guide && slot !== 'back' ? null : opts[slot];
         let color = kind === 'star' ? 0xffd000 : kind === 'replace' ? 0xff7a1a : kind === 'new' ? 0x2fd27a : 0x4a4e56;
         // Options stay small so neighbouring rings never overlap; the target pulses, the hovered one swells.
         let scale = kind ? RING_REST + pulse * 0.05 : 0.6;
-        if (kind && target === slot) scale = 1.0 + pulse * 0.12;
+        if (kind && target === slot) {
+          scale = 1.0 + pulse * 0.1;
+          s.halo.visible = true;
+          s.halo.scale.setScalar(scale * (1.16 + pulse * 0.06));
+        }
         if (kind && hoverSlot === slot) scale = 1.15;
         if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
         if (slotPulse && slotPulse.slot === slot) {
@@ -1605,6 +1656,8 @@ export function createClashScene(
     moveMarkerMat.dispose();
     socketGeo.dispose();
     crossGeo.dispose();
+    haloGeo.dispose();
+    haloMat.dispose();
     crossMat.dispose();
     for (const s of sockets.values()) s.ringMat.dispose();
     dimMat.dispose();
