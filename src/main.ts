@@ -156,6 +156,8 @@ function randomSeed(): number {
 }
 
 const timeout = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** Jev answers in ~1s in the background; one follow-up read picks it up before the player launches. */
+const JEV_REFETCH_MS = 2500;
 
 function bootstrap(): void {
   const canvas = document.getElementById('rig-canvas') as HTMLCanvasElement | null;
@@ -236,6 +238,24 @@ function bootstrap(): void {
       if (record) ghostByRound.set(round, { record });
       if (uiPhase === 'build' || uiPhase === 'repair') refresh();
       else render();
+      // Jev picks in the background on the first request of a bucket; ask once more shortly after,
+      // and only swap the opponent if the player has not launched this round yet.
+      // Detached, so the launch grace in requestLaunch never waits on it.
+      // Only when the server answered (kv/empty); any launch since then (clashToken moved) freezes the opponent.
+      if (q.testMode || (feed.source !== 'kv' && feed.source !== 'empty')) return;
+      const tokenAtFetch = clashToken;
+      const untouched = (): boolean => myRun === runId && draft.round === round && !launchedThisRound && clashToken === tokenAtFetch;
+      void (async () => {
+        await timeout(JEV_REFETCH_MS);
+        if (!untouched()) return;
+        const again = await fetchGhostFeed(round, options);
+        if (again.source !== 'jev' || !untouched()) return;
+        const jevRecord = pickGhost(again.ghosts, round);
+        if (!jevRecord) return;
+        ghostByRound.set(round, { record: jevRecord });
+        if (uiPhase === 'build' || uiPhase === 'repair') refresh();
+        else render();
+      })().catch(() => undefined);
     })().catch(() => undefined);
     pendingGhost.set(round, job);
     return job;
