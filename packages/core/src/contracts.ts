@@ -236,6 +236,23 @@ export interface ClashSceneHandle {
   getScreenPoints(): ClashScreenPoints;
   getConsoleHeight(): number;
   isPortrait(): boolean;
+  /**
+   * CSS px of DOM covering the battle canvas on each side (top bar + HP bars, result panel).
+   * The battle and verdict camera centre the action in what is left.
+   */
+  setBattleInsets?(insets: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }): void;
+  /**
+   * Read-only: where the verdict camera put the machine that was knocked about (canvas CSS px),
+   * `null` before the verdict. `box` is the whole framed target (machine + wall on a wall round),
+   * `car` the machine alone, `insets` the DOM-covered margins the camera worked around.
+   */
+  getSettleFocus?(): {
+    readonly width: number;
+    readonly height: number;
+    readonly insets: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number };
+    readonly box: { readonly l: number; readonly t: number; readonly r: number; readonly b: number };
+    readonly car: { readonly l: number; readonly t: number; readonly r: number; readonly b: number };
+  } | null;
   /** Live switch of every 3D nameplate, conveyor label and floating text prefix. */
   setLocale(locale: Locale): void;
   /**

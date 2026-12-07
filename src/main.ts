@@ -56,6 +56,7 @@ import {
   type ClashResult,
   type ClashSceneHandle,
   type ClashScreenPoints,
+  type ScreenPoint,
   type ClashTarget,
   type DraftState,
   type GhostRecord,
@@ -72,6 +73,7 @@ import { createBrawlerHud, type HudViewExtras } from '@ui/brawlerHud';
 import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
 import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
+import { createOrientation, type OrientationController } from '@ui/orientation';
 
 /** Strictly read-only bridge mounted only under `?test=1` (AGENTS.md hard line 3): no method may mutate state. */
 export interface Rig0TestBridge {
@@ -88,6 +90,10 @@ export interface Rig0TestBridge {
   getGarage(): readonly GarageEntry[];
   getAchievements(): readonly AchievementId[];
   getCodex(): CodexProgress;
+  /** CSS quarter-turn applied to the app (0, 90 or -90): phones show the battle page in landscape. */
+  getTurn(): number;
+  /** Verdict framing read-out (canvas px), null before the verdict. */
+  getSettleFocus(): ReturnType<NonNullable<ClashSceneHandle['getSettleFocus']>>;
 }
 
 export interface Rig0TestState {
@@ -184,6 +190,8 @@ function bootstrap(): void {
   /** Conveyor card in its first-tap preview (a second tap, or the card's Install button, confirms). */
   let previewUid: string | null = null;
   let slotTag: HudViewExtras['slotTag'] = null;
+  /** Who the verdict camera shows (null = the player's machine, '' = the wall) and why. */
+  let verdict: HudViewExtras['verdict'] = null;
   let sawFirstHit = false;
   let launchedThisRound = false;
   /** Verdict waiting for the player to leave the battle page. */
@@ -353,6 +361,7 @@ function bootstrap(): void {
       knobVisible: d.round >= KNOB_UNLOCK_ROUND,
       leverLocked: locked(),
       canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
+      verdict: uiPhase === 'roundEnd' ? verdict : null,
     };
   };
 
@@ -365,8 +374,50 @@ function bootstrap(): void {
     }
   };
 
+  /** Local (app) rect of a visible HUD element, or null. */
+  const localRect = (el: Element | null): { l: number; t: number; r: number; b: number } | null => {
+    if (!el || getComputedStyle(el).display === 'none') return null;
+    const box = el.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return null;
+    const a = orientation.toLocal(box.left, box.top);
+    const c = orientation.toLocal(box.right, box.bottom);
+    return { l: Math.min(a.x, c.x), t: Math.min(a.y, c.y), r: Math.max(a.x, c.x), b: Math.max(a.y, c.y) };
+  };
+  /** Tell the battle camera which part of the canvas the DOM leaves free. */
+  const syncBattleInsets = (): void => {
+    if (!scene.setBattleInsets) return;
+    const o = orientation.get();
+    const root = hud.element as HTMLElement;
+    let top = 0;
+    for (const sel of ['.pb-hud-stack', '.pb-vs']) {
+      const r = localRect(root.querySelector(sel));
+      if (r && r.t < o.height / 3) top = Math.max(top, r.b);
+    }
+    let right = 0;
+    let bottom = 0;
+    const res = localRect(root.querySelector('.pb-result'));
+    if (res) {
+      // docked to the right edge (phone on its side) or to the bottom
+      if (res.t <= top + 4 && res.l > o.width / 3) right = Math.max(0, o.width - res.l);
+      else bottom = Math.max(0, o.height - res.t);
+    }
+    scene.setBattleInsets({ top, right, bottom, left: 0 });
+  };
+
+  const turnHintsShown = new Set<number>();
+  let insetTick = 0;
   function render(): void {
-    hud.render(hudState());
+    const s = hudState();
+    const battle = s.phase === 'clash' || s.phase === 'roundEnd';
+    const changed = orientation.update(battle);
+    hud.render(s);
+    const turnNow = orientation.get().turn;
+    if (changed && turnNow !== 0 && !turnHintsShown.has(turnNow)) {
+      // once per direction per visit: a short "turn your phone" cue, never again mid-run
+      turnHintsShown.add(turnNow);
+      hud.flashTurnHint(turnNow === 90 ? 'sideways' : 'upright');
+    }
+    if (battle) syncBattleInsets();
   }
 
   const refresh = (): void => {
@@ -491,6 +542,8 @@ function bootstrap(): void {
     if (won && fought.kind === 'ghost' && isJevNemesisTag(aiTagOf(before))) defeatedJev = true;
     draft = resolved;
     uiPhase = 'roundEnd';
+    // the machine the verdict camera shows, named on the result panel
+    verdict = { who: won ? (fought.kind === 'ghost' ? fought.name : '') : null, reason: result.reason };
     if (resolved.phase === 'done') {
       scrappedBy = !won && fought.kind === 'ghost' ? fought.name : null;
       settleRun(resolved);
@@ -618,6 +671,13 @@ function bootstrap(): void {
   // ---- audio unlock: never create an AudioContext before a user gesture -----------
   const unlockAudio = (): void => synth.unlock();
 
+  // ---- orientation: prep page portrait, battle page landscape (phones only) -------
+  const appEl = (canvas.parentElement as HTMLElement | null) ?? document.body;
+  let orientationReady = false;
+  const orientation: OrientationController = createOrientation(appEl, window, () => {
+    if (orientationReady) render();
+  });
+
   // ---- scene -------------------------------------------------------------------
   const scene: ClashSceneHandle = createClashScene(
     canvas,
@@ -702,7 +762,9 @@ function bootstrap(): void {
         }
       },
       onClashFrame(snapshot) {
-        if (snapshot.combo > 0) hud.setTicker(snapshot.combo, snapshot.totalEnergy);
+        if ((++insetTick & 15) === 0) syncBattleInsets();
+        // After the verdict the scene keeps reporting the final frame: the combo layer stays hidden.
+        if (snapshot.combo > 0 && uiPhase === 'clash') hud.setTicker(snapshot.combo, snapshot.totalEnergy);
         const e = snapshot.enemy;
         hud.setBattle({
           playerName: snapshot.player.name,
@@ -715,7 +777,7 @@ function bootstrap(): void {
         finishClash(result, snapshot.time, liveToken);
       },
     },
-    { locale: localeStore.get(), loader },
+    { locale: localeStore.get(), loader, clientToCanvas: (x, y) => orientation.toLocal(x, y) },
   );
 
   // ---- hud ---------------------------------------------------------------------
@@ -752,6 +814,7 @@ function bootstrap(): void {
 
   const hud = createBrawlerHud(hudRoot, {
     locale: localeStore.get(),
+    clientToLocal: (x, y) => orientation.toLocal(x, y),
     persistLocale: (l) => localeStore.set(l),
     getCodexProgress: () => codexProgress,
     garage: {
@@ -906,7 +969,18 @@ function bootstrap(): void {
     window.__RIG0_TEST__ = {
       getStatus: stateOf,
       getState: stateOf,
-      getScreenPoints: () => scene.getScreenPoints(),
+      getScreenPoints: () => {
+        // Canvas px -> real client px (the app may be turned a quarter on a phone).
+        const p = scene.getScreenPoints();
+        const m = (pt: ScreenPoint): ScreenPoint => orientation.toClient(pt);
+        const parts: Record<string, ScreenPoint> = {};
+        for (const [k, v] of Object.entries(p.parts)) parts[k] = m(v);
+        const slots = {} as Record<SlotId, ScreenPoint>;
+        for (const [k, v] of Object.entries(p.slots)) slots[k as SlotId] = m(v);
+        return { ...p, lever: m(p.lever), knob: p.knob ? m(p.knob) : null, parts, slots };
+      },
+      getTurn: () => orientation.get().turn,
+      getSettleFocus: () => scene.getSettleFocus?.() ?? null,
       getConsoleHeight: () => scene.getConsoleHeight(),
       isPortrait: () => scene.isPortrait(),
       isModalOpen: () => hud.isModalOpen(),
@@ -918,6 +992,7 @@ function bootstrap(): void {
     };
   }
 
+  orientationReady = true;
   void ensureGhost(draft.round);
   refresh();
 }

@@ -543,7 +543,7 @@ describe('brawlerHud', () => {
   it('banner wraps with max-width 94vw (no nowrap) and modals never clip the top', () => {
     const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
     const banner = rule('.pb-banner');
-    expect(banner).toContain('max-width: 94vw');
+    expect(banner).toContain('max-width: 94cqw');
     expect(banner).not.toContain('nowrap');
     expect(banner).toContain('white-space: normal');
     expect(rule('.pb-modal')).toContain('align-items: flex-start');

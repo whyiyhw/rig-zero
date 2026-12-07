@@ -1,6 +1,8 @@
 /**
  * Two-page flow e2e (prep page <-> battle page) with REAL pointer gestures.
- *   desktop 1280x800: page.mouse drag   |   mobile 390x844 / 360x740: CDP touch drag
+ *   desktop 1280x800: page.mouse drag   |   phones 390x844 / 360x740 / 844x390 / 740x360: CDP touch drag
+ * Phones: the prep page is portrait and the battle page landscape; a viewport of the other shape gets
+ * the app turned a quarter with CSS. Every layout check is done in the app's own (unrotated) frame.
  * Only reads `window.__RIG0_TEST__` (getStatus / getScreenPoints / getView ...); never calls core.
  * Usage: node scripts/e2e-two-page.mjs [outDir]    (starts its own vite dev server)
  */
@@ -45,10 +47,39 @@ const check = (name, ok, extra = '') => {
   if (!ok) failures++;
 };
 
+const ONLY = (process.env.E2E_ONLY || '').split(',').filter(Boolean);
 async function run(label, viewport, touch) {
+  if (ONLY.length && !ONLY.includes(label)) return;
   const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1 });
   const page = await ctx.newPage();
+  // Test-side helpers (they only read the DOM): client rect -> app-frame rect, and the app frame size.
+  await page.addInitScript(() => {
+    const turn = () => (window.__RIG0_TEST__ ? window.__RIG0_TEST__.getTurn() : 0);
+    window.__frame = () => (turn() === 0 ? [innerWidth, innerHeight] : [innerHeight, innerWidth]);
+    window.__toLocal = (x, y) => {
+      const t = turn();
+      if (t === 90) return [y, innerWidth - x];
+      if (t === -90) return [innerHeight - y, x];
+      return [x, y];
+    };
+    window.__toClient = (x, y) => {
+      const t = turn();
+      if (t === 90) return [innerWidth - y, x];
+      if (t === -90) return [y, innerHeight - x];
+      return [x, y];
+    };
+    window.__lr = (el) => {
+      const r = el.getBoundingClientRect();
+      const a = window.__toLocal(r.left, r.top);
+      const c = window.__toLocal(r.right, r.bottom);
+      const left = Math.min(a[0], c[0]);
+      const top = Math.min(a[1], c[1]);
+      const right = Math.max(a[0], c[0]);
+      const bottom = Math.max(a[1], c[1]);
+      return { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top };
+    };
+  });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -57,6 +88,10 @@ async function run(label, viewport, touch) {
   const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
   const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
   const view = () => page.evaluate(() => window.__RIG0_TEST__.getView());
+  const turn = () => page.evaluate(() => window.__RIG0_TEST__.getTurn());
+  const lbox = (sel) => page.evaluate((q) => { const el = document.querySelector(q); return el ? window.__lr(el) : null; }, sel);
+  const phone = touch;
+  const portraitView = viewport.height > viewport.width;
   const shot = (n) => page.screenshot({ path: `${OUT}/${label}-${n}.png` });
   const waitFor = async (fn, ms = 20000) => {
     const t0 = Date.now();
@@ -108,19 +143,38 @@ async function run(label, viewport, touch) {
     await sleep(250);
   };
 
+  // Verdict camera: the machine that was knocked about is whole inside the free part of the canvas
+  // (below the top bar, clear of the result panel) and at least 25% of that free height.
+  async function settleChecks(tag) {
+    const f = await page.evaluate(() => window.__RIG0_TEST__.getSettleFocus());
+    if (!f) return check(`${label}: ${tag} verdict framing reported`, false);
+    const vis = { l: f.insets.left, t: f.insets.top, r: f.width - f.insets.right, b: f.height - f.insets.bottom };
+    const tol = 4;
+    const inside = (x) => x.l >= vis.l - tol && x.r <= vis.r + tol && x.t >= vis.t - tol && x.b <= vis.b + tol;
+    const share = (f.car.b - f.car.t) / Math.max(1, vis.b - vis.t);
+    const res = await lbox('.pb-result');
+    const clear = !res || res.left >= f.car.r - tol || res.top >= f.car.b - tol;
+    check(`${label}: ${tag} knocked-about machine whole inside the free area`, inside(f.box) && inside(f.car) && clear, JSON.stringify({ vis, box: f.box, car: f.car }).replace(/(\.\d)\d+/g, '$1'));
+    check(`${label}: ${tag} machine >= 25% of the free height`, share >= 0.25, `${Math.round(share * 100)}%`);
+    const why = await page.locator('.pb-result__why').innerText().catch(() => '');
+    check(`${label}: ${tag} result panel names who got knocked about and why`, why.trim().length > 0, why);
+  }
+
   await page.goto(`${BASE}/?test=1&seed=7&lang=zh`);
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
   check(`${label}: starts on prep page`, (await view()) === 'prep');
+  check(`${label}: prep page is upright portrait on a phone (turned only when the viewport is landscape)`, (await turn()) === (phone && !portraitView ? -90 : 0), String(await turn()));
 
   // ---- top bar: no clipping, >= 8px between neighbours, one language icon ----
   async function topbarChecks(tag) {
     const m = await page.evaluate(() => {
-      const bar = document.querySelector('.pb-hud-stack').getBoundingClientRect();
+      const [FW] = window.__frame();
+      const bar = window.__lr(document.querySelector('.pb-hud-stack'));
       const items = [...document.querySelectorAll('.pb-card > *, .pb-util-row > *')]
         .filter((el) => getComputedStyle(el).display !== 'none')
         .map((el) => {
-          const r = el.getBoundingClientRect();
+          const r = window.__lr(el);
           return { cls: el.className.toString().split(' ')[0], l: r.left, r: r.right, w: r.width };
         })
         .sort((a, b) => a.l - b.l);
@@ -129,11 +183,11 @@ async function run(label, viewport, touch) {
       const nameVisible = name && getComputedStyle(name).display !== 'none';
       return {
         minGap: gaps.length ? Math.min(...gaps) : 99,
-        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1 || items.some((x) => x.r > window.innerWidth + 0.5),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1 || items.some((x) => x.r > FW + 0.5),
         nameClipped: nameVisible ? name.scrollWidth > name.clientWidth + 1 : false,
         nameVisible: !!nameVisible,
         langs: document.querySelectorAll('.pb-util-row [data-act="langmenu"]').length,
-        langSize: (() => { const b = document.querySelector('.pb-lang').getBoundingClientRect(); return [b.width, b.height]; })(),
+        langSize: (() => { const b = window.__lr(document.querySelector('.pb-lang')); return [b.width, b.height]; })(),
         barH: bar.height,
         items: items.map((x) => x.cls).join(','),
       };
@@ -168,14 +222,14 @@ async function run(label, viewport, touch) {
         if (!el) return null;
         const cs = getComputedStyle(el);
         if (cs.display === 'none') return null;
-        const r = el.getBoundingClientRect();
+        const r = window.__lr(el);
         return { top: r.top, bottom: r.bottom, h: r.height, sh: el.scrollHeight, ch: el.clientHeight };
       };
       const stacks = ['.pb-chips', '.pb-oc', '.pb-strip'].map(vis).filter(Boolean);
       const stageBottom = Math.min(...stacks.map((x) => x.top));
       const top = vis('.pb-hud-stack');
       const strip = vis('.pb-strip');
-      return { stageTop: top ? top.bottom : 0, stageBottom, topH: top ? top.h : 0, stripOverflow: strip ? strip.sh - strip.ch : 0, vh: window.innerHeight };
+      return { stageTop: top ? top.bottom : 0, stageBottom, topH: top ? top.h : 0, stripOverflow: strip ? strip.sh - strip.ch : 0, vh: window.__frame()[1] };
     });
     const stageH = m.stageBottom - m.stageTop;
     check(`${label}: ${tag} top bar one row <=48px`, m.topH <= 48.5, String(m.topH));
@@ -209,22 +263,35 @@ async function run(label, viewport, touch) {
   await sleep(2200);
   const pred = await page.locator('.pb-pred__chip').innerText();
   check(`${label}: predicted impact chip beside the car`, /J/.test(pred) && /\d/.test(pred), pred.replace(/\n/g, ' '));
-  const startBtn = page.locator('.pb-bar__go');
-  const sb = await startBtn.boundingBox();
-  check(`${label}: start button in thumb zone (bottom, >=44px)`, sb.height >= 44 && sb.y + sb.height > viewport.height - 100, JSON.stringify(sb));
+  const sb = await lbox('.pb-bar__go');
+  const frameH = (await page.evaluate(() => window.__frame()))[1];
+  check(`${label}: start button in thumb zone (bottom, >=44px)`, sb.height >= 44 && sb.y + sb.height > frameH - 100, JSON.stringify(sb));
 
   await tapDom('.pb-bar__go');
   check(`${label}: tapping start switches to battle page`, await waitFor(async () => (await view()) === 'battle', 5000));
+  {
+    const t = await turn();
+    const want = phone && portraitView ? 90 : 0;
+    check(`${label}: battle page is landscape (phone turned: ${want})`, t === want, String(t));
+    const [fw, fh] = await page.evaluate(() => window.__frame());
+    if (phone) check(`${label}: battle frame is wider than tall`, fw > fh, `${fw}x${fh}`);
+    if (phone && (want !== 0 || !portraitView)) {
+      const hinted = want !== 0 ? (await page.locator('.pb-turn--on').count()) === 1 : true;
+      check(`${label}: "turn your phone" cue shows`, hinted);
+    }
+  }
   await sleep(1500);
   await topbarChecks('battle');
   await shot('02-battle-r1');
   check(`${label}: battle ends -> result panel`, await waitFor(async () => (await st()).phase === 'roundEnd'));
-  await sleep(500);
+  await sleep(1300);
   await shot('03-result-r1');
+  await settleChecks('R1');
   const banner = await page.locator('.pb-result__text').innerText();
   check(`${label}: round banner has the real round number (no {n})`, !/[{}]/.test(banner) && /1/.test(banner), banner);
   await tapDom('[data-act="returnPrep"]');
   check(`${label}: back to prep`, await waitFor(async () => (await view()) === 'prep' && (await st()).round === 2, 5000));
+  check(`${label}: prep page upright again`, (await turn()) === (phone && !portraitView ? -90 : 0), String(await turn()));
   check(`${label}: last round's combo layer is cleared`, (await page.locator('.pb-ticker__combo').textContent()) === '' && (await page.locator('.pb-ticker__joules').textContent()) === '');
   await sleep(900);
 
@@ -235,7 +302,7 @@ async function run(label, viewport, touch) {
   await topbarChecks('R2 prep (with opponent)');
   await shot('04-prep-r2');
   check(`${label}: R2 briefing names one threat and one recommendation`, (await page.locator('.pb-strip__say[data-brief] .pb-strip__rec').count()) === 1);
-  const foe = await page.locator('.pb-foe').boundingBox();
+  const foe = await lbox('.pb-foe');
   check(`${label}: opponent icon in the top bar (>=44px tall)`, foe && foe.height >= 44 && foe.y < 48, JSON.stringify(foe));
   await press(p.parts[s.conveyor[0].uid], 700);
   check(`${label}: long-press on a belt card previews (and does not install)`, (await page.locator('.pb-strip__row2 .pb-schip').count()) === 4 && Object.keys((await st()).build.loadout).length === 1);
@@ -247,9 +314,13 @@ async function run(label, viewport, touch) {
   await tapDom('[data-act="closeOverlay"]');
   // overclock: real pointer drag on the slider
   {
-    const rb = await page.locator('.pb-oc__range').boundingBox();
-    const y = rb.y + rb.height / 2;
-    await drag({ x: rb.x + 18, y }, { x: rb.x + rb.width * 0.55, y });
+    // along the slider's own axis (vertical on screen when the page is turned)
+    const [a, b] = await page.evaluate(() => {
+      const r = window.__lr(document.querySelector('.pb-oc__range'));
+      const y = r.y + r.height / 2;
+      return [window.__toClient(r.x + 18, y), window.__toClient(r.x + r.width * 0.55, y)];
+    });
+    await drag({ x: a[0], y: a[1] }, { x: b[0], y: b[1] });
     const oc = (await st()).build.overclock;
     check(`${label}: overclock slider drag changes the knob`, oc > 1.3, String(oc));
   }
@@ -257,7 +328,7 @@ async function run(label, viewport, touch) {
   s = await st();
   p = await pts();
   const uids = s.conveyor.map((c) => c.uid);
-  const xs = uids.map((u) => p.parts[u].x).sort((a, b) => a - b);
+  const xs = (await page.evaluate((ps) => ps.map((q) => window.__toLocal(q.x, q.y)[0]), uids.map((u) => p.parts[u]))).sort((a, b) => a - b);
   check(`${label}: card hit areas >=44px apart`, xs[1] - xs[0] >= 44 && xs[2] - xs[1] >= 44, JSON.stringify(xs));
   await press(p.parts[uids[0]], 60);
   const nameOf = async () => (await page.locator('.pb-strip__name').innerText().catch(() => '')).trim();
@@ -273,9 +344,14 @@ async function run(label, viewport, touch) {
   await sleep(300);
   await shot('07-prep-armed');
   await tapDom('.pb-bar__go');
+  await waitFor(async () => (await view()) === 'battle', 5000);
+  await sleep(1200);
+  await shot('07b-battle-r2');
   await waitFor(async () => (await st()).phase === 'roundEnd');
-  await sleep(500);
+  await sleep(1300);
   await shot('08-result-r2');
+  await settleChecks('R2');
+  check(`${label}: result shows no stale combo / joule counter`, await page.evaluate(() => { const t = document.querySelector('.pb-ticker'); return !t || getComputedStyle(t).display === 'none'; }));
   await tapDom('[data-act="returnPrep"]');
   await waitFor(async () => (await view()) === 'prep');
   // modals: menu -> codex / garage open and close
@@ -297,6 +373,11 @@ try {
   await run('desktop', { width: 1280, height: 800 }, false);
   await run('m390', { width: 390, height: 844 }, true);
   await run('m360', { width: 360, height: 740 }, true);
+  await run('l844', { width: 844, height: 390 }, true);
+  await run('l740', { width: 740, height: 360 }, true);
+} catch (e) {
+  console.log(`FAIL  e2e crashed: ${e && e.stack ? e.stack : e}`);
+  failures++;
 } finally {
   stop();
 }

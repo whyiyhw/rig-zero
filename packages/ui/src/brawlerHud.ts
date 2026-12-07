@@ -59,6 +59,11 @@ export interface BrawlerHudOptions {
   readonly garage?: GarageBindings;
   /** UNIT CODEX lighting; absent = no logged / unlogged state. */
   readonly getCodexProgress?: () => CodexProgress;
+  /**
+   * Client (viewport) px -> the app's own frame. The entry passes this when a phone shows the app
+   * turned a quarter; sliders read pointer positions through it so dragging follows the bar.
+   */
+  readonly clientToLocal?: (x: number, y: number) => { x: number; y: number };
 }
 
 /** Build details the entry may pass along on `HudState` for the star pills; all optional. */
@@ -90,6 +95,8 @@ export interface HudViewExtras {
   readonly knobVisible?: boolean;
   /** Result panel may show "back to prep" (false on the final verdict, which opens the certificate). */
   readonly canReturn?: boolean;
+  /** Result panel: who got knocked about and why (`who` null = the player's own machine, '' = the wall). */
+  readonly verdict?: { readonly who: string | null; readonly reason: WinReason } | null;
 }
 
 export type HudView = 'prep' | 'battle';
@@ -288,7 +295,8 @@ const signedStat = (n: number, digits = 0): string => (n === 0 ? '' : `${n > 0 ?
 function statChip(label: string, value: string, delta: number, good: 'up' | 'neutral', digits = 0): string {
   const d = signedStat(delta, digits);
   const cls = d === '' || good === 'neutral' ? 'pb-delta--flat' : delta > 0 ? 'pb-delta--up' : 'pb-delta--down';
-  return `<span class="pb-schip"><i>${esc(label)}</i><b>${esc(value)}</b>${d ? `<em class="${cls}">${esc(d)}</em>` : ''}</span>`;
+  // Two lines (label over value): four chips fit a 360 px phone in any language, nothing is cut.
+  return `<span class="pb-schip"><i>${esc(label)}</i><span class="pb-schip__v"><b>${esc(value)}</b>${d ? `<em class="${cls}">${esc(d)}</em>` : ''}</span></span>`;
 }
 
 function partRows(part: PartId, star: StarLevel, locale: Locale, p: PreviewCardData | null, closeAct: string): string {
@@ -301,7 +309,8 @@ function partRows(part: PartId, star: StarLevel, locale: Locale, p: PreviewCardD
       : p.kind === 'star'
         ? `${esc(M.slot[p.slot])} · ${esc(formatMessage(M.preview.snapStar, { to: p.toStar }))}`
         : `→ ${esc(M.slot[p.slot])}`;
-  const d = p ?? { massDelta: 0, hpDelta: 0, thrustDelta: 0, powerDelta: 0 };
+  // A part going into an empty socket has nothing to compare with: its delta would just repeat the value.
+  const d = p && p.kind !== 'new' ? p : { massDelta: 0, hpDelta: 0, thrustDelta: 0, powerDelta: 0 };
   return (
     `<div class="pb-strip__row1"><span class="pb-rarity pb-rarity--${info.rarity.toLowerCase()}">${esc(M.rarity[info.rarity])}</span>` +
     `<strong class="pb-strip__name">${esc(M.parts[part].name)}</strong><span class="pb-strip__slot">${tail}</span>` +
@@ -375,8 +384,13 @@ export function renderResult(state: HudState, locale: Locale): string {
   const M = MESSAGES[locale];
   const b = state.banner;
   if (!b) return '';
-  const can = (state as HudState & HudViewExtras).canReturn === true;
-  return `<div class="pb-result__text">${esc(b.text)}</div>` + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(M.info.backToPrep)}</button>` : '');
+  const x = state as HudState & HudViewExtras;
+  const can = x.canReturn === true;
+  const v = x.verdict;
+  const reason = v ? M.certificate.reasons[v.reason] : '';
+  // the wall needs no name: "wall cleared" says it all
+  const why = v ? `<div class="pb-result__why">${esc(v.who === '' ? reason : `${v.who === null ? M.info.you : v.who} · ${reason}`)}</div>` : '';
+  return `<div class="pb-result__text">${esc(b.text)}</div>` + why + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(M.info.backToPrep)}</button>` : '');
 }
 
 export function renderRepair(state: HudState, locale: Locale): string {
@@ -402,6 +416,8 @@ export interface BrawlerHud extends HudController {
   /** One short key-event line on the battle page. */
   pushEvent(text: string): void;
   hidePartInfo(): void;
+  /** ~1.5 s cue: the page just turned a quarter, turn the phone to match. */
+  flashTurnHint(kind: 'sideways' | 'upright'): void;
   dispose(): void;
 }
 
@@ -474,6 +490,8 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const bar = make('pb-bar');
   const wipe = make('pb-wipe');
   const langEl = make('pb-lang__sheet');
+  const turnEl = make('pb-turn');
+  let turnTimer: ReturnType<typeof setTimeout> | null = null;
   let langOpen = false;
   let menuOpen = false;
   let view: HudView | null = null;
@@ -543,7 +561,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     put(strip, prep ? renderStrip(s, locale, info) : '');
     strip.style.display = prep ? 'flex' : 'none';
     strip.style.bottom = `${deckBar}px`;
-    strip.style.height = `${PREP_STRIP_PX}px`;
+    // Hug the content (a one-line tip is not a tall empty card); never grow past the reserved row.
+    strip.style.height = 'auto';
+    strip.style.maxHeight = `${PREP_STRIP_PX}px`;
 
     // overclock row (round 2 onwards)
     const showOc = prep && knob;
@@ -802,11 +822,43 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     }
   };
   doc.addEventListener?.('pointerdown', onDocDown, true);
-  ocRange.addEventListener('pointerdown', () => {
+  // Pointer drags drive the slider ourselves, in the app's own frame: a native range input does not
+  // follow a finger when the page is turned a quarter (the drag reads as a scroll). Keyboard input
+  // still goes through the native `input` event below.
+  const toLocal = options.clientToLocal ?? ((x: number, y: number) => ({ x, y }));
+  let ocPointer: number | null = null;
+  const ocFromPointer = (e: PointerEvent): void => {
+    const box = (ocRange as HTMLElement).getBoundingClientRect();
+    const a = toLocal(box.left, box.top);
+    const c = toLocal(box.right, box.bottom);
+    const left = Math.min(a.x, c.x);
+    const width = Math.max(1, Math.abs(c.x - a.x));
+    const p = toLocal(e.clientX, e.clientY);
+    const thumb = 15;
+    const k = Math.max(0, Math.min(1, (p.x - left - thumb) / Math.max(1, width - thumb * 2)));
+    const idx = String(Math.round(k * (OVERCLOCK_DETENTS - 1)));
+    if (ocRange.value === idx) return;
+    ocRange.value = idx;
+    actions.onOverclock?.(overclockFromIndex(Number(idx)));
+  };
+  (ocRange as HTMLElement).style.touchAction = 'none';
+  ocRange.addEventListener('pointerdown', (e: PointerEvent) => {
+    e.preventDefault();
     ocDragging = true;
+    ocPointer = e.pointerId;
+    try {
+      (ocRange as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // synthetic pointers may not be capturable
+    }
+    ocFromPointer(e);
+  });
+  ocRange.addEventListener('pointermove', (e: PointerEvent) => {
+    if (ocPointer === e.pointerId) ocFromPointer(e);
   });
   const ocDone = (): void => {
     ocDragging = false;
+    ocPointer = null;
   };
   ocRange.addEventListener('pointerup', ocDone);
   ocRange.addEventListener('pointercancel', ocDone);
@@ -894,10 +946,23 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       }, 2200);
       popTimers.add(t);
     },
+    flashTurnHint(kind) {
+      const M = MESSAGES[locale].info;
+      turnEl.innerHTML = `<span class="pb-turn__icon" aria-hidden="true"></span><span>${esc(kind === 'sideways' ? M.turnSideways : M.turnUpright)}</span>`;
+      turnEl.className = 'pb-turn';
+      void (turnEl as HTMLElement).offsetWidth;
+      turnEl.className = `pb-turn pb-turn--on pb-turn--${kind}`;
+      if (turnTimer) clearTimeout(turnTimer);
+      turnTimer = setTimeout(() => {
+        turnTimer = null;
+        turnEl.className = 'pb-turn';
+      }, 1600);
+    },
     isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
       if (predTimer) clearTimeout(predTimer);
+      if (turnTimer) clearTimeout(turnTimer);
       doc.removeEventListener?.('pointerdown', onDocDown, true);
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();

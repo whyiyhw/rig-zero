@@ -109,6 +109,10 @@ export interface ClashMessages {
     readonly startLocked: string;
     readonly pickFirst: string;
     readonly backToPrep: string;
+    /** Cue when the battle page turns a portrait phone's view sideways. */
+    readonly turnSideways: string;
+    /** Cue when the prep page turns a landscape phone's view upright. */
+    readonly turnUpright: string;
     readonly menu: string;
     readonly installed: string;
     readonly offered: string;
@@ -380,6 +384,8 @@ const ZH_MESSAGES: ClashMessages = {
       prep: '备战',
       menu: '菜单',
       backToPrep: '回到备战',
+      turnSideways: '横过手机，对战看得更大',
+      turnUpright: '竖起手机，回到备战',
       resultWin: '本轮通过',
       resultLoss: '本轮失利',
       seeCertificate: '查看证书',
@@ -482,7 +488,7 @@ const ZH_MESSAGES: ClashMessages = {
     parts: {
       rocket: {
         name: '工业火箭',
-        effect: '基础推力 155N',
+        effect: '稳定直推，不挑对手 · 新手首选',
         perk: '首撞热浪灼伤敌方前件',
       },
       firework: {
@@ -502,7 +508,7 @@ const ZH_MESSAGES: ClashMessages = {
       },
       gas_canister: {
         name: '失控煤气罐',
-        effect: '高推力 185N · 被毁或震脱后化作 26 HP 爆裂飞弹',
+        effect: '推力强劲 · 被毁或震脱后化作 26 HP 爆裂飞弹',
         perk: '飞弹附带击退',
       },
       warp_thruster: {
@@ -512,7 +518,7 @@ const ZH_MESSAGES: ClashMessages = {
       },
       anvil: {
         name: '铸铁重砧',
-        effect: '撞击力 ×2.0',
+        effect: '纯粹的重击：没有花招，靠分量砸穿',
         perk: '耐久提至 190，每次碰撞眩晕减半',
       },
       spring: {
@@ -868,6 +874,8 @@ const EN_MESSAGES: ClashMessages = {
       prep: 'Prep',
       menu: 'Menu',
       backToPrep: 'Back to prep',
+      turnSideways: 'Turn your phone sideways for a bigger fight',
+      turnUpright: 'Turn your phone upright to prep',
       resultWin: 'Round cleared',
       resultLoss: 'Round lost',
       seeCertificate: 'View certificate',
@@ -970,7 +978,7 @@ const EN_MESSAGES: ClashMessages = {
     parts: {
       rocket: {
         name: 'Rocket Thruster',
-        effect: 'Base thrust 155 N',
+        effect: 'Steady straight push, no tricks - the safe first pick',
         perk: 'First impact scorches the enemy front line',
       },
       firework: {
@@ -990,7 +998,7 @@ const EN_MESSAGES: ClashMessages = {
       },
       gas_canister: {
         name: 'Rogue Tank',
-        effect: 'High thrust 185 N - goes down as a 26 HP blast missile',
+        effect: 'Strong push - goes down as a 26 HP blast missile',
         perk: 'The missile adds knockback',
       },
       warp_thruster: {
@@ -1000,7 +1008,7 @@ const EN_MESSAGES: ClashMessages = {
       },
       anvil: {
         name: 'Cast Anvil',
-        effect: 'Impact power x2.0',
+        effect: 'Pure heavy hitter - no tricks, it just lands hard',
         perk: 'Durability raised to 190, stun halved on every collision',
       },
       spring: {

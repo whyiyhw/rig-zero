@@ -20,7 +20,7 @@ import {
   type SlotId,
   type StarLevel,
 } from '@core/clashTypes';
-import { CLASH_TICK_HZ, TRACK_END, TRACK_HALF } from '@core/clash';
+import { CAR_HALF, CLASH_TICK_HZ, TRACK_END, TRACK_HALF } from '@core/clash';
 import { SLOT_OFFSETS } from '@core/parts';
 import { MESSAGES, formatMessage, type Locale } from '@core/i18n';
 import type {
@@ -43,6 +43,11 @@ import {
   applyFraming,
   PREP_BAR_PX,
   computeFraming,
+  computeSettleFraming,
+  settleFramedBox,
+  NO_INSETS,
+  type StageInsets,
+  type WorldBox,
   consoleHeightFor,
   isPortraitViewport,
   nearestSlot,
@@ -60,7 +65,15 @@ export interface ClashSceneOptions {
   readonly locale?: Locale;
   /** Share a loader (the entry owns it then). Omitted: the scene creates and frees its own. */
   readonly loader?: AssetLoader;
+  /**
+   * Client (viewport) coordinates -> canvas CSS px. Defaults to the canvas bounding box; the entry
+   * passes its own when the app is turned sideways with a CSS rotation (the box is then rotated).
+   */
+  readonly clientToCanvas?: (x: number, y: number) => ScreenPoint;
 }
+
+/** Height (m) the camera treats as "the car" when framing a verdict. */
+const CAR_VIEW_H = 1.3;
 
 type AudioTagCue = Readonly<Record<string, ClashCue>>;
 const TAG_CUE: AudioTagCue = {
@@ -401,6 +414,54 @@ export function createClashScene(
   let contacted = false;
   let settleSide: Side | null = null;
   let contactT = 0;
+  /** DOM covering the battle canvas (top bar, HP bars, result panel), in canvas CSS px. */
+  let battleInsets: StageInsets = NO_INSETS;
+  const settleTmp = new THREE.Box3();
+  /** World box of a settled machine (rail plane), from the meshes actually drawn. */
+  const meshTmp = new THREE.Box3();
+  function carBox(car: CarView): WorldBox {
+    const p = car.root.position;
+    settleTmp.makeEmpty();
+    car.root.updateWorldMatrix(true, true);
+    car.root.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const bb = m.geometry.boundingBox;
+      if (!bb || bb.isEmpty()) return;
+      meshTmp.copy(bb).applyMatrix4(m.matrixWorld);
+      // ignore stray far-flung helpers (glows, trails): a machine is never wider than ~5 m
+      if (Math.abs(meshTmp.min.x - p.x) > 3 || Math.abs(meshTmp.max.x - p.x) > 3) return;
+      settleTmp.union(meshTmp);
+    });
+    if (settleTmp.isEmpty()) return { x0: p.x - CAR_HALF, x1: p.x + CAR_HALF, y0: p.y, y1: p.y + CAR_VIEW_H };
+    return { x0: settleTmp.min.x, x1: settleTmp.max.x, y0: Math.max(settleTmp.min.y, p.y - 1), y1: Math.min(settleTmp.max.y, p.y + 3) };
+  }
+  /** The machine the verdict is about (the player on a wall round). */
+  const settleCar = (side: Side): CarView => (side === 'player' || enemy.root.visible ? carOf(side) : player);
+  /** What should be seen around it: the rail it stood on or flew off, what is left of the wall. */
+  function settleContext(side: Side): WorldBox {
+    const b = carBox(settleCar(side));
+    let x0 = b.x0;
+    let x1 = b.x1;
+    let y1 = b.y1;
+    const y0 = Math.min(b.y0, -0.1);
+    const cx = (b.x0 + b.x1) / 2;
+    // flew past the end of the rail: keep the rail end in the frame
+    if (cx > TRACK_END) x0 = Math.min(x0, TRACK_END - 0.6);
+    if (cx < -TRACK_END) x1 = Math.max(x1, -TRACK_END + 0.6);
+    if (side === 'enemy' && !enemy.root.visible) {
+      // wall round: the blocks still standing near the rail
+      for (const rec of blocks.values()) {
+        const o = rec.obj.position;
+        if (o.y < -0.2 || o.y > 3 || Math.abs(o.x - b.x1) > 3) continue;
+        x0 = Math.min(x0, o.x - 0.3);
+        x1 = Math.max(x1, o.x + 0.3);
+        y1 = Math.max(y1, o.y + 0.42);
+      }
+    }
+    return { x0, x1, y0, y1 };
+  }
   let hitStop = 0;
   let shakeT = 0;
 
@@ -958,6 +1019,7 @@ export function createClashScene(
   overlay.add(moveMarker);
 
   const localPoint = (e: PointerEvent): ScreenPoint => {
+    if (options.clientToCanvas) return options.clientToCanvas(e.clientX, e.clientY);
     const r = canvas.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / Math.max(1, r.width)) * W, y: ((e.clientY - r.top) / Math.max(1, r.height)) * H };
   };
@@ -1203,17 +1265,14 @@ export function createClashScene(
       f = buildFraming();
     } else {
       const px = player.root.position.x;
-      // A wall round has no enemy car: frame the wall's face (x ~ 3.2), not a point 3.2 m past the player.
-      const ex = enemy.root.visible ? enemy.root.position.x : Math.max(px + 1.4, 3.2);
+      // A wall round has no enemy car: frame the whole wall (x 2.4 .. 4.3), not a point past the player.
+      const ex = enemy.root.visible ? enemy.root.position.x : Math.max(px + 1.4, 3.6);
       if (settleSide) {
-        // Verdict: centre on the machine that was knocked about (the wall's side for a wall round).
-        const loser = settleSide === 'enemy' && !enemy.root.visible ? player.root.position.x + 2.2 : carOf(settleSide).root.position.x;
-        const ly = settleSide === 'enemy' && !enemy.root.visible ? 1.2 : carOf(settleSide).root.position.y;
-        // Aim just above the machine so a car that fell off the rail stays above the result panel.
-        const base = isPortraitViewport(W, H) ? 1.7 : 0.75;
-        f = computeFraming(W, H, 'clash', loser, 0, 1, 0, Math.min(3.5, Math.max(-5, ly + 1.2)) - base);
+        // Verdict: the machine that was knocked about (a wall round: the player plus what is left of
+        // the wall) sits whole between the top bar and the result panel.
+        f = computeSettleFraming(W, H, battleInsets, settleContext(settleSide), carBox(settleCar(settleSide)));
       } else {
-        f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT);
+        f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT, 0, 0, battleInsets);
       }
     }
     contactT += ((contacted ? 1 : 0) - contactT) * (1 - Math.exp(-dt * 2.5));
@@ -1473,6 +1532,22 @@ export function createClashScene(
     getScreenPoints,
     getConsoleHeight: () => (mode === 'clash' ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
     isPortrait: () => isPortraitViewport(W, H),
+    getSettleFocus() {
+      if (mode !== 'clash' || !settleSide) return null;
+      const toRect = (b: WorldBox): { l: number; t: number; r: number; b: number } => {
+        const a = toScreen(b.x0, b.y0);
+        const c = toScreen(b.x1, b.y1);
+        return { l: Math.min(a.x, c.x), t: Math.min(a.y, c.y), r: Math.max(a.x, c.x), b: Math.max(a.y, c.y) };
+      };
+      const ctx = settleContext(settleSide);
+      const car = carBox(settleCar(settleSide));
+      // report the box the camera actually framed (context, or the machine alone)
+      const framed = settleFramedBox(ctx, car, W, H, battleInsets);
+      return { width: W, height: H, insets: battleInsets, box: toRect(framed), car: toRect(car) };
+    },
+    setBattleInsets(next) {
+      battleInsets = { top: Math.max(0, next.top), right: Math.max(0, next.right), bottom: Math.max(0, next.bottom), left: Math.max(0, next.left) };
+    },
     setLocale(next) {
       if (disposed) return;
       locale = next;
