@@ -24,7 +24,7 @@ function findChromium() {
   return undefined;
 }
 
-const OUT = process.argv[2] || 'docs/screenshots/c_byjjge';
+const OUT = process.argv[2] || 'docs/screenshots/c_77rchn';
 mkdirSync(OUT, { recursive: true });
 const PORT = 5199;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -533,6 +533,185 @@ async function runSideways() {
   check(`${label}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
 }
+/**
+ * v0.3 after-the-run loop on a phone, all by real taps: a free run to the certificate with the stats
+ * network cut (the run must still finish), the overload level picker and "play again · overload N",
+ * the menu's daily entry, a full daily challenge against stubbed board answers (first challenger of
+ * the day), the share card and the daily board. `E2E_LOOP_SEED` overrides the free run's seed.
+ */
+const UNLOCKABLE = ['bumper_pad', 'jet_skates', 'party_horn'];
+const LOOP_DAY = '2026-12-07';
+const LOOP_SEED = Number(process.env.E2E_LOOP_SEED || 4);
+/** Same tag the server gives a player who never typed a name (functions/api/runs.ts defaultName). */
+function boardName(clientId) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < clientId.length; i++) h = Math.imul(h ^ clientId.charCodeAt(i), 0x01000193);
+  return `UNIT_${1000 + ((h >>> 0) % 9000)}`;
+}
+const TEST_CLIENT_ID = '00000000-0000-4000-8000-000000000000';
+
+async function runLoop(label, viewport, viaShareSheet) {
+  const tag = `${label}-pg`;
+  if (ONLY.length && !ONLY.includes(tag)) return;
+  const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+  // A phone with a share sheet (records what it was handed) or one without (clipboard fallback).
+  await ctx.addInitScript((sheet) => {
+    if (sheet) {
+      Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => { window.__sharedText = d.text; } });
+    } else {
+      Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    }
+  }, viaShareSheet);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+  const shot = (n) => page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  const visible = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; }), sel);
+  const tapAt = async (x, y) => {
+    await page.touchscreen.tap(x, y);
+    await sleep(280);
+  };
+  const tapSel = async (sel) => {
+    const el = page.locator(sel).filter({ visible: true }).first();
+    await el.scrollIntoViewIfNeeded().catch(() => {});
+    const b = await el.boundingBox();
+    await tapAt(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const text = async (sel) => (await page.locator(sel).first().innerText().catch(() => '')).trim();
+
+  /** Plays the current run to its certificate: first card of every belt, never the knob or the bounty. */
+  async function playToCertificate(beltParts) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 240000) {
+      const s = await st();
+      if (s.certificate) return true;
+      if (s.phase === 'clash') {
+        await waitForFn(async () => (await st()).phase !== 'clash', 30000);
+        continue;
+      }
+      if (s.phase === 'roundEnd') {
+        if (await visible('[data-act="returnPrep"]')) await tapSel('[data-act="returnPrep"]');
+        else await sleep(300);
+        continue;
+      }
+      if (s.phase === 'repair') {
+        await tapSel('.pb-bar__go');
+        continue;
+      }
+      if (s.phase === 'build') {
+        await sleep(900); // belt rolls in
+        const s2 = await st();
+        if (s2.phase !== 'build') continue;
+        if (s2.conveyor.length > 0) {
+          for (const c of s2.conveyor) beltParts?.push(c.part);
+          const p = await pts();
+          const card = p.parts[s2.conveyor[0].uid];
+          if (card) await tapAt(card.x, card.y);
+        }
+        await tapSel('.pb-bar__go');
+        await waitForFn(async () => (await st()).phase !== 'build', 4000);
+        continue;
+      }
+      await sleep(250);
+    }
+    return false;
+  }
+
+  // ---- 1. free run, stats network cut -----------------------------------------------------------
+  let attempted = 0;
+  await page.route('**/api/runs', (r) => { attempted++; return r.abort(); });
+  await page.route('**/api/leaderboard', (r) => r.abort());
+  await page.goto(`${BASE}/?test=1&seed=${LOOP_SEED}&lang=zh&stats=1&day=${LOOP_DAY}`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  let s = await st();
+  check(`${tag}: a fresh player starts plain (no level, no unlocks)`, s.mode === 'free' && s.overload === 0 && s.meta.overload === 0 && s.meta.parts.length === 0);
+  const freeDone = await playToCertificate(null);
+  s = await st();
+  check(`${tag}: network cut -> the run still finishes and the certificate opens`, freeDone && attempted >= 2, `reports tried ${attempted}`);
+  check(`${tag}: free run cleared (seed ${LOOP_SEED})`, s.outcome === 'factory', `outcome ${s.outcome}`);
+  await sleep(500);
+  const unlock = await text('.pb-pg__unlock');
+  check(`${tag}: first clear unlocks overload 1 and a new part, said in one line each`, /解锁 过载 1/.test(unlock) && /新零件解锁：碰碰车保险杠/.test(unlock), unlock.replace(/\n/g, ' | '));
+  check(`${tag}: certificate main button is "play again · overload 1"`, (await text('[data-act="again"]')) === '再来一局·过载 1');
+  check(`${tag}: unlock saved in the progress`, s.meta.overload === 1 && s.meta.parts.includes('bumper_pad'));
+  await shot('pg-01-free-clear');
+  // level picker: back to plain, then up to 1 again
+  await tapSel('[data-act="olpick"][data-arg="0"]');
+  check(`${tag}: picking the plain level relabels the main button`, (await text('[data-act="again"]')) === '再来一局');
+  await tapSel('[data-act="olpick"][data-arg="1"]');
+  check(`${tag}: picking level 1 shows its rule`, /过载 1：对手超频 \+0\.15/.test(await text('[data-role="level-rule"]')));
+  await tapSel('[data-act="again"]');
+  await sleep(800);
+  s = await st();
+  check(`${tag}: "play again · overload 1" starts a level-1 free run`, s.mode === 'free' && s.overload === 1 && !s.certificate && s.round === 1);
+  check(`${tag}: the top bar names the level`, (await text('.pb-badge--mode')) === '过载 1');
+  check(`${tag}: the prep page says what the level adds`, /对手超频 \+0\.15/.test(await text('.pb-strip')));
+  await shot('pg-02-overload1-prep');
+
+  // ---- 2. today's challenge from the menu, board answers stubbed -----------------------------------
+  await page.unroute('**/api/runs');
+  await page.unroute('**/api/leaderboard');
+  const posted = [];
+  await page.route('**/api/runs', async (r) => {
+    const body = JSON.parse(r.request().postData() || '{}');
+    posted.push(body);
+    const answer = body.status === 'end' ? { ok: true, verified: true, day: LOOP_DAY, mode: 'daily', stage: 3, j: 4321, ranked: true, players: 0 } : { ok: true };
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) });
+  });
+  const me = boardName(TEST_CLIENT_ID);
+  await page.route('**/api/leaderboard**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ source: 'd1', day: LOOP_DAY, total: 2, top: [{ rank: 1, name: 'UNIT_7777', stage: 7, j: 9000 }, { rank: 2, name: me, stage: 3, j: 4321 }], percentile: 0 }) }),
+  );
+  await tapSel('[data-act="menu"]');
+  check(`${tag}: the menu offers today's challenge`, (await text('.pb-menu__panel [data-act="daily"]')) === '今日挑战');
+  await shot('pg-03-daily-entry');
+  await tapSel('.pb-menu__panel [data-act="daily"]');
+  await sleep(800);
+  s = await st();
+  check(`${tag}: daily run: plain draft of the day, no level even with one unlocked`, s.mode === 'daily' && s.overload === 0 && s.day === LOOP_DAY && s.meta.overload === 1);
+  check(`${tag}: the top bar says today's challenge`, (await text('.pb-badge--daily')) === '今日');
+  const beltParts = [];
+  const dailyDone = await playToCertificate(beltParts);
+  s = await st();
+  check(`${tag}: daily played to the certificate`, dailyDone);
+  check(`${tag}: daily belts never carry an unlocked part`, beltParts.length >= 3 && beltParts.every((p) => !UNLOCKABLE.includes(p)), beltParts.join(','));
+  const end = posted.find((b) => b.status === 'end');
+  check(
+    `${tag}: daily end report carries the day and the clash log (round 1 = the wall)`,
+    !!end && end.mode === 'daily' && end.day === LOOP_DAY && Array.isArray(end.clashes) && end.clashes.length >= 1 && end.clashes.length <= 7 && end.clashes[0].target === 'WALL',
+    end ? `${end.clashes.length} clashes` : 'no end',
+  );
+  check(`${tag}: the daily start was reported`, posted.some((b) => b.status === 'start' && b.mode === 'daily'));
+  await waitForFn(async () => (await text('.pb-pg__status')) !== '' && !/正在上传/.test(await text('.pb-pg__status')), 5000);
+  check(`${tag}: players: 0 -> "first challenger of the day"`, (await text('.pb-pg__status[data-status="first"]')) === '今天第一位挑战者！');
+  check(`${tag}: the server's J is shown`, /4321 J/.test(await text('[data-role="daily-result"]')));
+  check(`${tag}: a finished daily unlocks the party horn`, /派对喇叭/.test(await text('.pb-pg__unlock')));
+  await shot('pg-04-daily-result');
+  await tapSel('[data-act="share"]');
+  await sleep(500);
+  const shareText = viaShareSheet ? await page.evaluate(() => window.__sharedText || '') : await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+  check(
+    `${tag}: share card: day, per-round grid, J and the link (${viaShareSheet ? 'share sheet' : 'clipboard'})`,
+    shareText.includes(LOOP_DAY) && /[✅❌]/.test(shareText) && shareText.includes('4321 J') && shareText.includes('https://rig-zero.pages.dev'),
+    JSON.stringify(shareText),
+  );
+  check(`${tag}: share button confirms`, (await text('[data-act="share"]')) === (viaShareSheet ? '已分享' : '战报已复制'));
+  check(`${tag}: share was reported`, posted.some((b) => b.status === 'share' && b.mode === 'daily'));
+  await shot('pg-05-daily-shared');
+  await tapSel('[data-act="board"]');
+  await waitForFn(async () => visible('.pb-pg__board[data-status="ready"]'), 4000);
+  check(`${tag}: daily board lists the top and marks my row`, (await page.locator('.pb-pg__row').count()) === 2 && (await page.locator('.pb-pg__row.is-me').count()) === 1);
+  await page.locator('.pb-pg__board').scrollIntoViewIfNeeded().catch(() => {});
+  await shot('pg-06-board');
+  check(`${tag}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  check(`${tag}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+}
 async function waitForFn(fn, ms) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
@@ -547,6 +726,8 @@ try {
   await run('m390', { width: 390, height: 844 }, true);
   await run('m360', { width: 360, height: 740 }, true);
   await runSideways();
+  await runLoop('m390', { width: 390, height: 844 }, true);
+  await runLoop('m360', { width: 360, height: 740 }, false);
 } catch (e) {
   console.log(`FAIL  e2e crashed: ${e && e.stack ? e.stack : e}`);
   failures++;

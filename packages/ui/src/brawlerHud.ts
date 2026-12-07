@@ -14,7 +14,7 @@ import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFrom
 import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
 import type { ThreatKey, AdviceReason } from '@core/guidance';
 import type { SlotId, WinReason } from '@core/clashTypes';
-import { createCertificateModal, type CertificateModal } from './certificateModal';
+import { createCertificateModal, type CertificateModal, type PostgameAct } from './certificateModal';
 import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
@@ -48,6 +48,10 @@ export interface BrawlerHudActions {
   onClosePreview?(): void;
   /** The overclock slider moved; the value is already a legal detent. */
   onOverclock?(value: number): void;
+  /** A button of the certificate's after-the-run block (see `postgamePanel.ts`). */
+  onPostgame?(act: PostgameAct, arg: string): void;
+  /** Menu: start today's challenge. */
+  onDaily?(): void;
 }
 
 export interface BrawlerHudOptions {
@@ -101,6 +105,8 @@ export interface HudViewExtras {
   readonly slotChips?: readonly { readonly slot: SlotId; readonly x: number; readonly y: number; readonly r: number; readonly kind: 'new' | 'star' | 'replace'; readonly target: boolean; readonly hover: boolean }[];
   /** One short prep-page notice (e.g. why a part cannot come off); replaces the strip's tip line. */
   readonly notice?: string | null;
+  /** What kind of run this is (v0.3): today's challenge, or a free run at an overload level (0 = plain, no badge). */
+  readonly mode?: { readonly kind: 'daily' } | { readonly kind: 'overload'; readonly level: number } | null;
 }
 
 export type HudView = 'prep' | 'battle';
@@ -144,8 +150,16 @@ export function renderTopCard(state: HudState, locale: Locale): string {
       ? `<button class="pb-foe" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-foe__name">${esc(shortName(state.opponent))}</span></button>`
       : `<span class="pb-foe pb-foe--static"><span class="pb-foe__name">${esc(state.opponent)}</span></span>`
     : '';
+  const mode = (state as HudState & HudViewExtras).mode;
+  const modeBadge =
+    mode?.kind === 'daily'
+      ? `<span class="pb-badge pb-badge--daily" data-mode="daily">${esc(M.postgame.dailyBadge)}</span>`
+      : mode?.kind === 'overload' && mode.level > 0
+        ? `<span class="pb-badge pb-badge--mode" data-mode="overload" data-level="${mode.level}">${esc(formatMessage(M.postgame.overloadBadge, { n: mode.level }))}</span>`
+        : '';
   return (
     `<span class="pb-badge" title="${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}">${Math.min(Math.max(state.round, 1), ROUND_COUNT)}/${ROUND_COUNT}</span>` +
+    modeBadge +
     `<span class="pb-dots" role="list">${dots}</span>` +
     (prep ? `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` : '') +
     (prep ? foe : '') +
@@ -223,6 +237,7 @@ export function renderActions(locale: Locale): string {
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
     `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
+    `<button class="pb-btn pb-btn--daily" type="button" data-act="daily">${esc(M.postgame.daily)}</button>` +
     `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
   );
 }
@@ -606,7 +621,12 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     getOwned: () => [],
     ...options.garage,
   });
-  const certificate = createCertificateModal(root, { onRestart: () => actions.onRestart?.(), onClose: () => actions.onCloseArchive?.(), copy: options.copy });
+  const certificate = createCertificateModal(root, {
+    onRestart: () => actions.onRestart?.(),
+    onClose: () => actions.onCloseArchive?.(),
+    onPostgame: (act, arg) => actions.onPostgame?.(act, arg),
+    copy: options.copy,
+  });
 
   const zoneText = (oc: number): { zone: 'blue' | 'yellow' | 'red'; text: string } => {
     const M = MESSAGES[locale].hud;
@@ -807,6 +827,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         menuOpen = false;
         paint();
         actions.onRestart?.();
+        break;
+      case 'daily':
+        menuOpen = false;
+        paint();
+        actions.onDaily?.();
         break;
       case 'refit':
         overlay = 'chassis';

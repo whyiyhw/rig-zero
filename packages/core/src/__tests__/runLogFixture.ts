@@ -7,7 +7,7 @@ import { runClashLean } from '../clash';
 import { createClashRng } from '../clash';
 import { encodeVsCode } from '../codec';
 import { WALL_TARGET, dailyClashSeed, dailySeed, dailyTarget } from '../daily';
-import { chooseBounty, chooseChassis, createDraft, installOffer, repairReshuffle, resolveClash, retryRound, setOverclock, type DraftState } from '../draft';
+import { chooseBounty, chooseChassis, createDraft, installOffer, repairReshuffle, resolveClash, retryRound, setOverclock, type DraftOptions, type DraftState } from '../draft';
 import type { ClashLogEntry, RunMode } from '../runReplay';
 
 export interface FixtureRun {
@@ -28,6 +28,8 @@ export interface FixtureOptions {
   readonly repairSwap?: boolean;
   /** Round-3 hull. */
   readonly chassis?: 'standard' | 'feather' | 'crawler';
+  /** Free runs only: overload level and unlocked parts (a daily always starts plain). */
+  readonly draft?: DraftOptions;
 }
 
 /**
@@ -36,7 +38,7 @@ export interface FixtureOptions {
  */
 export function playLoggedRun(runSeed: number, mode: RunMode, day: string, options: FixtureOptions = {}, maxClashes = 12): FixtureRun {
   const rng = createClashRng((runSeed * 2654435761) | 0);
-  let st = createDraft(mode === 'daily' ? dailySeed(day) : runSeed);
+  let st = mode === 'daily' ? createDraft(dailySeed(day)) : createDraft(runSeed, options.draft ?? {});
   const log: ClashLogEntry[] = [];
   let totalJ = 0;
   let wonJ = 0;

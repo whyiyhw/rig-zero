@@ -6,7 +6,7 @@
  *   V2  C  PP PP PP PP PP PP  O  KK
  *   ^^  ^  ^^^^^^^^^^^^^^^^^  ^  ^^
  *   |   |  6 slots, part+star |  checksum (2)
- *   |   |  (part 0..24,       |  overclock detent 0..31
+ *   |   |  (part 0..27,       |  overclock detent 0..31
  *   |   |   star 0..2)        |
  *   |   chassis 0..2          |
  *   prefix

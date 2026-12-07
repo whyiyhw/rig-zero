@@ -124,7 +124,7 @@ describe('codex lighting', () => {
     const p = recordBuildInCodex(EMPTY_CODEX, b);
     expect(p.usedPartIds).toEqual(['rocket', 'anvil']);
     expect(p.goldStarPartIds).toEqual(['anvil']);
-    expect(codexCounts(p)).toEqual({ used: 2, gold: 1, total: 24 });
+    expect(codexCounts(p)).toEqual({ used: 2, gold: 1, total: 27 });
     const q = recordBuildInCodex(p, makeBuild({ back: 'rocket', top: 'duck_head' }));
     expect(q.usedPartIds).toEqual(['rocket', 'anvil', 'duck_head']);
     expect(q.goldStarPartIds).toEqual(['anvil']);

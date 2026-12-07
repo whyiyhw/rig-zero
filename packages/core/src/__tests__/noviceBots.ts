@@ -23,6 +23,8 @@ import {
   type PartId,
   lossesBefore,
   pickFromPool,
+  overloadTarget,
+  repairReshuffle,
 } from '../index';
 
 /** `skilled` is the yardstick on the other end: a wish-list drafter who also picks the hull. */
@@ -34,6 +36,30 @@ const WISH_ORDER: readonly PartId[] = [
   'chrono_watch', 'microwave_core', 'nitro_brake', 'warp_thruster', 'suction_grapple', 'mag_thief',
 ];
 const HEAVY: readonly PartId[] = ['anvil', 'buzzsaw', 'magnet', 'twin_turbo', 'mini_welder'];
+/** Parts off the wish list (the out-of-run unlocks) rank last. */
+const wishRank = (part: PartId): number => {
+  const i = WISH_ORDER.indexOf(part);
+  return i < 0 ? WISH_ORDER.length : i;
+};
+
+/**
+ * The skilled player's repair bench: re-roll the belt once (when the run still allows it) and swap
+ * the lowest-ranked installed part for the best offer, if that offer ranks higher.
+ */
+function skilledRepair(st: DraftState): DraftState {
+  const rolled = repairReshuffle(st);
+  if (!rolled || rolled.conveyors.length === 0) return st;
+  const belt = rolled.conveyors[0];
+  let best = belt[0];
+  for (const o of belt) if (wishRank(o.part) < wishRank(best.part)) best = o;
+  let worst: (typeof SLOT_IDS)[number] | null = null;
+  for (const slot of SLOT_IDS) {
+    const p = rolled.build.loadout[slot];
+    if (p && (worst === null || wishRank(p) > wishRank(rolled.build.loadout[worst]!))) worst = slot;
+  }
+  if (worst === null || wishRank(best.part) >= wishRank(rolled.build.loadout[worst]!)) return { ...rolled, conveyors: [] };
+  return installOffer(rolled, best.uid, worst) ?? { ...rolled, conveyors: [] };
+}
 
 const RARITY_RANK = { C: 0, R: 1, E: 2, L: 3 } as const;
 
@@ -42,7 +68,8 @@ export function seedGhostTarget(d: DraftState): ClashTarget {
   const pool = SEED_GHOSTS.filter((g) => g.round === d.round) as GhostRecord[];
   const g = pickFromPool(pool, d.seed, d.round, lossesBefore(d.history, d.round));
   if (!g) return d.target;
-  return { kind: 'ghost', name: g.name, build: { chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock } };
+  // Same as the entry: a re-picked opponent gets the run's overload too (the draft's own target already has it).
+  return overloadTarget({ kind: 'ghost', name: g.name, build: { chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock } }, d.round, d.overload ?? 0);
 }
 
 export interface NoviceRun {
@@ -59,7 +86,7 @@ function takeOffer(st: DraftState, kind: NoviceKind, rng: ReturnType<typeof crea
     const owned = new Set(Object.values(st.build.loadout));
     let bestRank = Infinity;
     for (const o of belt) {
-      const rank = WISH_ORDER.indexOf(o.part) + (owned.has(o.part) ? 4 : 0);
+      const rank = wishRank(o.part) + (owned.has(o.part) ? 4 : 0);
       if (rank < bestRank) {
         bestRank = rank;
         pick = o;
@@ -86,15 +113,22 @@ function takeOffer(st: DraftState, kind: NoviceKind, rng: ReturnType<typeof crea
   return { ...st, conveyors: st.conveyors.slice(1) };
 }
 
-export function playNovice(seed: number, kind: NoviceKind, overclock = 1): NoviceRun {
+/** Free-play options of the run: overload level and unlocked parts (v0.3). */
+export interface NoviceRunOptions {
+  readonly overload?: number;
+  readonly extraParts?: readonly PartId[];
+}
+
+export function playNovice(seed: number, kind: NoviceKind, overclock = 1, options: NoviceRunOptions = {}): NoviceRun {
   const rng = createClashRng((seed * 2654435761) | 0);
-  let st = createDraft(seed);
+  let st = createDraft(seed, { overload: options.overload, extraParts: options.extraParts });
   const firstTryWins: boolean[] = Array(6).fill(false);
   const cleared: boolean[] = Array(6).fill(false);
   let reached = 1;
   let guard = 0;
   while (st.phase !== 'done' && guard++ < 80) {
     if (st.phase === 'repair') {
+      if (kind === 'skilled') st = skilledRepair(st);
       st = retryRound(st)!;
       continue;
     }
@@ -132,12 +166,12 @@ export interface NoviceStats {
   readonly factory: number;
 }
 
-export function sweepNovice(kind: NoviceKind, runs: number, overclock = 1, seedBase = 1): NoviceStats {
+export function sweepNovice(kind: NoviceKind, runs: number, overclock = 1, seedBase = 1, options: NoviceRunOptions = {}): NoviceStats {
   const pass = Array(6).fill(0);
   const first = Array(6).fill(0);
   let factory = 0;
   for (let i = 0; i < runs; i++) {
-    const r = playNovice(seedBase + i, kind, overclock);
+    const r = playNovice(seedBase + i, kind, overclock, options);
     for (let k = 0; k < 6; k++) {
       if (r.cleared[k]) pass[k]++;
       if (r.firstTryWins[k]) first[k]++;

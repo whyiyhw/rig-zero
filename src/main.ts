@@ -71,6 +71,30 @@ import {
   type SlotId,
   lossesBefore,
   pickFromPool,
+  // v0.3 after-the-run loop
+  MAX_LOG_CLASHES,
+  STAGE_CLEARED,
+  WALL_TARGET,
+  clampOverload,
+  dailyClashSeed,
+  dailySeed,
+  dailyTarget,
+  dateKeyUtc8,
+  defaultBoardName,
+  draftOptionsFor,
+  isDateKey,
+  nextRunLevel,
+  overloadRuleOf,
+  overloadTarget,
+  parseMeta,
+  roundsCleared,
+  settleMeta,
+  shareGrid,
+  OVERLOAD_MAX,
+  type ClashLogEntry,
+  type MetaProgress,
+  type PlayMode,
+  type PostgameView,
 } from '@core/index';
 import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
@@ -81,6 +105,14 @@ import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
 import { watchFrame } from '@ui/orientation';
 import { readMuted, writeMuted } from '@ui/soundPref';
+import { createMetaStore } from '@ui/metaStorage';
+import { fetchLeaderboard, getClientId, newUuid, nextRunIndex, reportRun } from '@ui/statsClient';
+import { dailyStatusOf } from '@ui/postgamePanel';
+
+/** Link printed on every shared daily result. */
+const SHARE_URL = 'https://rig-zero.pages.dev';
+/** Rows of the daily board shown under the result. */
+const BOARD_ROWS = 10;
 
 /** Strictly read-only bridge mounted only under `?test=1` (AGENTS.md hard line 3): no method may mutate state. */
 export interface Rig0TestBridge {
@@ -119,6 +151,14 @@ export interface Rig0TestState {
   readonly vs: string | null;
   readonly certificate: boolean;
   readonly assets: ClashSceneHandle['readyAssets'];
+  /** v0.3: free play or today's challenge, the run's overload level, the day of a daily. */
+  readonly mode: PlayMode;
+  readonly overload: number;
+  readonly day: string | null;
+  /** Out-of-run progress (copy). */
+  readonly meta: MetaProgress;
+  /** The certificate's after-the-run block (copy), null before the run ends. */
+  readonly postgame: PostgameView | null;
 }
 
 declare global {
@@ -133,6 +173,10 @@ interface Query {
   readonly seed: number;
   readonly vsCode: string | null;
   readonly vs: MachineBuild | null;
+  /** `?test=1&day=YYYY-MM-DD`: the daily challenge's day (test mode only; real play uses today, UTC+8). */
+  readonly testDay: string | null;
+  /** `?test=1&meta=<n>`: start with overload 1..n unlocked and the first part (test mode only, memory). */
+  readonly testMeta: MetaProgress | null;
 }
 
 function parseQuery(): Query {
@@ -145,7 +189,33 @@ function parseQuery(): Query {
   const decoded = raw ? decodeVsCode(raw) : null;
   // Poison guard: only a machine a real player could field by round 6 may wait there.
   const valid = decoded && isLegalBuildForRound(decoded, ROUND_COUNT) ? decoded : null;
-  return { search, testMode, seed, vsCode: valid && raw ? raw.trim().toUpperCase() : null, vs: valid ? valid.build : null };
+  const day = params.get('day');
+  const metaLevel = Number(params.get('meta'));
+  const testMeta =
+    testMode && Number.isInteger(metaLevel) && metaLevel > 0
+      ? parseMeta({ v: 1, overload: Math.min(OVERLOAD_MAX, metaLevel), parts: ['bumper_pad'], clears: 1, dailyRuns: 0 })
+      : null;
+  return {
+    search,
+    testMode,
+    seed,
+    vsCode: valid && raw ? raw.trim().toUpperCase() : null,
+    vs: valid ? valid.build : null,
+    testDay: testMode && day && isDateKey(day) ? day : null,
+    testMeta,
+  };
+}
+
+/** The anonymous run record sent to `/api/runs` (`@ui/statsClient`). */
+interface RunTrack {
+  readonly id: string;
+  readonly mode: PlayMode;
+  readonly day: string | undefined;
+  readonly index: number;
+  readonly clashes: ClashLogEntry[];
+  /** J of the won clashes (the board's J, before the server replays it). */
+  wonJ: number;
+  ended: boolean;
 }
 
 function randomSeed(): number {
@@ -190,7 +260,51 @@ function bootstrap(): void {
   let playerShakeoffs = 0;
   let settled = false;
 
-  let draft: DraftState = createDraft(baseSeed(), { vs: vsMachine });
+  // ---- after-the-run loop (v0.3): overload ladder, unlocks, daily challenge, run reports ----------
+  const metaStore = createMetaStore({ memoryOnly: q.testMode, seed: q.testMeta ?? undefined });
+  let meta: MetaProgress = metaStore.load();
+  let mode: PlayMode = 'free';
+  /** Overload level of the current (or next) free run. */
+  let level = 0;
+  /** Day of the current daily challenge (UTC+8 date key). */
+  let dailyDay = '';
+  let postgame: PostgameView | null = null;
+  const clientId = getClientId({ search: q.search });
+  // `?test=1` keeps the stats client silent; `?test=1&stats=1` lets an e2e see (and stub) the requests.
+  // Client id and run index still come from the test-mode path, so real storage is never touched.
+  const statsOn = !q.testMode || new URLSearchParams(q.search).get('stats') === '1';
+  const statsOpts = { search: statsOn ? '' : q.search };
+
+  /** A daily is the plain run of the day for everyone; free play takes the level and the unlocked parts. */
+  const draftFor = (): DraftState =>
+    mode === 'daily' ? createDraft(dailySeed(dailyDay), draftOptionsFor('daily', meta, 0)) : createDraft(baseSeed(), { vs: vsMachine, ...draftOptionsFor('free', meta, level) });
+
+  const newRun = (): RunTrack => ({
+    id: newUuid(),
+    mode,
+    day: mode === 'daily' ? dailyDay : undefined,
+    index: nextRunIndex({ search: q.search }),
+    clashes: [],
+    wonJ: 0,
+    ended: false,
+  });
+  const reportOf = (t: RunTrack, status: 'start' | 'leave' | 'end' | 'share') => ({
+    runId: t.id,
+    clientId,
+    mode: t.mode,
+    day: t.day,
+    runIndex: t.index,
+    status,
+    clashes: status === 'start' || status === 'share' ? undefined : t.clashes.slice(),
+  });
+  let run: RunTrack = newRun();
+  void reportRun(reportOf(run, 'start'), statsOpts);
+  // Leaving mid-run: one beacon so the funnel knows how far it got.
+  window.addEventListener('pagehide', () => {
+    if (!run.ended) void reportRun(reportOf(run, 'leave'), { ...statsOpts, beacon: true });
+  });
+
+  let draft: DraftState = draftFor();
   let uiPhase: Phase = 'build';
   let banner: HudState['banner'] = null;
   let muted = readMuted();
@@ -246,7 +360,8 @@ function bootstrap(): void {
     pickFromPool(pool, draft.seed, round, lossesBefore(draft.history, round));
 
   const ensureGhost = (round: number): Promise<void> => {
-    if (round < 2 || round >= ROUND_COUNT) return Promise.resolve();
+    // The daily never asks the ghost feed: its opponents are fixed for the day.
+    if (mode === 'daily' || round < 2 || round >= ROUND_COUNT) return Promise.resolve();
     const known = pendingGhost.get(round);
     if (known) return known;
     const myRun = runId;
@@ -282,9 +397,14 @@ function bootstrap(): void {
     return job;
   };
 
-  /** Regular-shift opponent: the picked ghost replaces the preset target. */
+  /**
+   * Regular-shift opponent: the picked ghost replaces the preset target (with the run's overload).
+   * A daily always faces `dailyTarget` of the day: no ghost feed, no `?vs=`, no adaptive re-pick.
+   */
   const withGhost = (d: DraftState): DraftState => {
-    if (d.phase === 'done' || d.bounty !== 'regular' || d.round < 2 || d.round >= ROUND_COUNT) return d;
+    if (d.phase === 'done') return d;
+    if (mode === 'daily') return { ...d, target: dailyTarget(dailyDay, d.round, d.bounty === 'bounty') };
+    if (d.bounty !== 'regular' || d.round < 2 || d.round >= ROUND_COUNT) return d;
     const hit = ghostByRound.get(d.round);
     if (!hit) return d;
     const g = hit.record;
@@ -293,11 +413,11 @@ function bootstrap(): void {
       name: g.name,
       build: { chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock },
     };
-    return { ...d, target };
+    return { ...d, target: overloadTarget(target, d.round, d.overload ?? 0) };
   };
 
   const aiTagOf = (d: DraftState): AiTag | null => {
-    if (d.bounty !== 'regular') return null;
+    if (mode === 'daily' || d.bounty !== 'regular') return null;
     return ghostByRound.get(d.round)?.record.aiTag ?? null;
   };
 
@@ -399,13 +519,12 @@ function bootstrap(): void {
       integrity: d.integrity,
       integrityMax: INTEGRITY_CELLS,
       muted,
-      vsLabel: vsCodeLabel,
+      vsLabel: mode === 'daily' ? null : vsCodeLabel,
       opponent: d.target.kind === 'ghost' ? d.target.name : null,
       intel: intelNow(),
       bountyChosen: d.bounty === 'bounty',
       synergies: activeSynergies(synergyOf(d.build)),
       banner,
-      certificate: certificate ?? archivedCert,
       hint: hintFor(),
       consoleHeight: scene.getConsoleHeight(),
       locale,
@@ -427,6 +546,8 @@ function bootstrap(): void {
       leverLocked: locked(),
       canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
       verdict: uiPhase === 'roundEnd' ? verdict : null,
+      mode: mode === 'daily' ? { kind: 'daily' } : { kind: 'overload', level: d.overload ?? 0 },
+      certificate: certificate ? (postgame ? { ...certificate, postgame } : certificate) : archivedCert,
     };
   };
 
@@ -532,7 +653,7 @@ function bootstrap(): void {
       locale: localeStore.get(),
     };
     render();
-    if (passed) {
+    if (passed && mode === 'free') {
       void submitGhost({ vsCode: code, name: handleName(), round: ROUND_COUNT, final: true }, { search: q.search });
     }
   };
@@ -573,6 +694,99 @@ function bootstrap(): void {
     }
     hud.garage.refresh();
     if (settledBadges.fresh.length > 0) hud.garage.toast(settledBadges.fresh);
+
+    // After-the-run loop: ladder + unlocks, the daily result, and the run's final report.
+    const played = mode === 'daily' ? 0 : clampOverload(final.overload ?? 0);
+    const settledMeta = settleMeta(meta, { mode, overload: played, cleared: factory });
+    meta = settledMeta.progress;
+    metaStore.save(meta);
+    const outcomes = run.clashes.map((c) => ({ round: c.round, won: c.won }));
+    postgame = {
+      mode,
+      overload: played,
+      unlocked: meta.overload,
+      pick: mode === 'daily' ? Math.min(level, meta.overload) : nextRunLevel(meta, played, factory),
+      newOverload: settledMeta.newOverload,
+      newParts: settledMeta.newParts,
+      daily: mode === 'daily' ? { day: dailyDay, cleared: roundsCleared(outcomes), grid: shareGrid(outcomes), j: Math.round(run.wonJ), status: 'sending' } : undefined,
+      share: 'idle',
+      board: null,
+    };
+    void sendEnd(run);
+  };
+
+  const sendEnd = async (track: RunTrack): Promise<void> => {
+    track.ended = true;
+    const answer = await reportRun(reportOf(track, 'end'), statsOpts);
+    if (track !== run || !postgame?.daily) return;
+    const r = dailyStatusOf(answer);
+    postgame = { ...postgame, daily: { ...postgame.daily, status: r.status, j: r.j ?? postgame.daily.j, percentile: r.percentile } };
+    render();
+  };
+
+  const shareDaily = async (): Promise<void> => {
+    const pg = postgame;
+    if (!pg?.daily) return;
+    const P = MESSAGES[localeStore.get()].postgame;
+    const d = pg.daily;
+    const text = formatMessage(P.shareText, {
+      day: d.day,
+      grid: d.grid,
+      stage: d.cleared >= ROUND_COUNT ? P.dailyCleared : formatMessage(P.dailyStage, { n: d.cleared }),
+      j: d.j,
+      url: SHARE_URL,
+    });
+    const track = run;
+    void reportRun(reportOf(track, 'share'), statsOpts);
+    const copy = async (): Promise<'copied' | 'failed'> => {
+      try {
+        if (!navigator.clipboard?.writeText) return 'failed';
+        await navigator.clipboard.writeText(text);
+        return 'copied';
+      } catch {
+        return 'failed';
+      }
+    };
+    let result: 'shared' | 'copied' | 'failed';
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ text });
+        result = 'shared';
+      } catch (e) {
+        // The player closed the share sheet: nothing to report back.
+        if ((e as { name?: string } | null)?.name === 'AbortError') return;
+        result = await copy();
+      }
+    } else result = await copy();
+    if (track !== run || !postgame) return;
+    postgame = { ...postgame, share: result };
+    render();
+  };
+
+  const toggleBoard = async (): Promise<void> => {
+    const pg = postgame;
+    if (!pg?.daily) return;
+    if (pg.board) {
+      postgame = { ...pg, board: null };
+      render();
+      return;
+    }
+    postgame = { ...pg, board: { status: 'loading', total: 0, rows: [] } };
+    render();
+    const track = run;
+    const d = pg.daily;
+    const reached = run.clashes.reduce((m, c) => Math.max(m, c.round), 1);
+    const stage = d.cleared >= ROUND_COUNT ? STAGE_CLEARED : reached;
+    const board = await fetchLeaderboard(d.day, { stage, j: d.j }, statsOpts);
+    if (track !== run || !postgame?.board) return;
+    const me = defaultBoardName(clientId);
+    postgame = {
+      ...postgame,
+      board: board
+        ? { status: 'ready', total: board.total, rows: board.top.slice(0, BOARD_ROWS).map((e) => ({ ...e, me: e.name === me })), percentile: board.percentile }
+        : { status: 'offline', total: 0, rows: [] },
+    };
+    render();
   };
 
   // ---- clash lifecycle -----------------------------------------------------------
@@ -587,6 +801,17 @@ function bootstrap(): void {
     const fought = before.target;
     const resolved = resolveClash(before, result, seconds, clashSeed);
     const won = result.winner === 'player';
+    // The run report carries every clash as launched; the server replays them (MAX_LOG_CLASHES is the most a run can have).
+    if (run.clashes.length < MAX_LOG_CLASHES) {
+      run.clashes.push({
+        round: before.round,
+        seed: clashSeed,
+        player: encodeVsCode(before.build),
+        target: fought.kind === 'wall' ? WALL_TARGET : encodeVsCode(fought.build),
+        won,
+      });
+    }
+    if (won) run.wonJ += result.totalEnergy;
     runClashes.push({
       round: before.round,
       won,
@@ -606,7 +831,7 @@ function bootstrap(): void {
     }
     if (won) {
       banner = { kind: 'clear', text: bannerText(localeStore.get(), resolved.phase === 'done' ? 'finalClear' : 'clear', before.round) };
-      if (before.round >= 2 && before.round < ROUND_COUNT) {
+      if (mode === 'free' && before.round >= 2 && before.round < ROUND_COUNT) {
         void submitGhost({ vsCode: encodeVsCode(before.build), name: handleName(), round: before.round, final: false }, { search: q.search });
       }
     } else {
@@ -654,7 +879,13 @@ function bootstrap(): void {
     codexProgress = recordBuildInCodex(codexProgress, d.build);
     store.saveCodex(codexProgress);
     if (Object.values(d.build.stars).some((lv) => lv === 3)) reachedLv3 = true;
-    clashSeed = q.testMode ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0 : randomSeed();
+    // A daily clash must use the day's seed for this round and attempt, or the board would not accept it.
+    clashSeed =
+      mode === 'daily'
+        ? dailyClashSeed(dailyDay, draft.round, draft.attempts)
+        : q.testMode
+          ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0
+          : randomSeed();
     liveToken = ++clashToken;
     uiPhase = 'clash';
     previewUid = null;
@@ -874,7 +1105,16 @@ function bootstrap(): void {
   );
 
   // ---- hud ---------------------------------------------------------------------
-  const restart = (): void => {
+  /** New run: same mode and level unless told otherwise. An unfinished run is reported as left. */
+  const restart = (next: { mode?: PlayMode; level?: number } = {}): void => {
+    if (!run.ended) {
+      run.ended = true;
+      void reportRun(reportOf(run, 'leave'), statsOpts);
+    }
+    if (next.mode) mode = next.mode;
+    if (next.level !== undefined) level = Math.min(clampOverload(next.level), meta.overload);
+    if (mode === 'daily') dailyDay = q.testDay ?? dateKeyUtc8(Date.now());
+    postgame = null;
     runId++;
     liveToken = 0;
     clashToken++;
@@ -889,7 +1129,9 @@ function bootstrap(): void {
     hud.hideTicker(true);
     ghostByRound.clear();
     pendingGhost.clear();
-    draft = createDraft(baseSeed(), { vs: vsMachine });
+    draft = draftFor();
+    run = newRun();
+    void reportRun(reportOf(run, 'start'), statsOpts);
     archivedCert = null;
     runClashes = [];
     reachedLv3 = false;
@@ -904,6 +1146,15 @@ function bootstrap(): void {
     totalJoules = 0;
     scrappedBy = null;
     refresh();
+    void ensureGhost(draft.round);
+  };
+
+  /** One line on the prep page naming what this run adds (the daily, or the level's own rule). */
+  const announceRun = (): void => {
+    const P = MESSAGES[localeStore.get()].postgame;
+    if (mode === 'daily') return showNotice(P.dailyStarted);
+    const rule = overloadRuleOf(draft.overload ?? 0);
+    if (rule) showNotice(formatMessage(P.ruleLine, { n: draft.overload ?? 0, rule: P.rules[rule] }));
   };
 
   const hud = createBrawlerHud(hudRoot, {
@@ -957,7 +1208,7 @@ function bootstrap(): void {
         } catch {
           /* the address bar is a nicety; the run restarts either way */
         }
-        restart();
+        restart({ mode: 'free' });
       },
     },
     actions: {
@@ -1005,7 +1256,25 @@ function bootstrap(): void {
         }
         render();
       },
-      onRestart: restart,
+      onRestart: () => restart(),
+      onDaily() {
+        restart({ mode: 'daily' });
+        announceRun();
+      },
+      onPostgame(act, arg) {
+        if (act === 'again') {
+          restart({ mode: 'free', level: Number(arg) || 0 });
+          announceRun();
+        } else if (act === 'daily') {
+          restart({ mode: 'daily' });
+          announceRun();
+        } else if (act === 'olpick') {
+          if (!postgame) return;
+          postgame = { ...postgame, pick: Math.min(clampOverload(Number(arg)), meta.overload) };
+          render();
+        } else if (act === 'share') void shareDaily();
+        else if (act === 'board') void toggleBoard();
+      },
       onPickChassis(chassis) {
         apply(chooseChassis(draft, chassis));
       },
@@ -1066,6 +1335,11 @@ function bootstrap(): void {
     vs: vsCodeLabel,
     certificate: certificate !== null,
     assets: scene.readyAssets,
+    mode,
+    overload: draft.overload ?? 0,
+    day: mode === 'daily' ? dailyDay : null,
+    meta: { ...meta, parts: meta.parts.slice() },
+    postgame: postgame ? JSON.parse(JSON.stringify(postgame)) : null,
   });
 
   if (q.testMode) {

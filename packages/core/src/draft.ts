@@ -9,10 +9,11 @@
  */
 
 import {
+  BASE_PART_IDS,
   BASE_SLOT_IDS,
   EXT_SLOT_IDS,
-  PART_IDS,
   SLOT_IDS,
+  UNLOCKABLE_PART_IDS,
   type ChassisId,
   type ClashResult,
   type ClashTarget,
@@ -31,6 +32,7 @@ import { intelOf } from './synergy';
 import { CLASH_TICK_HZ, SETTLE_TICKS, createClashRng } from './clash';
 import { isLegalBuildForRound } from './codec';
 import { SEED_GHOSTS } from './seedGhosts';
+import { clampOverload, overloadAllowsReshuffle, overloadKeepsPick, overloadTarget } from './overload';
 
 export { SEED_GHOSTS };
 
@@ -205,12 +207,23 @@ const TIER_SALT: Readonly<Record<ConveyorTier, number>> = {
 
 const STARTER_OFFER: ConveyorOffer = { uid: 'r1-rocket', part: 'rocket', rarity: 'C', bonus: false };
 
-/** Seeded, weighted, distinct 3-pick-1. Deterministic for a given round, seed and tier. */
-export function rollConveyor(round: number, seed: number, tier: ConveyorTier): ConveyorOffer[] {
+/** Only real unlockable ids, each once, in table order (anything else is dropped). */
+export function cleanExtraParts(extra: readonly unknown[] | null | undefined): PartId[] {
+  if (!extra || extra.length === 0) return [];
+  return UNLOCKABLE_PART_IDS.filter((id) => extra.includes(id));
+}
+
+/**
+ * Seeded, weighted, distinct 3-pick-1. Deterministic for a given round, seed, tier and pool.
+ * The pool is the 24 base parts plus `extraParts` (out-of-run unlocks, free play only); with no
+ * extras it is exactly the pool every run had before the unlocks existed, so daily challenges and
+ * their server replay draw the same belts.
+ */
+export function rollConveyor(round: number, seed: number, tier: ConveyorTier, extraParts: readonly PartId[] = []): ConveyorOffer[] {
   if (tier === 'starter') return [STARTER_OFFER];
   const rng = createClashRng(((seed >>> 0) ^ Math.imul(round + 1, 0x9e3779b1) ^ TIER_SALT[tier]) | 0);
   const weights = tier === 'bounty' ? BOUNTY_RARITY_WEIGHTS : RARITY_WEIGHTS_BY_ROUND[Math.min(round, LAST_PICK_ROUND) - 1];
-  const pool = PART_IDS.slice();
+  const pool: PartId[] = [...BASE_PART_IDS, ...cleanExtraParts(extraParts)];
   const out: ConveyorOffer[] = [];
   while (out.length < CONVEYOR_SIZE && pool.length > 0) {
     let total = 0;
@@ -284,6 +297,10 @@ export interface DraftState {
    * what that socket held before. Empty / absent otherwise.
    */
   readonly roundPicks?: readonly LastPick[];
+  /** Overload level of this run (`./overload`); 0 / absent = the plain run. */
+  readonly overload?: number;
+  /** Out-of-run unlocks that join the belts (free play only); absent = the 24 base parts. */
+  readonly extraParts?: readonly PartId[];
 }
 
 export interface LastPick {
@@ -297,6 +314,10 @@ export interface LastPick {
 
 export interface DraftOptions {
   readonly vs?: MachineBuild | null;
+  /** Overload level 0..OVERLOAD_MAX (free play). */
+  readonly overload?: number;
+  /** Unlocked parts that may show up on the belts (free play). */
+  readonly extraParts?: readonly PartId[];
 }
 
 /** Slots a player may occupy: base four, plus what the refit and beaten bounties opened. */
@@ -375,15 +396,23 @@ export function createDraft(seed: number, options: DraftOptions = {}): DraftStat
     history: [],
     target: { kind: 'wall' },
     vs: options.vs ? { ...options.vs, loadout: { ...options.vs.loadout }, stars: { ...options.vs.stars } } : null,
+    overload: clampOverload(options.overload ?? 0),
+    extraParts: cleanExtraParts(options.extraParts),
   };
   return enterRound(base, 1, false);
 }
 
+/** The opponent of `round` with the run's overload applied. */
+function targetOf(state: DraftState, round: number, bounty: boolean): ClashTarget {
+  return overloadTarget(targetForRound(round, bounty, state.vs), round, state.overload ?? 0);
+}
+
 function enterRound(state: DraftState, round: number, withBountyBonus: boolean): DraftState {
   const conveyors: ConveyorOffer[][] = [];
-  if (withBountyBonus) conveyors.push(rollConveyor(round, state.seed, 'bounty'));
+  const extra = state.extraParts ?? [];
+  if (withBountyBonus) conveyors.push(rollConveyor(round, state.seed, 'bounty', extra));
   if (round === 1) conveyors.push(rollConveyor(round, state.seed, 'starter'));
-  else if (round <= LAST_PICK_ROUND) conveyors.push(rollConveyor(round, state.seed, 'regular'));
+  else if (round <= LAST_PICK_ROUND && overloadKeepsPick(round, state.overload ?? 0)) conveyors.push(rollConveyor(round, state.seed, 'regular', extra));
   const roundStatus = state.roundStatus.slice() as RoundStatus[];
   roundStatus[round - 1] = 'active';
   return {
@@ -396,7 +425,7 @@ function enterRound(state: DraftState, round: number, withBountyBonus: boolean):
     attempts: 0,
     reshufflesLeft: 0,
     repairSwapsLeft: 0,
-    target: targetForRound(round, false, state.vs),
+    target: targetOf(state, round, false),
   };
 }
 
@@ -592,7 +621,7 @@ export function chooseChassis(state: DraftState, chassis: ChassisId): DraftState
 export function chooseBounty(state: DraftState, mode: BountyMode): DraftState | null {
   const plan = roundPlan(state.round);
   if (state.phase !== 'build' || !plan.bountyChoice || mode === state.bounty) return null;
-  return { ...state, bounty: mode, target: targetForRound(state.round, mode === 'bounty', state.vs) };
+  return { ...state, bounty: mode, target: targetOf(state, state.round, mode === 'bounty') };
 }
 
 /**
@@ -635,7 +664,7 @@ export function resolveClash(input: DraftState, result: ClashResult, clashSecond
     phase: 'repair',
     defeatReason: result.reason,
     conveyors: [],
-    reshufflesLeft: 1,
+    reshufflesLeft: overloadAllowsReshuffle(state.overload ?? 0) ? 1 : 0,
     repairSwapsLeft: 1,
   };
 }
@@ -643,7 +672,7 @@ export function resolveClash(input: DraftState, result: ClashResult, clashSecond
 /** Repair option A: re-roll the belt once. Its offers may only swap an installed part out. */
 export function repairReshuffle(state: DraftState): DraftState | null {
   if (state.phase !== 'repair' || state.reshufflesLeft <= 0) return null;
-  return { ...state, conveyors: [rollConveyor(state.round, state.seed + state.attempts * 7919 + 1, 'repair')], reshufflesLeft: 0 };
+  return { ...state, conveyors: [rollConveyor(state.round, state.seed + state.attempts * 7919 + 1, 'repair', state.extraParts ?? [])], reshufflesLeft: 0 };
 }
 
 /** Repair option B is free re-arranging (`movePart` / `setOverclock`); this returns to the lever. */

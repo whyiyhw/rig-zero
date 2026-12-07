@@ -28,6 +28,7 @@ import {
   type DraftState,
   type MachineBuild,
   type PartId,
+  UNLOCKABLE_PART_IDS,
 } from '../index';
 import { sweepNovice } from './noviceBots';
 
@@ -242,6 +243,7 @@ describe('novice on-ramp (v0.2.2)', () => {
   //   now rarest         0.78  0.69  0.50  0.34  0.16
   //   now random @1.4x   1.00  1.00  0.97  0.87  0.76
   //   now skilled @1.4x  1.00  0.99  0.98  0.87  0.67
+  //   v0.3 skilled @1.4x 1.00  1.00  0.98  0.90  0.71   (the skilled bot now uses the repair re-roll)
   const maxDrop = (pass: readonly number[]): number => {
     let worst = 0;
     for (let r = 2; r < 6; r++) worst = Math.max(worst, pass[r - 1] - pass[r]);
@@ -275,5 +277,44 @@ describe('novice on-ramp (v0.2.2)', () => {
   it('a skilled player (counter rig, knob turned) is still not stonewalled late', () => {
     const wins = samplePair(counterRig(1.4), BOSS_GHOST.build, 100, 15000);
     expect(wins / 100).toBeGreaterThanOrEqual(0.3);
+  });
+});
+
+describe('overload ladder and out-of-run parts (v0.3)', () => {
+  // Factory rate of the skilled yardstick (wish-list drafter, hull pick, repair re-roll, knob at 1.4x),
+  // 1,000 runs per level:
+  //
+  //   level      0     1     2     3     4     5
+  //   factory    0.71  0.63  0.54  0.51  0.44  0.26
+  //
+  // and the first-time player (random taps, knob untouched): 0.45 0.34 0.29 0.29 0.24 0.16.
+  it('every level up is harder for a skilled player, but levels 1-3 stay well within reach', { timeout: 120000 }, () => {
+    const factory = [0, 1, 2, 3].map((overload) => sweepNovice('skilled', 1000, 1.4, 1, { overload }).factory);
+    for (let l = 1; l <= 3; l++) {
+      expect(factory[l], `L${l} < L${l - 1}`).toBeLessThan(factory[l - 1]);
+      expect(factory[l - 1] - factory[l], `L${l - 1} -> L${l} step`).toBeLessThanOrEqual(0.15);
+    }
+    expect(factory[1], 'L1').toBeGreaterThanOrEqual(0.5);
+    expect(factory[3], 'L3').toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('the top level is a real wall yet not a closed door', { timeout: 60000 }, () => {
+    const top = sweepNovice('skilled', 1000, 1.4, 1, { overload: 5 }).factory;
+    expect(top).toBeGreaterThanOrEqual(0.15);
+    expect(top).toBeLessThanOrEqual(0.4);
+  });
+
+  it('unlocked parts on the belts keep the first-time on-ramp inside the same guard rails', { timeout: 60000 }, () => {
+    const extraParts = [...UNLOCKABLE_PART_IDS];
+    const random = sweepNovice('random', 1000, 1, 1, { extraParts });
+    expect(random.pass[1], 'random R2').toBeGreaterThanOrEqual(0.8);
+    expect(random.pass[2], 'random R3').toBeGreaterThanOrEqual(0.7);
+    expect(random.pass[3], 'random R4').toBeGreaterThanOrEqual(0.55);
+    expect(random.pass[4], 'random R5').toBeGreaterThanOrEqual(0.45);
+    expect(random.pass[5], 'random R6').toBeGreaterThanOrEqual(0.33);
+    expect(random.pass[5], 'random R6').toBeLessThanOrEqual(0.48);
+    const skilled = sweepNovice('skilled', 1000, 1.4, 1, { extraParts });
+    expect(skilled.factory, 'skilled factory').toBeGreaterThanOrEqual(0.5);
+    expect(skilled.factory, 'skilled factory').toBeLessThanOrEqual(0.85);
   });
 });

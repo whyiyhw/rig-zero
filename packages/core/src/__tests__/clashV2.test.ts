@@ -75,6 +75,8 @@ import {
   OVERCLOCK_YELLOW_MIN,
   PART_FAMILIES,
   PART_IDS,
+  BASE_PART_IDS,
+  UNLOCKABLE_PART_IDS,
   PART_SPECS,
   PICK_BUDGET_BY_ROUND,
   PIERCE_CAP,
@@ -508,14 +510,19 @@ describe('frozen cross-package contracts', () => {
 // ---------------------------------------------------------------------------
 
 describe('ids and the 6-slot layout', () => {
-  it('ships 24 unique parts in 4 families of 6', () => {
-    expect(PART_IDS).toHaveLength(24);
-    expect(new Set(PART_IDS).size).toBe(24);
+  it('ships 24 base parts in 4 families of 6, plus 3 out-of-run unlocks appended after them', () => {
+    expect(BASE_PART_IDS).toHaveLength(24);
+    expect(new Set(BASE_PART_IDS).size).toBe(24);
     for (const family of PART_FAMILIES) {
-      expect(PART_IDS.filter((id) => PART_SPECS[id].family === family), family).toHaveLength(6);
+      expect(BASE_PART_IDS.filter((id) => PART_SPECS[id].family === family), family).toHaveLength(6);
     }
-    expect(Object.keys(PART_SPECS)).toHaveLength(24);
-    expect(PART_SPECS[PART_IDS[23]].id).toBe(PART_IDS[23]);
+    expect(PART_IDS).toHaveLength(27);
+    expect(new Set(PART_IDS).size).toBe(27);
+    // Appended, so every challenge code minted before the unlocks keeps its meaning.
+    expect(PART_IDS.slice(0, 24)).toEqual(BASE_PART_IDS);
+    expect(PART_IDS.slice(24)).toEqual([...UNLOCKABLE_PART_IDS]);
+    expect(Object.keys(PART_SPECS)).toHaveLength(27);
+    expect(PART_SPECS[PART_IDS[26]].id).toBe(PART_IDS[26]);
   });
 
   it('has 6 slots, 3 chassis and 4 synergies', () => {
@@ -569,6 +576,7 @@ describe('part table', () => {
       anvil: [16, 130], spring: [6, 65], wedge: [5, 65], oil_sprayer: [5, 60], buzzsaw: [8, 80], suction_grapple: [5, 70],
       bomb: [6, 22], magnet: [9, 80], reflect_mirror: [4, 55], mag_thief: [4, 50], microwave_core: [7, 75], chrono_watch: [3, 45],
       duck_head: [2, 40], scream_chicken: [2, 35], toaster_eject: [5, 60], inflatable_hammer: [3, 50], mini_welder: [7, 75], crown_beacon: [4, 65],
+      bumper_pad: [10, 150], jet_skates: [2, 40], party_horn: [2, 55],
     };
     for (const id of PART_IDS) {
       expect([PART_SPECS[id].mass, PART_SPECS[id].hp], id).toEqual(expected[id]);
@@ -597,7 +605,7 @@ describe('part table', () => {
   it('spreads rarity 7 / 7 / 5 / 5 and tags 5 thermo, 5 juggernaut, 7 trickster, 7 toybox', () => {
     const byRarity: Record<string, number> = {};
     const bySynergy: Record<string, number> = {};
-    for (const id of PART_IDS) {
+    for (const id of BASE_PART_IDS) {
       byRarity[PART_SPECS[id].rarity] = (byRarity[PART_SPECS[id].rarity] ?? 0) + 1;
       bySynergy[PART_SPECS[id].synergy] = (bySynergy[PART_SPECS[id].synergy] ?? 0) + 1;
     }
@@ -1109,7 +1117,7 @@ describe('V2 challenge codec: 18 characters', () => {
     for (let part = 1; part <= PART_IDS.length; part++) {
       expect(decodeVsCode(craftCode(0, [[part, 0]], 0))?.build.loadout.ext_front, `part ${part}`).toBe(PART_IDS[part - 1]);
     }
-    for (const part of [25, 26, 31]) expect(decodeVsCode(craftCode(0, [[part, 0]], 0))).toBeNull();
+    for (const part of [PART_IDS.length + 1, PART_IDS.length + 2, 31]) expect(decodeVsCode(craftCode(0, [[part, 0]], 0))).toBeNull();
     expect(decodeVsCode(craftCode(0, [[1, 3]], 0))).toBeNull();
     expect(decodeVsCode(craftCode(0, [[0, 3]], 0))).toBeNull();
     for (let detent = 0; detent < OVERCLOCK_DETENTS; detent++) {
@@ -1365,7 +1373,7 @@ describe('zh / en dictionary', () => {
   it('uses distinct part, synergy, chassis and slot names inside a language', () => {
     const names = (tree: Record<string, unknown>, group: string): string[] => Object.values(tree[group] as Record<string, { name: string }>).map((x) => x.name);
     for (const tree of [zh, en]) {
-      expect(new Set(names(tree, 'parts')).size).toBe(24);
+      expect(new Set(names(tree, 'parts')).size).toBe(PART_IDS.length);
       expect(new Set(names(tree, 'synergy')).size).toBe(4);
       expect(new Set(names(tree, 'chassis')).size).toBe(3);
       expect(new Set(Object.values(tree.slot as Record<string, string>)).size).toBe(6);
@@ -1968,16 +1976,16 @@ describe('24 parts, Lv.3 perks and underdog reversals', () => {
 // ---------------------------------------------------------------------------
 
 describe('assets manifest v2 and optimize pipeline audit', () => {
-  it('replaces all 14 legacy placeholder entries with 24 parts + 3 chassis + junk_wall_block', () => {
+  it('replaces all 14 legacy placeholder entries with 27 parts + 3 chassis + junk_wall_block', () => {
     const manifest = JSON.parse(rawSource(RAW_MANIFEST, 'packages/assets/manifest.json')) as ManifestV2;
     expect(manifest.version).toBe(2);
     expect(manifest.budgets.preloadMaxBytes).toBe(1572864);
     expect(manifest.budgets.totalMaxBytes).toBe(3145728);
     expect(manifest.budgets.maxTrisPerModel).toBe(2500);
     expect(manifest.budgets.maxBytesPerModel).toBe(97280);
-    expect(manifest.assets).toHaveLength(28);
+    expect(manifest.assets).toHaveLength(31);
     const ids = new Set(manifest.assets.map((a) => a.id));
-    expect(ids.size).toBe(28);
+    expect(ids.size).toBe(31);
     for (const part of PART_IDS) expect(ids.has(part), part).toBe(true);
     for (const ch of ['chassis_standard', 'chassis_feather', 'chassis_crawler']) expect(ids.has(ch), ch).toBe(true);
     expect(ids.has('junk_wall_block')).toBe(true);

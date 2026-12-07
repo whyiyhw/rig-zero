@@ -1,7 +1,7 @@
 /**
  * RIG-0 v2 procedural toy-factory geometry.
  *
- * Every one of the 24 parts, the 3 chassis and the junk wall block is built from
+ * Every one of the 27 parts, the 3 chassis and the junk wall block is built from
  * primitives with the shared matte Toon + inverted-hull outline look, so the game
  * is fully playable (and photographable) before any Tripo GLB lands.
  *
@@ -282,6 +282,29 @@ const PART_BUILDERS: Readonly<Record<PartId, PartBuilder>> = {
     add(g, sph(0.05, 10, 8), C.red, [0, -0.16, 0.22], [0, 0, 0], 1);
     add(g, cylX(0.07, 0.09, 0.1, 12), C.charcoal, [0, 0.0, 0], [0, 0, 0], 1.4);
     add(g, sph(0.09, 14, 10), C.red, [0, 0.12, 0], [0, 0, 0], 1.6);
+  },
+  bumper_pad(g) {
+    // A fat rubber bumper on two steel brackets, nose forward.
+    add(g, cylX(0.2, 0.2, 0.5, 20), C.rubber, [0.06, 0, 0], FACE_Z).rotation.set(HALF_PI, 0, 0);
+    add(g, box(0.12, 0.42, 0.46), C.cyan, [0.24, 0, 0]);
+    add(g, box(0.05, 0.3, 0.38), C.calibYellow, [0.31, 0, 0], [0, 0, 0], 1.4);
+    for (const z of [0.14, -0.14]) add(g, box(0.26, 0.06, 0.06), C.steel, [-0.12, -0.06, z], [0, 0, 0], 1.2);
+  },
+  jet_skates(g) {
+    // Two roller skates with a small jet nozzle each.
+    for (const z of [0.12, -0.12]) {
+      add(g, box(0.36, 0.14, 0.14), C.purple, [0, 0.04, z]);
+      add(g, box(0.14, 0.14, 0.14), C.purple, [-0.11, 0.17, z], [0, 0, 0], 1.6);
+      for (const x of [0.12, -0.12]) add(g, cylX(0.05, 0.05, 0.04, 12), C.charcoal, [x, -0.08, z], FACE_Z, 1.2);
+      add(g, cylX(0.05, 0.07, 0.12, 12), C.safetyOrange, [-0.24, 0.04, z], [0, 0, HALF_PI], 1.4);
+    }
+  },
+  party_horn(g) {
+    // A striped party horn pointing forward with a curled paper tongue.
+    add(g, cylX(0.04, 0.16, 0.46, 18), C.pink, [0.02, 0, 0], ALONG_X);
+    for (const x of [-0.1, 0.06]) add(g, cylX(0.11 + x * 0.3, 0.11 + x * 0.3, 0.04, 18), C.calibYellow, [x, 0, 0], ALONG_X, 1.2);
+    add(g, new THREE.TorusGeometry(0.08, 0.02, 8, 16, Math.PI * 1.5), C.cyan, [-0.3, 0.04, 0], [0, 0, 0], 1);
+    add(g, box(0.08, 0.16, 0.08), C.charcoal, [-0.04, -0.2, 0], [0, 0, 0], 1.2);
   },
 };
 
