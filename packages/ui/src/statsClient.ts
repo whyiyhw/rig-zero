@@ -13,8 +13,8 @@
  * (deterministic mode, hard rule 3).
  */
 
-import { STAGE_CLEARED, dateKeyUtc8, runStage } from '@core/daily';
-import { WALL_TARGET, type ClashLogEntry, type RunMode } from '@core/runReplay';
+import { STAGE_CLEARED, WALL_TARGET, dailyClashSeed, dailySeed, dailyTarget, dailyTargetCode, dateKeyUtc8, msUntilNextDay, runStage } from '@core/daily';
+import type { ClashLogEntry, RunMode } from '@core/runReplay';
 import { isTestMode } from './ghostClient';
 
 export const RUNS_PATH = '/api/runs';
@@ -27,7 +27,7 @@ export const TEST_CLIENT_ID = '00000000-0000-4000-8000-000000000000';
 
 export type RunStatus = 'start' | 'leave' | 'end' | 'share';
 export type { ClashLogEntry, RunMode };
-export { STAGE_CLEARED, WALL_TARGET, dateKeyUtc8, runStage };
+export { STAGE_CLEARED, WALL_TARGET, dailyClashSeed, dailySeed, dailyTarget, dailyTargetCode, dateKeyUtc8, msUntilNextDay, runStage };
 
 export interface StatsStorageLike {
   getItem(key: string): string | null;
@@ -59,12 +59,20 @@ export interface RunReport {
 
 export interface RunReportAnswer {
   readonly ok: boolean;
+  /** `not_owner`, `rate_limited`, `daily_cap`, `bad_day`, `bad_payload`, `internal`, ... */
+  readonly error?: string;
   readonly verified?: boolean;
+  /** Why a log was not verified (`illegal_target`, `bad_seed`, `bad_draft`, ...). */
+  readonly reason?: string;
+  /** Replayed result: stage 1..6 reached, 7 = cleared; J of the won clashes. */
   readonly stage?: number;
   readonly j?: number;
-  /** Daily runs only: share of today's players strictly below this run (0..100). */
-  readonly percentile?: number;
+  /** Daily `end` that made the board. */
+  readonly ranked?: boolean;
+  /** Other players on today's board; 0 = this player is the first today (show that, not a percent). */
   readonly players?: number;
+  /** Share of the other players strictly below this run (0..100); absent when `players` is 0. */
+  readonly percentile?: number;
 }
 
 export interface LeaderboardEntry {

@@ -4,18 +4,21 @@
  *   POST /api/runs   { v: 1, runId, clientId, mode, day?, runIndex, status, name?, clashes? }
  *
  * One row per run in `runs`, keyed by the client-made `runId`:
- *   status `start` inserts it; `leave` (pagehide) and `end` (result screen) upsert the
- *   progress; `share` only sets the shared flag. Writes never move a run backwards.
+ *   `start` inserts it; `leave` (pagehide) and `end` (result screen) upsert the progress;
+ *   `share` only sets the shared flag. Writes never move a run backwards and only the
+ *   client that created a run may touch it.
+ * A replay-verified daily `end` also upserts the player's best of the day in `daily_best`,
+ * which is all the board reads.
  *
- * The score is recomputed by replaying the clash log (`replayRun`), never taken from the
- * client. Nothing personal is stored: the client id is a random UUID from localStorage,
- * no IP / UA is written, and the rate limit hash only lives in the edge cache key.
+ * Everything that ranks a run is recomputed by replaying its clash log (`replayRun`).
+ * Nothing personal is stored: the client id is a random UUID from localStorage, no IP / UA
+ * is written, and rate limits key on a salted IP hash that only lives in the edge cache.
  */
 
-import { dateKeyUtc8, isDateKey, previousDateKey } from '../../packages/core/src/daily';
+import { isDailyDayOpen, isDateKey, dateKeyUtc8, msUntilNextDay } from '../../packages/core/src/daily';
 import { replayRun, type ReplayResult, type RunMode } from '../../packages/core/src/runReplay';
-import { loadBoard, percentileAmongOthers } from '../lib/board';
-import { json, rateLimited } from '../lib/edge';
+import { BOARD_MAX_MISMATCHES, loadBoard, standingOf } from '../lib/board';
+import { ipKey, json, overDailyCap, rateLimited, readCapped } from '../lib/edge';
 import { sanitizeName } from '../lib/names';
 
 export interface Env {
@@ -25,7 +28,10 @@ export interface Env {
 }
 
 export const MAX_RUN_POST_BYTES = 6 * 1024;
+/** One report of a kind per IP per this many seconds. */
 export const RUN_LIMIT_SECONDS = 2;
+/** Reports of each kind per IP per day (per colo, approximate). */
+export const RUN_DAILY_CAP = 200;
 /** Stored for runs whose log fails the replay: kept for the funnel, never ranked. */
 export const UNVERIFIED_MISMATCHES = 99;
 
@@ -40,11 +46,12 @@ interface Payload {
   readonly day: string;
   readonly runIndex: number;
   readonly status: Status;
+  /** Sanitized nickname, or null when none was sent (or it was rejected). */
   readonly name: string | null;
   readonly clashes: readonly unknown[];
 }
 
-export type PayloadError = 'bad_json' | 'bad_payload' | 'bad_day';
+export type PayloadError = 'bad_payload' | 'bad_day';
 
 /** Strict shape check; `nowMs` fixes "today" (UTC+8). */
 export function parsePayload(raw: unknown, nowMs: number): Payload | PayloadError {
@@ -61,11 +68,9 @@ export function parsePayload(raw: unknown, nowMs: number): Payload | PayloadErro
   if (!Array.isArray(clashes)) return 'bad_payload';
   if (p.name !== undefined && typeof p.name !== 'string') return 'bad_payload';
 
-  const today = dateKeyUtc8(nowMs);
-  let day = today;
+  let day = dateKeyUtc8(nowMs);
   if (mode === 'daily') {
-    if (!isDateKey(p.day)) return 'bad_day';
-    if (p.day !== today && p.day !== previousDateKey(today)) return 'bad_day';
+    if (!isDateKey(p.day) || !isDailyDayOpen(p.day, nowMs)) return 'bad_day';
     day = p.day;
   }
   return {
@@ -87,14 +92,15 @@ export function defaultName(clientId: string): string {
   return `UNIT_${1000 + ((h >>> 0) % 9000)}`;
 }
 
+/** ?7 = typed name or NULL (keeps the stored one), ?18 = default name, used only on insert. */
 export const UPSERT_SQL = `INSERT INTO runs (
   id, client_id, day, mode, run_index, status, name,
   reached, stage, score, total_j, max_hit_j, clashes, losses, mismatches, rounds, shared,
   started_at, updated_at
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0, ?17, ?17)
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, ?18), ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0, ?17, ?17)
 ON CONFLICT(id) DO UPDATE SET
   status = CASE WHEN runs.status = 'end' THEN 'end' ELSE excluded.status END,
-  name = COALESCE(excluded.name, runs.name),
+  name = COALESCE(?7, runs.name),
   reached = CASE WHEN excluded.clashes >= runs.clashes THEN excluded.reached ELSE runs.reached END,
   stage = CASE WHEN excluded.clashes >= runs.clashes THEN excluded.stage ELSE runs.stage END,
   score = CASE WHEN excluded.clashes >= runs.clashes THEN excluded.score ELSE runs.score END,
@@ -108,28 +114,30 @@ ON CONFLICT(id) DO UPDATE SET
 WHERE runs.client_id = excluded.client_id AND runs.day = excluded.day AND runs.mode = excluded.mode`;
 
 export const START_SQL = `INSERT OR IGNORE INTO runs (id, client_id, day, mode, run_index, status, name, started_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, 'start', ?6, ?7, ?7)`;
+VALUES (?1, ?2, ?3, ?4, ?5, 'start', COALESCE(?6, ?7), ?8, ?8)`;
+
+export const OWNER_SQL = 'SELECT client_id FROM runs WHERE id = ?1';
 
 export const SHARE_SQL = 'UPDATE runs SET shared = 1, updated_at = ?3 WHERE id = ?1 AND client_id = ?2';
+
+/** Best ranked daily run per player per day; only an improvement writes. */
+export const BEST_SQL = `INSERT INTO daily_best (day, client_id, name, score, run_id, updated_at)
+VALUES (?1, ?2, COALESCE(?3, (SELECT name FROM runs WHERE id = ?6), ?4), ?5, ?6, ?7)
+ON CONFLICT(day, client_id) DO UPDATE SET
+  score = excluded.score, run_id = excluded.run_id, name = COALESCE(?3, (SELECT name FROM runs WHERE id = ?6), daily_best.name),
+  updated_at = excluded.updated_at
+WHERE excluded.score > daily_best.score`;
 
 const NO_CLASH_STATS = { reached: 1, stage: 0, score: 0, totalJ: 0, maxHitJ: 0, clashes: 0, losses: 0, mismatches: 0, rounds: '' };
 
 function stats(replay: ReplayResult, clashes: readonly unknown[]) {
   if (replay.ok) return replay;
-  // Unverifiable log: keep the funnel facts (how far it went), never rank it.
+  // Rejected log: keep the funnel fact (how far the client says it got), never rank it.
   const rounds = clashes.map((c) => Number((c as { round?: unknown } | null)?.round)).filter((r) => Number.isInteger(r) && r >= 1 && r <= 6);
-  return {
-    reached: rounds.length > 0 ? Math.max(...rounds) : 1,
-    stage: 0,
-    score: 0,
-    totalJ: 0,
-    maxHitJ: 0,
-    clashes: Math.min(clashes.length, 255),
-    losses: 0,
-    mismatches: UNVERIFIED_MISMATCHES,
-    rounds: '',
-  };
+  return { ...NO_CLASH_STATS, reached: rounds.length > 0 ? Math.max(...rounds) : 1, clashes: Math.min(clashes.length, 255), mismatches: UNVERIFIED_MISMATCHES };
 }
+
+const changed = (r: D1Result): number => Number(r.meta?.changes ?? 0);
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
@@ -137,11 +145,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const db = env.DB;
   if (!db) return json({ ok: false, source: 'unbound' });
 
-  const declared = Number(request.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_RUN_POST_BYTES) return json({ ok: false, error: 'too_large' }, 413);
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > MAX_RUN_POST_BYTES) return json({ ok: false, error: 'too_large' }, 413);
-
+  const text = await readCapped(request, MAX_RUN_POST_BYTES);
+  if (text === null) return json({ ok: false, error: 'too_large' }, 413);
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -152,57 +157,70 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const p = parsePayload(raw, now);
   if (typeof p === 'string') return json({ ok: false, error: p }, 400);
 
-  if (await rateLimited(`run-${p.status}`, request, p.clientId, RUN_LIMIT_SECONDS)) return json({ ok: false, error: 'rate_limited' }, 429);
-
-  if (p.status === 'start') {
-    await db.prepare(START_SQL).bind(p.runId, p.clientId, p.day, p.mode, p.runIndex, p.name ?? defaultName(p.clientId), now).run();
-    return json({ ok: true });
-  }
-  if (p.status === 'share') {
-    await db.prepare(SHARE_SQL).bind(p.runId, p.clientId, now).run();
-    return json({ ok: true });
+  const ip = await ipKey(request);
+  if (await rateLimited(`run-${p.status}`, ip, RUN_LIMIT_SECONDS)) return json({ ok: false, error: 'rate_limited' }, 429);
+  if (await overDailyCap(`run-${p.status}`, ip, dateKeyUtc8(now), RUN_DAILY_CAP, msUntilNextDay(now) / 1000)) {
+    return json({ ok: false, error: 'daily_cap' }, 429);
   }
 
-  const replay = p.clashes.length > 0 ? replayRun(p.clashes, p.mode, p.day) : null;
-  if (p.status === 'end' && !replay) return json({ ok: false, error: 'bad_payload' }, 400);
-  // `leave` before the first clash: nothing to replay, the row only records how far the run got.
-  const s = replay ? stats(replay, p.clashes) : NO_CLASH_STATS;
-  await db
-    .prepare(UPSERT_SQL)
-    .bind(
-      p.runId,
-      p.clientId,
-      p.day,
-      p.mode,
-      p.runIndex,
-      p.status,
-      p.name ?? defaultName(p.clientId),
-      s.reached,
-      s.stage,
-      s.score,
-      s.totalJ,
-      s.maxHitJ,
-      s.clashes,
-      s.losses,
-      s.mismatches,
-      s.rounds,
-      now,
-    )
-    .run();
-
-  const verified = !!replay && replay.ok;
-  const body: Record<string, unknown> = { ok: true, verified, day: p.day, mode: p.mode };
-  if (replay && !replay.ok) body.reason = replay.reason;
-  if (verified) {
-    Object.assign(body, { stage: s.stage, j: s.totalJ, score: s.score, mismatches: s.mismatches });
-    if (p.mode === 'daily') {
-      try {
-        const board = await loadBoard(db, p.day, true);
-        Object.assign(body, percentileAmongOthers(board, s.score, p.clientId));
-      } catch {
-        // The report itself is stored; the percentile is best effort.
+  try {
+    if (p.status === 'start') {
+      const r = await db.prepare(START_SQL).bind(p.runId, p.clientId, p.day, p.mode, p.runIndex, p.name, defaultName(p.clientId), now).run();
+      if (changed(r) === 0) {
+        const owner = await db.prepare(OWNER_SQL).bind(p.runId).first<{ client_id: string }>();
+        if (owner && owner.client_id !== p.clientId) return json({ ok: false, error: 'not_owner' }, 403);
       }
+      return json({ ok: true });
     }
+    if (p.status === 'share') {
+      const r = await db.prepare(SHARE_SQL).bind(p.runId, p.clientId, now).run();
+      return changed(r) === 0 ? json({ ok: false, error: 'not_owner' }, 403) : json({ ok: true });
+    }
+
+    const replay = p.clashes.length > 0 ? replayRun(p.clashes, p.mode, p.day) : null;
+    if (p.status === 'end' && !replay) return json({ ok: false, error: 'bad_payload' }, 400);
+    // `leave` before the first clash: nothing to replay, the row only records how far the run got.
+    const s = replay ? stats(replay, p.clashes) : NO_CLASH_STATS;
+    const r = await db
+      .prepare(UPSERT_SQL)
+      .bind(
+        p.runId,
+        p.clientId,
+        p.day,
+        p.mode,
+        p.runIndex,
+        p.status,
+        p.name,
+        s.reached,
+        s.stage,
+        s.score,
+        s.totalJ,
+        s.maxHitJ,
+        s.clashes,
+        s.losses,
+        s.mismatches,
+        s.rounds,
+        now,
+        defaultName(p.clientId),
+      )
+      .run();
+    if (changed(r) === 0) return json({ ok: false, error: 'not_owner' }, 403);
+
+    const verified = !!replay && replay.ok;
+    const body: Record<string, unknown> = { ok: true, verified, day: p.day, mode: p.mode };
+    if (replay && !replay.ok) body.reason = replay.reason;
+    if (!verified) return json(body);
+
+    Object.assign(body, { stage: s.stage, j: s.totalJ, score: s.score, mismatches: s.mismatches });
+    const ranked = p.mode === 'daily' && p.status === 'end' && s.clashes > 0 && s.mismatches <= BOARD_MAX_MISMATCHES;
+    body.ranked = ranked;
+    if (ranked) {
+      await db.prepare(BEST_SQL).bind(p.day, p.clientId, p.name, defaultName(p.clientId), s.score, p.runId, now).run();
+      const board = await loadBoard(db, p.day, true);
+      Object.assign(body, await standingOf(db, board, s.score, p.clientId));
+    }
+    return json(body);
+  } catch {
+    return json({ ok: false, error: 'internal' }, 500);
   }
-  return json(body);
 };

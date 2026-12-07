@@ -13,16 +13,27 @@ CREATE TABLE IF NOT EXISTS runs (
   reached     INTEGER NOT NULL DEFAULT 1,          -- highest round entered (1..6)
   stage       INTEGER NOT NULL DEFAULT 0,          -- 1..6 reached, 7 = cleared; 0 = not verified
   score       INTEGER NOT NULL DEFAULT 0,          -- stage * 10000000 + total_j (server replay)
-  total_j     INTEGER NOT NULL DEFAULT 0,
+  total_j     INTEGER NOT NULL DEFAULT 0,          -- J of the won clashes (replay)
   max_hit_j   INTEGER NOT NULL DEFAULT 0,
   clashes     INTEGER NOT NULL DEFAULT 0,
   losses      INTEGER NOT NULL DEFAULT 0,
-  mismatches  INTEGER NOT NULL DEFAULT 0,          -- replay disagreed with the shown winner; 99 = log unverifiable
+  mismatches  INTEGER NOT NULL DEFAULT 0,          -- replay disagreed with the shown verdict; 99 = log rejected
   rounds      TEXT    NOT NULL DEFAULT '',         -- e.g. 1W2L2W3W
   shared      INTEGER NOT NULL DEFAULT 0,
   started_at  INTEGER NOT NULL,                    -- server ms
   updated_at  INTEGER NOT NULL
 );
 
--- Daily board: best score per client for one day.
-CREATE INDEX IF NOT EXISTS runs_board ON runs (day, mode, client_id, score);
+-- Daily board read model: one row per player per day, their best ranked daily run.
+-- Upserted by POST /api/runs (status end, replay-verified); the board reads only this table.
+CREATE TABLE IF NOT EXISTS daily_best (
+  day         TEXT    NOT NULL,
+  client_id   TEXT    NOT NULL,
+  name        TEXT,
+  score       INTEGER NOT NULL,                    -- stage * 10000000 + J of won clashes
+  run_id      TEXT    NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (day, client_id)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS daily_best_rank ON daily_best (day, score);

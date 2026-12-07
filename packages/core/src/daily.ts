@@ -6,12 +6,28 @@
  * - `dailySeed(day)` is the run seed for that day's challenge; `dailyClashSeed(day, round,
  *   attempt)` is the seed every clash of that run must use, so a daily score can be
  *   replayed on the server and nobody can shop for a lucky seed.
- * - Leaderboard order is `stage` first (rounds reached, 7 = all six cleared), then total J.
+ * - `dailyTarget(day, round, bounty)` is the only opponent a daily run may face: round 1
+ *   the wall, rounds 2-5 one of that round's seed ghosts picked by the day (or the preset
+ *   bounty from round 3 to 5 when the player takes it), round 6 the boss. No ghost pool,
+ *   no `?vs=` challenger, no adaptive re-pick after a loss.
+ * - Leaderboard order is `stage` first (rounds reached, 7 = all six cleared), then the J of
+ *   the won clashes.
  */
+
+import type { ClashTarget } from './clashTypes';
+import { encodeVsCode } from './codec';
+import { BOSS_GHOST, BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, targetForRound } from './draft';
+import { ROUND_COUNT } from './parts';
+import { SEED_GHOSTS } from './seedGhosts';
 
 export const DAILY_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Target code for the round-1 wall in a reported clash log. */
+export const WALL_TARGET = 'WALL';
+/** After UTC+8 midnight, yesterday's daily runs are still accepted for this long. */
+export const DAILY_GRACE_MS = 2 * 60 * 60 * 1000;
 
 /** Rounds reached 1..6; 7 = the sixth round was cleared. */
 export const STAGE_CLEARED = 7;
@@ -101,4 +117,37 @@ export function percentBelow(sortedScores: readonly number[], mine: number): num
     else hi = mid;
   }
   return Math.floor((lo * 100) / sortedScores.length);
+}
+
+/** True when a daily run dated `day` may still be reported at `nowMs` (today, or yesterday within the grace). */
+export function isDailyDayOpen(day: string, nowMs: number): boolean {
+  const today = dateKeyUtc8(nowMs);
+  if (day === today) return true;
+  return day === previousDateKey(today) && dateKeyUtc8(nowMs - DAILY_GRACE_MS) === day;
+}
+
+/** Whether `round` offers the bounty choice (and so a second legal daily opponent). */
+export function dailyHasBounty(round: number): boolean {
+  return round >= BOUNTY_OPEN_ROUND && round <= BOUNTY_LAST_ROUND;
+}
+
+/**
+ * The daily opponent of `round`: deterministic for the day, presets and seed ghosts only.
+ * `bounty` is honoured only where the round offers it.
+ */
+export function dailyTarget(day: string, round: number, bounty = false): ClashTarget {
+  const r = Math.trunc(round);
+  if (r <= 1) return { kind: 'wall' };
+  if (r >= ROUND_COUNT) return { kind: 'ghost', name: BOSS_GHOST.name, build: BOSS_GHOST.build };
+  if (bounty && dailyHasBounty(r)) return targetForRound(r, true, null);
+  const pool = SEED_GHOSTS.filter((g) => g.round === r);
+  if (pool.length === 0) return targetForRound(r, false, null);
+  const g = pool[mix32(dailySeed(day) ^ Math.imul(r, 0x27d4eb2d)) % pool.length];
+  return { kind: 'ghost', name: g.name, build: { chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock } };
+}
+
+/** `WALL_TARGET` or the vs-code of `dailyTarget(day, round, bounty)`: what a daily log entry must carry. */
+export function dailyTargetCode(day: string, round: number, bounty = false): string {
+  const t = dailyTarget(day, round, bounty);
+  return t.kind === 'wall' ? WALL_TARGET : encodeVsCode(t.build);
 }

@@ -61,18 +61,20 @@ Jev 每次只答两个 `choice` 问题：从候选里挑对手（`opponent`）�
 
 ### 每日排行榜与匿名流失统计（D1 `DB`，`/api/runs`、`/api/leaderboard`）
 
-D1 库 `rig-zero-stats` 绑定为 `DB`（`wrangler.toml` 的 `[[d1_databases]]`），表结构在 `migrations/`。首次上线或改表后执行：
+D1 库 `rig-zero-stats` 绑定为 `DB`（`wrangler.toml` 的 `[[d1_databases]]`），表结构在 `migrations/`：`runs`（一局一行，漏斗用）与 `daily_best`（每人每天最好的一局，榜单只读它）。首次上线或改表后执行：
 
 ```bash
 wrangler d1 migrations apply rig-zero-stats --remote   # 远端（上线前一次）
 wrangler d1 migrations apply rig-zero-stats --local    # 本地 wrangler pages dev 用
 ```
 
-- `POST /api/runs`：一局一行（`runs` 表，主键是客户端生成的 `runId`）。`start` 插入，`leave`（`pagehide`，用 `sendBeacon`）与 `end`（结算）只向前更新进度，`share` 只置分享标记。成绩由服务端重放对局记录（`packages/core/src/runReplay.ts`）重算，客户端报的 J 一概不信；每日挑战的每一场必须用 `dailyClashSeed(day, round, attempt)`。
-- `GET /api/leaderboard?day=YYYY-MM-DD[&stage=&j=]`：当天每位玩家最好的一局，前 20 名；带 `stage` + `j` 时附「击败 X%」。整天的榜在边缘缓存 45s。
-- 隐私：只存 localStorage 里的随机 UUID，不存 IP、UA 或账号；限频用 IP + 客户端 id 的 SHA-256 作边缘缓存键，不落库。
+- `POST /api/runs`：`start` 插入，`leave`（`pagehide`，用 `sendBeacon`）与 `end`（结算）只向前更新进度，`share` 只置分享标记；别人的 `runId` 一律 `403 not_owner`。
+- 计分全部由服务端重放对局记录（`packages/core/src/runReplay.ts`）得出：胜负、档位按重放结果；J 只算赢下的场次；失败次数按 `INTEGRITY_CELLS`（最多 2 次，第 2 次即结束，一局最多 7 场）。与玩家看到的胜负不一致的场次记 1 次 mismatch，并在该场截断；上榜最多容忍 1 次（求解器用到 `Math.sin` / `Math.hypot`，各 JS 引擎实现可差最低位）。
+- 日榜（`mode: 'daily'`）额外校验：对手必须是 `dailyTargetCode(day, round, bounty)`（第 1 轮墙、2–5 轮当天的种子对手或第 3–5 轮的预设悬赏、第 6 轮 Boss，不走幽灵池与 `?vs=`）；每场种子必须是 `dailyClashSeed(day, round, attempt)`；每一轮的车必须能由当天的传送带（`createDraft(dailySeed(day))` 的同一套 `rollConveyor`）选出，含升星、替换、修理重抽的一次替换。昨天的日赛只在 UTC+8 零点后 2 小时内收。
+- `GET /api/leaderboard?day=YYYY-MM-DD[&stage=&j=]`：前 20 名；带 `stage` + `j` 时附「击败 X%」（没人时不返回）。整天的榜在边缘缓存 45s，读量见 `functions/lib/board.ts`。
+- 隐私与限流：只存 localStorage 里的随机 UUID，不存 IP、UA 或账号；限流键是加盐的 IP 哈希（只在边缘缓存里）：同一 IP 每种上报 2 秒 1 次、每天 200 次（按机房近似）。
 - 熔断：`wrangler pages secret put STATS_MODE --project-name rig-zero` 写 `off`，两个接口立即回 `disabled`，不用发版。
-- 前端客户端：`packages/ui/src/statsClient.ts`（`getClientId` / `nextRunIndex` / `reportRun` / `fetchLeaderboard`），`?test=1` 下不发请求、不碰存储。日期与种子：`packages/core/src/daily.ts`（UTC+8）。
+- 前端客户端：`packages/ui/src/statsClient.ts`，`?test=1` 下不发请求、不碰存储。日期、种子与日赛对手：`packages/core/src/daily.ts`（UTC+8）。
 
 ## 目录
 

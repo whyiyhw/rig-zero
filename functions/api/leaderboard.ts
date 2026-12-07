@@ -3,14 +3,14 @@
  *
  *   GET /api/leaderboard?day=YYYY-MM-DD[&stage=1..7&j=<int>]
  *
- * Answers the top 20 players of the day (best verified daily run each) and, when
- * `stage` + `j` are given, the share of players strictly below that result. Reads go
- * through a 45s edge cache of the whole day's board, so D1 sees about one query per
- * day per cache window, whatever the `j` asked.
+ * Answers the top 20 players of the day (best ranked daily run each, from `daily_best`)
+ * and, when `stage` + `j` are given, the share of players strictly below that result
+ * (omitted while nobody has played). Reads go through a 45s edge cache of the day's board
+ * (see `functions/lib/board.ts` for the read budget).
  */
 
 import { STAGE_CLEARED, dateKeyUtc8, isDateKey, runScore } from '../../packages/core/src/daily';
-import { loadBoard, percentileOn } from '../lib/board';
+import { loadBoard, standingOf } from '../lib/board';
 import { json } from '../lib/edge';
 
 export interface Env {
@@ -48,9 +48,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   try {
     const board = await loadBoard(db, day);
     const body: Record<string, unknown> = { source: 'd1', day, total: board.total, top: board.top };
-    if (mine !== null) body.percentile = percentileOn(board, mine);
+    if (mine !== null) {
+      const standing = await standingOf(db, board, mine, null);
+      if (standing.percentile !== undefined) body.percentile = standing.percentile;
+    }
     return json(body, 200, `public, max-age=${LEADERBOARD_MAX_AGE}`);
   } catch {
-    return json({ source: 'error', day, total: 0, top: [] });
+    return json({ error: 'internal', source: 'error', day, total: 0, top: [] }, 500);
   }
 };
