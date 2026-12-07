@@ -21,4 +21,4 @@
 2. **包体预算**：构建产物全量 JS chunks 合计 ≤ 500KB（gzip），`preload: true` 首屏 GLB ≤ 1.5MB，总 GLB ≤ 3MB。
 3. **测试契约**：Web 端保留 `?test=1&seed=<int>` 确定性模式并仅在该模式挂载只读 `window.__RIG0_TEST__`（`getScreenPoints()` 与 `getStatus()`），Playwright 必须走真实 Pointer 拖拽，禁止绕过渲染层直调 `core`。
 4. **交互底线**：固定机位，禁止 `OrbitControls`；拖拽统一使用 Pointer Events + `setPointerCapture` + `touch-action: none`。
-5. **多语言（i18n）支持**：所有游戏页面默认支持中/英双语（`zh` / `en`，默认中文 `zh`），界面显眼位置常驻实时语言切换按钮，支持 `?lang=zh|en` 与 `localStorage` 记忆；所有 HUD、弹窗、3D 铭牌/标签、证书与图鉴文案统一走独立 `i18n` 词典，严禁在 UI 或场景逻辑里硬编码单一语言文本。
+5. **多语言（i18n）**：所有游戏页面支持多语言（当前 `zh` / `en`，默认 `zh`），语言由注册表驱动——新增语言只加词典与注册项，不改 UI 结构；界面常驻**单个**语言入口（顶栏固定位置的图标按钮，显示当前语言代码，点开为可滚动语言列表），不得占用主操作区；支持 `?lang=<code>` 与 `localStorage` 记忆，未知代码回退 `zh`；所有 HUD、弹窗、3D 铭牌/标签、证书与图鉴文案统一走 `i18n` 词典，严禁在 UI 或场景逻辑里硬编码单一语言文本。
