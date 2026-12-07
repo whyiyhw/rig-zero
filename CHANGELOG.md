@@ -58,6 +58,7 @@
 
 （空）
 - c_x7rnen：rig-zero 的 package.json 版本号对齐 CHANGELOG：0.1.0 → 0.4.1
+- c_hw34rj：rig-zero 游戏内版本记录：菜单面板常显版本号 + ☰ 菜单「版本记录」双语弹层
 
 ## 已上线 v0.2.1 · 2026-12-06（部署提交 adac854）
 
