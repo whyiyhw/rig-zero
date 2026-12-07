@@ -85,6 +85,29 @@ describe('statsClient', () => {
     expect(await reportRun(REPORT, { search: '', fetchImpl: html as unknown as typeof fetch })).toEqual({ ok: false });
   });
 
+  it('end and share retry after 429 rate_limited (2.5 s, 5 s); start / leave and daily_cap do not', async () => {
+    const limited = () => jsonRes({ ok: false, error: 'rate_limited' }, 429);
+    const waits: number[] = [];
+    const sleepImpl = async (ms: number) => void waits.push(ms);
+    const answers = [limited(), limited(), jsonRes({ ok: true, verified: true, players: 3, percentile: 66 })];
+    const fetchImpl = vi.fn(async () => answers.shift()!);
+    const r = await reportRun(REPORT, { search: '', sleepImpl, fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(r).toMatchObject({ ok: true, percentile: 66 });
+    expect(waits).toEqual([2500, 5000]);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+
+    const always = vi.fn(async () => limited());
+    expect(await reportRun({ ...REPORT, status: 'share' }, { search: '', sleepImpl, fetchImpl: always as unknown as typeof fetch })).toMatchObject({ ok: false, error: 'rate_limited' });
+    expect(always).toHaveBeenCalledTimes(3);
+
+    const start = vi.fn(async () => limited());
+    await reportRun({ ...REPORT, status: 'start' }, { search: '', sleepImpl, fetchImpl: start as unknown as typeof fetch });
+    expect(start).toHaveBeenCalledTimes(1);
+    const cap = vi.fn(async () => jsonRes({ ok: false, error: 'daily_cap' }, 429));
+    await reportRun(REPORT, { search: '', sleepImpl, fetchImpl: cap as unknown as typeof fetch });
+    expect(cap).toHaveBeenCalledTimes(1);
+  });
+
   it('leaderboard: validated answer, null on timeout / non-JSON / no database', async () => {
     const board = { source: 'd1', day: '2026-12-07', total: 2, top: [{ rank: 1, name: 'P1', stage: 7, j: 900 }, { rank: 2, name: 'x'.repeat(40), stage: 5, j: 10 }], percentile: 50 };
     const ok = vi.fn(async (_u: string) => jsonRes(board));

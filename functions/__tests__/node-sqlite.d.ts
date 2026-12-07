@@ -9,6 +9,8 @@ declare module 'node:sqlite' {
     constructor(path: string);
     exec(sql: string): void;
     prepare(sql: string): StatementSync;
+    /** User-defined SQL function (Node >= 22.13). */
+    function(name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown): void;
     close(): void;
   }
 }

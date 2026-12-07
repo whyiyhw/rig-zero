@@ -12,6 +12,12 @@
  *   no `?vs=` challenger, no adaptive re-pick after a loss.
  * - Leaderboard order is `stage` first (rounds reached, 7 = all six cleared), then the J of
  *   the won clashes.
+ *
+ * Known design limit: everything above is a pure function of the date and ships in the client
+ * bundle, so anyone can compute tomorrow's belts, opponents and seeds today and search for the
+ * best line offline. The server makes sure a ranked run is one the rules allow (replay, draft
+ * check, duplicate logs kept off the top list); it cannot tell a pre-solved run from a played
+ * one. Accepted: the board is for fun, not prizes.
  */
 
 import type { ClashTarget } from './clashTypes';
