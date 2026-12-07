@@ -14,6 +14,7 @@ import { decodeVsCode, isLegalBuildForRound, type VsCode } from '../../packages/
 import type { GhostRecord } from '../../packages/core/src/contracts';
 import { SEED_GHOSTS, isTameGhostBuild } from '../../packages/core/src/seedGhosts';
 import { adaptivePool } from '../../packages/core/src/matchmaker';
+import { sanitizeName } from '../lib/names';
 import { JEV_MAX_CANDIDATES, jevBgTimeoutMs, jevModeFor, logFallback, pickWithJev, type JevEnv, type JevMode, type JevSummary } from '../lib/jevClient';
 
 export interface Env extends JevEnv {
@@ -36,7 +37,6 @@ export const JEV_LIMIT_SECONDS = 10;
 export const FEED_CACHE_SECONDS = 30;
 export const JEV_CACHE_SECONDS = 600;
 const CACHE_ORIGIN = 'https://rig-zero.internal';
-const NAME_MAX = 16;
 
 const shardKey = (round: number, shard: number): string => `bucket:r${round}:s${shard}`;
 
@@ -51,33 +51,7 @@ function ghostsMode(env: Env): 'on' | 'readonly' | 'off' {
   return env.GHOSTS_MODE === 'off' || env.GHOSTS_MODE === 'readonly' ? env.GHOSTS_MODE : 'on';
 }
 
-// ---------------------------------------------------------------------------
-// Nickname filter: built at runtime from fragments so the source carries no plain word list.
-// ---------------------------------------------------------------------------
-
-const BLOCKED_FRAGMENTS: readonly (readonly string[])[] = [
-  ['fu', 'ck'],
-  ['sh', 'it'],
-  ['bi', 'tch'],
-  ['cu', 'nt'],
-  ['nig', 'ger'],
-  ['傻', '逼'],
-  ['操', '你'],
-  ['他', '妈'],
-];
-const BLOCKED_RE = new RegExp(BLOCKED_FRAGMENTS.map((f) => f.join('')).join('|'), 'i');
-
-export function sanitizeName(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const kept = Array.from(raw)
-    .filter((ch) => /[A-Za-z0-9_@\- 一-龥]/.test(ch))
-    .join('')
-    .trim()
-    .slice(0, NAME_MAX)
-    .trim();
-  if (kept.length === 0 || BLOCKED_RE.test(kept.replace(/[_\- ]/g, ''))) return null;
-  return kept;
-}
+export { sanitizeName };
 
 // ---------------------------------------------------------------------------
 // History summary (settled rounds only)
