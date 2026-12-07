@@ -241,12 +241,15 @@ function bootstrap(): void {
       // Jev picks in the background on the first request of a bucket; ask once more shortly after,
       // and only swap the opponent if the player has not launched this round yet.
       // Detached, so the launch grace in requestLaunch never waits on it.
-      if (q.testMode || feed.source === 'jev') return;
+      // Only when the server answered (kv/empty); any launch since then (clashToken moved) freezes the opponent.
+      if (q.testMode || (feed.source !== 'kv' && feed.source !== 'empty')) return;
+      const tokenAtFetch = clashToken;
+      const untouched = (): boolean => myRun === runId && draft.round === round && !launchedThisRound && clashToken === tokenAtFetch;
       void (async () => {
         await timeout(JEV_REFETCH_MS);
-        if (myRun !== runId || draft.round !== round || launchedThisRound) return;
+        if (!untouched()) return;
         const again = await fetchGhostFeed(round, options);
-        if (again.source !== 'jev' || myRun !== runId || draft.round !== round || launchedThisRound) return;
+        if (again.source !== 'jev' || !untouched()) return;
         const jevRecord = pickGhost(again.ghosts, round);
         if (!jevRecord) return;
         ghostByRound.set(round, { record: jevRecord });
