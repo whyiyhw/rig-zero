@@ -399,6 +399,7 @@ export function createClashScene(
   let slotPulse: { slot: SlotId; t: number } | null = null;
   /** 0 until the first hit lands, then eases to 1: the camera closes in on the clash. */
   let contacted = false;
+  let settleSide: Side | null = null;
   let contactT = 0;
   let hitStop = 0;
   let shakeT = 0;
@@ -531,6 +532,7 @@ export function createClashScene(
     clearBattlefield();
     mode = 'clash';
     contacted = false;
+    settleSide = null;
     contactT = 0;
     gantry.visible = false;
     dimTarget = 0;
@@ -876,6 +878,8 @@ export function createClashScene(
     if (r.clash.isDone() && !r.doneFired) {
       r.doneFired = true;
       const result = r.clash.getResult();
+      // The verdict recentres the camera on the side that got knocked about.
+      if (result) settleSide = result.winner === 'player' ? 'enemy' : 'player';
       callbacks.onRoar(0, 0);
       if (result) callbacks.onClashDone(result, snap);
     }
@@ -1199,8 +1203,18 @@ export function createClashScene(
       f = buildFraming();
     } else {
       const px = player.root.position.x;
-      const ex = enemy.root.visible ? enemy.root.position.x : px + 3.2;
-      f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT);
+      // A wall round has no enemy car: frame the wall's face (x ~ 3.2), not a point 3.2 m past the player.
+      const ex = enemy.root.visible ? enemy.root.position.x : Math.max(px + 1.4, 3.2);
+      if (settleSide) {
+        // Verdict: centre on the machine that was knocked about (the wall's side for a wall round).
+        const loser = settleSide === 'enemy' && !enemy.root.visible ? player.root.position.x + 2.2 : carOf(settleSide).root.position.x;
+        const ly = settleSide === 'enemy' && !enemy.root.visible ? 1.2 : carOf(settleSide).root.position.y;
+        // Aim just above the machine so a car that fell off the rail stays above the result panel.
+        const base = isPortraitViewport(W, H) ? 1.7 : 0.75;
+        f = computeFraming(W, H, 'clash', loser, 0, 1, 0, Math.min(3.5, Math.max(-5, ly + 1.2)) - base);
+      } else {
+        f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT);
+      }
     }
     contactT += ((contacted ? 1 : 0) - contactT) * (1 - Math.exp(-dt * 2.5));
     const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * 5);

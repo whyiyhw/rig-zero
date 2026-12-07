@@ -26,10 +26,8 @@ import type {
   WinReason,
 } from './clashTypes';
 
-export type Locale = 'zh' | 'en';
-
-export const DEFAULT_LOCALE: Locale = 'zh';
-export const LOCALES: readonly Locale[] = ['zh', 'en'];
+/** Fallback for unknown `?lang=` codes and the default for first-time visitors. */
+export const DEFAULT_LOCALE_CODE = 'zh';
 /** Storage key the UI layer reads and writes (`?lang=` wins over it). */
 export const LOCALE_STORAGE_KEY = 'rig0.lang';
 
@@ -59,7 +57,7 @@ export interface ClashMessages {
     readonly subtitle: string;
   };
   readonly lang: {
-    readonly toggle: string;
+    /** Accessible name of the language button / list. */
     readonly toggleTitle: string;
   };
   readonly units: {
@@ -321,15 +319,13 @@ export interface ClashMessages {
   } & Readonly<Record<AiIntentKey, string>>;
 }
 
-export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
-  zh: {
+const ZH_MESSAGES: ClashMessages = {
     meta: {
       title: 'RIG-0 // 怪机器工坊',
       subtitle: '造出第 0 号原型机',
     },
     lang: {
-      toggle: 'EN',
-      toggleTitle: '切换语言 / Switch language',
+      toggleTitle: '语言 / Language',
     },
     units: {
       joules: 'J',
@@ -809,15 +805,15 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       anti_toybox: '针对玩具',
       balanced_rival: '势均力敌',
     },
-  },
-  en: {
+};
+
+const EN_MESSAGES: ClashMessages = {
     meta: {
       title: 'RIG-0 // MONSTER MACHINE WORKS',
       subtitle: 'Build Prototype Unit Zero',
     },
     lang: {
-      toggle: '中文',
-      toggleTitle: 'Switch language / 切换语言',
+      toggleTitle: '语言 / Language',
     },
     units: {
       joules: 'J',
@@ -1297,20 +1293,60 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       anti_toybox: 'Anti-Toy',
       balanced_rival: 'Even Match',
     },
-  },
 };
 
-/** `?lang=` beats the stored preference; anything unknown falls back to the default. */
+/**
+ * Language registry: the single place a language is declared. Adding one means writing a dictionary
+ * (`ClashMessages`) and appending one entry here; the `Locale` type, the language list, `?lang=`
+ * parsing and the stored preference all follow from it, and no UI code changes.
+ */
+export interface LocaleEntry {
+  /** Lower-case code used in `?lang=` and localStorage. */
+  readonly code: string;
+  /** The language's own name, shown in the picker. */
+  readonly name: string;
+  /** 1-2 character badge on the language button. */
+  readonly badge: string;
+  readonly messages: ClashMessages;
+}
+
+export const LOCALE_REGISTRY = [
+  { code: 'zh', name: '中文', badge: '中', messages: ZH_MESSAGES },
+  { code: 'en', name: 'English', badge: 'EN', messages: EN_MESSAGES },
+] as const satisfies readonly LocaleEntry[];
+
+export type Locale = (typeof LOCALE_REGISTRY)[number]['code'];
+
+export const DEFAULT_LOCALE: Locale = DEFAULT_LOCALE_CODE;
+export const LOCALES: readonly Locale[] = LOCALE_REGISTRY.map((e) => e.code);
+
+export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = Object.fromEntries(LOCALE_REGISTRY.map((e) => [e.code, e.messages])) as Record<
+  Locale,
+  ClashMessages
+>;
+
+export function isLocale(value: unknown): value is Locale {
+  return typeof value === 'string' && LOCALES.includes(value as Locale);
+}
+
+/** Any code the registry knows, else the default (`zh`). Case and whitespace are forgiven. */
+export function resolveLocale(code: string | null | undefined): Locale {
+  const norm = code?.trim().toLowerCase();
+  return isLocale(norm) ? norm : DEFAULT_LOCALE;
+}
+
+/** Registry entry of a locale (name and badge for the picker). */
+export function localeEntry(locale: Locale): LocaleEntry {
+  return LOCALE_REGISTRY.find((e) => e.code === locale) ?? LOCALE_REGISTRY[0];
+}
+
+/** `?lang=<code>` beats the stored preference; anything unknown falls back to the default. */
 export function resolveInitialLocale(search: string, stored: string | null): Locale {
   const param = new URLSearchParams(search).get('lang')?.trim().toLowerCase();
   if (isLocale(param)) return param;
   const normStored = stored?.trim().toLowerCase();
   if (isLocale(normStored)) return normStored;
   return DEFAULT_LOCALE;
-}
-
-export function isLocale(value: unknown): value is Locale {
-  return value === 'zh' || value === 'en';
 }
 
 /**

@@ -9,7 +9,7 @@
 import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type PartId, type RoundStatus, type StarLevel, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
-import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
+import { formatMessage, MESSAGES, LOCALES, LOCALE_REGISTRY, localeEntry, type Locale } from '@core/i18n';
 import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf, partInfoOf, ROUND_COUNT } from '@core/parts';
 import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
 import type { ThreatKey, AdviceReason } from '@core/guidance';
@@ -20,7 +20,7 @@ import { createGarageModal, type GarageBindings, type GarageModal } from './gara
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
 import { getLocale, setLocale as setSharedLocale } from './locale';
 import { renderOpponentCard, renderPartCard, type PreviewCardData } from './partInfo';
-import { actionOf, ensureStyles, esc, isTextFieldFocused, localeButtonLabel, type HostElement } from './uiKit';
+import { actionOf, ensureStyles, esc, isTextFieldFocused, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
 
 export interface BrawlerHudActions {
@@ -130,17 +130,23 @@ export function renderTopCard(state: HudState, locale: Locale): string {
   const prep = viewOfPhase(state.phase) === 'prep';
   const foe = state.opponent
     ? prep && state.intel
-      ? `<button class="pb-foe" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-foe__name">${esc(state.opponent)}</span></button>`
+      ? `<button class="pb-foe" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-foe__name">${esc(shortName(state.opponent))}</span></button>`
       : `<span class="pb-foe pb-foe--static"><span class="pb-foe__name">${esc(state.opponent)}</span></span>`
     : '';
   return (
     `<span class="pb-badge" title="${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}">${Math.min(Math.max(state.round, 1), ROUND_COUNT)}/${ROUND_COUNT}</span>` +
     `<span class="pb-dots" role="list">${dots}</span>` +
-    `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` +
-    foe +
+    (prep ? `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` : '') +
+    (prep ? foe : '') +
     (state.vsLabel ? `<span class="pb-badge pb-badge--vs pb-badge--challenge">${esc(M.hud.vsBadge)} ${esc(state.vsLabel)}</span>` : '') +
     aiBadge
   );
+}
+
+/** At most 8 characters, then an ellipsis. */
+export function shortName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length > 8 ? `${chars.slice(0, 8).join('')}…` : name;
 }
 
 function aiBadgeText(locale: Locale, ai: AiTagShape): string {
@@ -154,23 +160,51 @@ function aiIntentText(locale: Locale, ai: AiTagShape): string {
   return key && (AI_INTENT_KEYS as readonly string[]).includes(key) ? A[key] : '';
 }
 
-/** The only always-on-top control: a compact language switch. */
-export function renderUtilRow(locale: Locale): string {
+const GLOBE_SVG =
+  '<svg class="pb-lang__globe" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><ellipse cx="12" cy="12" rx="4" ry="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M5 7.5h14M5 16.5h14" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+
+/** The single language entry: a 44x44 globe button with the current code as a corner badge. */
+export function renderLangButton(locale: Locale, open = false): string {
   const M = MESSAGES[locale];
-  const seg = (l: Locale): string => `<span class="${l === locale ? 'is-on' : ''}">${esc(localeButtonLabel(l))}</span>`;
-  const next: Locale = LOCALES.find((l) => l !== locale) ?? locale;
   return (
-    `<button class="pb-btn pb-btn--lang" type="button" data-act="lang" data-arg="${next}" title="${esc(M.lang.toggleTitle)}" aria-label="${esc(M.lang.toggleTitle)}">${seg('en')}${seg('zh')}</button>`
+    `<button class="pb-btn pb-btn--icon pb-lang" type="button" data-act="langmenu" aria-haspopup="listbox" aria-expanded="${open}" title="${esc(M.lang.toggleTitle)}" aria-label="${esc(M.lang.toggleTitle)}">` +
+    `${GLOBE_SVG}<span class="pb-lang__code">${esc(localeEntry(locale).badge)}</span></button>`
   );
+}
+
+/** Scrollable language list; every language shows its own name, the current one is ticked. */
+export function renderLangSheet(locale: Locale): string {
+  const M = MESSAGES[locale];
+  const items = LOCALE_REGISTRY.map(
+    (e) =>
+      `<button class="pb-lang__item${e.code === locale ? ' is-on' : ''}" type="button" role="option" aria-selected="${e.code === locale}" data-act="lang" data-arg="${e.code}" lang="${e.code}">` +
+      `<span class="pb-lang__name">${esc(e.name)}</span><span class="pb-lang__tick" aria-hidden="true">${e.code === locale ? '✓' : ''}</span></button>`,
+  ).join('');
+  return (
+    `<div class="pb-lang__backdrop" data-act="closeLang"></div>` +
+    `<div class="pb-lang__panel" role="listbox" aria-label="${esc(M.lang.toggleTitle)}"><div class="pb-lang__title">${esc(M.lang.toggleTitle)}</div><div class="pb-lang__list">${items}</div></div>`
+  );
+}
+
+/** Right end of the top bar: language, then the menu (prep page) or the mute button (battle page). */
+export function renderUtilRow(locale: Locale, view: HudView = 'prep', muted = false, menuOpen = false, langOpen = false): string {
+  const M = MESSAGES[locale];
+  const tail =
+    view === 'battle'
+      ? `<button class="pb-btn pb-btn--icon pb-mutebtn" type="button" data-act="mute" aria-label="${esc(muted ? M.hud.unmute : M.hud.mute)}">${muted ? '🔇' : '🔊'}</button>`
+      : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, muted)}</div></div>`;
+  return renderLangButton(locale, langOpen) + tail;
 }
 
 export function renderActions(locale: Locale, muted: boolean): string {
   const M = MESSAGES[locale];
   return (
-    `<button class="pb-btn" type="button" data-act="mute">${esc(muted ? M.hud.unmute : M.hud.mute)}</button>` +
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
-    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
+    `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
+    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>` +
+    `<button class="pb-btn" type="button" data-act="mute">${esc(muted ? M.hud.unmute : M.hud.mute)}</button>`
   );
 }
 
@@ -439,6 +473,8 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const result = make('pb-result');
   const bar = make('pb-bar');
   const wipe = make('pb-wipe');
+  const langEl = make('pb-lang__sheet');
+  let langOpen = false;
   let menuOpen = false;
   let view: HudView | null = null;
   let info: { part: PartId; star: StarLevel; hover: boolean } | null = null;
@@ -474,13 +510,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     const s = state;
     if (s) muted = s.muted;
     const M0 = MESSAGES[locale];
-    put(
-      util,
-      renderUtilRow(locale) +
-        `<button class="pb-btn pb-btn--icon pb-mutebtn" type="button" data-act="mute" aria-label="${esc(muted ? M0.hud.unmute : M0.hud.mute)}">${muted ? '🔇' : '🔊'}</button>` +
-        `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M0.info.menu)}">☰</button>` +
-        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, muted)}</div></div>`,
-    );
+    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen));
+    put(langEl, langOpen ? renderLangSheet(locale) : '');
+    langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
     if (!s) return;
     const nextView = viewOfPhase(s.phase);
     if (nextView !== view) {
@@ -610,9 +642,27 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       return;
     }
     switch (a.act) {
+      case 'langmenu':
+        langOpen = !langOpen;
+        menuOpen = false;
+        paint();
+        break;
+      case 'closeLang':
+        langOpen = false;
+        paint();
+        break;
+      case 'badges':
+        menuOpen = false;
+        paint();
+        garage.open('badges');
+        break;
       case 'lang': {
         const next = LOCALES.find((l) => l === a.arg);
-        if (!next) return;
+        langOpen = false;
+        if (!next) {
+          paint();
+          return;
+        }
         setLocale(next);
         persist(next);
         actions.onLocaleChange?.(next);
@@ -844,7 +894,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       }, 2200);
       popTimers.add(t);
     },
-    isModalOpen: () => codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
+    isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
       if (predTimer) clearTimeout(predTimer);

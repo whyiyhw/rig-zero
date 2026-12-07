@@ -113,6 +113,53 @@ async function run(label, viewport, touch) {
   await sleep(1200);
   check(`${label}: starts on prep page`, (await view()) === 'prep');
 
+  // ---- top bar: no clipping, >= 8px between neighbours, one language icon ----
+  async function topbarChecks(tag) {
+    const m = await page.evaluate(() => {
+      const bar = document.querySelector('.pb-hud-stack').getBoundingClientRect();
+      const items = [...document.querySelectorAll('.pb-card > *, .pb-util-row > *')]
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { cls: el.className.toString().split(' ')[0], l: r.left, r: r.right, w: r.width };
+        })
+        .sort((a, b) => a.l - b.l);
+      const gaps = items.slice(1).map((it, i) => it.l - items[i].r);
+      const name = document.querySelector('.pb-foe__name');
+      const nameVisible = name && getComputedStyle(name).display !== 'none';
+      return {
+        minGap: gaps.length ? Math.min(...gaps) : 99,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1 || items.some((x) => x.r > window.innerWidth + 0.5),
+        nameClipped: nameVisible ? name.scrollWidth > name.clientWidth + 1 : false,
+        nameVisible: !!nameVisible,
+        langs: document.querySelectorAll('.pb-util-row [data-act="langmenu"]').length,
+        langSize: (() => { const b = document.querySelector('.pb-lang').getBoundingClientRect(); return [b.width, b.height]; })(),
+        barH: bar.height,
+        items: items.map((x) => x.cls).join(','),
+      };
+    });
+    check(`${label}: ${tag} top bar gaps >=8px`, m.minGap >= 7.5, `min ${Math.round(m.minGap)}px [${m.items}]`);
+    check(`${label}: ${tag} top bar nothing clipped or off-screen`, !m.overflowX && !m.nameClipped, JSON.stringify({ o: m.overflowX, c: m.nameClipped }));
+    check(`${label}: ${tag} exactly one 44x44 language icon`, m.langs === 1 && Math.round(m.langSize[0]) === 44 && Math.round(m.langSize[1]) === 44, JSON.stringify(m.langSize));
+    return m;
+  }
+  await topbarChecks('prep');
+
+  // ---- language list (registry driven): opens as a sheet, own names, ticked, switches live ----
+  await page.locator('.pb-lang').click();
+  await sleep(200);
+  const langItems = await page.locator('.pb-lang__item').allInnerTexts();
+  check(`${label}: language list shows each language by its own name`, langItems.length >= 2 && /中文/.test(langItems[0]) && /English/.test(langItems[1]), langItems.join(' / ').replace(/\n/g, ''));
+  check(`${label}: current language is ticked`, (await page.locator('.pb-lang__item.is-on').count()) === 1);
+  await shot('11-lang-open');
+  await page.locator('.pb-lang__item[data-arg="en"]').click();
+  await sleep(300);
+  check(`${label}: switching to English is live (badge EN, strings change)`, (await page.locator('.pb-lang__code').innerText()) === 'EN' && /Pick a part|Start/i.test(await page.locator('.pb-bar__go').innerText()));
+  await page.locator('.pb-lang').click();
+  await page.locator('.pb-lang__item[data-arg="zh"]').click();
+  await sleep(300);
+  check(`${label}: back to Chinese`, (await page.locator('.pb-lang__code').innerText()) === '中');
+
   // ---- layout contract of the prep page (car is the main subject, nothing overlaps it, no scrolling) ----
   async function layoutChecks(tag) {
     const m = await page.evaluate(() => {
@@ -169,6 +216,7 @@ async function run(label, viewport, touch) {
   await tapDom('.pb-bar__go');
   check(`${label}: tapping start switches to battle page`, await waitFor(async () => (await view()) === 'battle', 5000));
   await sleep(1500);
+  await topbarChecks('battle');
   await shot('02-battle-r1');
   check(`${label}: battle ends -> result panel`, await waitFor(async () => (await st()).phase === 'roundEnd'));
   await sleep(500);
@@ -184,6 +232,7 @@ async function run(label, viewport, touch) {
   s = await st();
   p = await pts();
   await layoutChecks('R2');
+  await topbarChecks('R2 prep (with opponent)');
   await shot('04-prep-r2');
   check(`${label}: R2 briefing names one threat and one recommendation`, (await page.locator('.pb-strip__say[data-brief] .pb-strip__rec').count()) === 1);
   const foe = await page.locator('.pb-foe').boundingBox();

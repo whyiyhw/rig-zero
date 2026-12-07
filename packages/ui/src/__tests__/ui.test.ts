@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeVsCode, encodeVsCode } from '@core/codec';
 import { SEED_GHOSTS } from '@core/draft';
 import { isTameGhostBuild } from '@core/seedGhosts';
-import { MESSAGES, type Locale } from '@core/i18n';
+import { LOCALE_REGISTRY, MESSAGES, localeEntry, type Locale } from '@core/i18n';
 import { makeBuild } from '@core/parts';
 import type { AssetEntry, CertificateParams, HudState, ManifestV2 } from '@core/contracts';
 import type { EnemyIntel, RoundStatus } from '@core/clashTypes';
@@ -447,9 +447,45 @@ describe('brawlerHud', () => {
     expect(onLocaleChange).toHaveBeenCalledWith('en');
     expect((hud.codex.element as unknown as FakeEl).innerHTML).toContain(MESSAGES.en.parts.rocket.name);
     const utilHtml = byClass(hud.element as unknown as FakeEl, 'pb-util-row').innerHTML;
-    expect(utilHtml).toContain(MESSAGES.zh.lang.toggle);
-    expect(utilHtml).toContain(MESSAGES.en.lang.toggle);
+    // one globe button whose corner badge follows the registry entry of the current language
+    expect(utilHtml.match(/data-act="langmenu"/g)).toHaveLength(1);
+    expect(utilHtml).toContain(`>${localeEntry('en').badge}<`);
     expect(doc.getElementById('pb-v2-styles')).not.toBeNull();
+  });
+  it('language list is registry driven: one row per registered language, own names, current ticked, scrollable', () => {
+    const { hud, root } = makeHud();
+    hud.render(hudState());
+    click(root, 'langmenu');
+    const sheet = byClass(root, 'pb-lang__sheet');
+    expect(sheet.className).toContain('pb-lang__sheet--open');
+    for (const e of LOCALE_REGISTRY) {
+      expect(sheet.innerHTML).toContain(`data-arg="${e.code}"`);
+      expect(sheet.innerHTML).toContain(`>${e.name}<`);
+    }
+    expect(sheet.innerHTML.match(/role="option"/g)).toHaveLength(LOCALE_REGISTRY.length);
+    expect(sheet.innerHTML).toContain('aria-selected="true"');
+    expect(hud.isModalOpen()).toBe(true);
+    expect(BRAWLER_CSS).toMatch(/\.pb-lang__list \{[^}]*overflow-y: auto/);
+    click(root, 'lang', 'en');
+    expect(byClass(root, 'pb-lang__sheet').className).not.toContain('--open');
+  });
+  it('top bar: prep page has language + menu (mute lives in the menu), battle page has language + mute', () => {
+    const { hud, root } = makeHud();
+    hud.render(hudState({ phase: 'build' }));
+    let util = byClass(root, 'pb-util-row').innerHTML;
+    expect(util).toContain('data-act="menu"');
+    expect(util).not.toContain('pb-mutebtn');
+    expect(util).toContain('data-act="badges"');
+    hud.render(hudState({ phase: 'clash' }));
+    util = byClass(root, 'pb-util-row').innerHTML;
+    expect(util).toContain('pb-mutebtn');
+    expect(util).not.toContain('data-act="menu"');
+    expect(util.match(/data-act="langmenu"/g)).toHaveLength(1);
+  });
+  it('foe name is shortened to 8 characters with an ellipsis', async () => {
+    const { shortName } = await import('../brawlerHud');
+    expect(shortName('@SPRINGY_BOI')).toBe('@SPRINGY…');
+    expect(shortName('@DUCK')).toBe('@DUCK');
   });
   it('setLocale re-renders an open certificate', () => {
     const { hud } = makeHud();
@@ -536,7 +572,7 @@ describe('review fixes', () => {
     const { hud, root } = makeHud();
     hud.render(hudState({ phase: 'repair', intel: intel() }));
     const util = byClass(root, 'pb-util-row');
-    expect(util.innerHTML).toContain('data-act="lang"');
+    expect(util.innerHTML).toContain('data-act="langmenu"');
     expect(util.innerHTML).toContain('data-act="menu"');
     expect(util.innerHTML).toContain('pb-menu__panel');
     for (const a of ['mute', 'codex', 'garage', 'restart']) expect(util.innerHTML).toContain(`data-act="${a}"`);
@@ -547,6 +583,7 @@ describe('review fixes', () => {
   it('layout CSS: one 48px top bar above the modals, compact strip, codex above certificate', () => {
     const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
     expect(rule('.pb-hud-stack')).toContain('height: 48px');
+    expect(rule('.pb-hud-stack')).toContain('gap: 8px');
     expect(rule('.pb-hud-stack')).toContain('flex-wrap: nowrap');
     expect(rule('.pb-modal')).toContain('padding: 60px');
     expect(rule('.pb-modal__head')).toContain('padding-right: 88px');

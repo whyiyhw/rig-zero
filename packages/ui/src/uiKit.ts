@@ -1,6 +1,5 @@
 /** Shared DOM-free helpers and the single stylesheet of the v2 UI. */
 
-import { MESSAGES, type Locale } from '@core/i18n';
 
 export function esc(value: string | number): string {
   return String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
@@ -9,12 +8,6 @@ export function esc(value: string | number): string {
 /** Safe `src` for the portrait: only data/blob/http(s) URLs survive. */
 export function safeImageSrc(src: string): string {
   return /^(data:image\/|blob:|https?:\/\/|\/)/i.test(src) ? src : '';
-}
-
-/** The label of the language button for `target`, always taken from the dictionaries. */
-export function localeButtonLabel(target: Locale): string {
-  const other: Locale = target === 'zh' ? 'en' : 'zh';
-  return MESSAGES[other].lang.toggle;
 }
 
 /** Controllers mount into a real element; tests hand in a minimal stand-in. */
@@ -62,10 +55,7 @@ export const BRAWLER_CSS = `
 .pb-btn { pointer-events: auto; cursor: pointer; min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; font: 800 13px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; letter-spacing: 0.04em; border: 2.5px solid #141416; border-radius: 8px; padding: 0 12px; background: #ededeb; color: #141416; box-shadow: 3px 3px 0 #141416; text-decoration: none; white-space: nowrap; }
 .pb-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #141416; }
 .pb-btn--primary { background: #ff5a1f; }
-.pb-btn--lang { display: inline-flex; padding: 0; overflow: hidden; }
 .pb-btn--icon { padding: 0; width: 44px; }
-.pb-btn--lang span { padding: 0 9px; display: inline-flex; align-items: center; min-height: 40px; }
-.pb-btn--lang .is-on { background: #1e1f22; color: #ededeb; }
 .pb-bounty__tag { background: #ff5a1f; color: #141416; border-radius: 4px; padding: 0 5px; }
 .pb-bounty__weak { border: 1px solid #ededeb; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 .pb-ticker { position: absolute; top: 112px; left: 12px; display: none; flex-direction: column; align-items: flex-start; gap: 2px; white-space: nowrap; }
@@ -180,29 +170,26 @@ export const BRAWLER_CSS = `
 .pb-vs__bar--foe i { background: #ff4040; }
 .pb-events { position: fixed; left: 10px; bottom: 100px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; z-index: 12; }
 .pb-event { background: #1e1f22; color: #ffd000; border: 2px solid #141416; border-radius: 6px; padding: 2px 8px; font-size: 13px; font-weight: 800; width: max-content; max-width: 90vw; }
-.pb-mutebtn { display: none; }
-.pb-hud--battle .pb-mutebtn { display: inline-flex; }
 .pb-hud--prep .pb-vs, .pb-hud--prep .pb-events, .pb-hud--prep .pb-result { display: none !important; }
 .pb-hud--battle .pb-slottag-host { display: none !important; }
 
 /* ---- top bar: one row, <= 48px ---- */
-.pb-hud-stack { position: fixed; top: 0; left: 0; right: 0; height: 48px; padding: 2px 6px; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; background: rgba(237, 237, 235, 0.96); border-bottom: 2.5px solid #141416; pointer-events: auto; z-index: 120; }
+.pb-hud-stack { position: fixed; top: 0; left: 0; right: 0; height: 48px; padding: 2px 6px; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; background: rgba(237, 237, 235, 0.96); border-bottom: 2.5px solid #141416; pointer-events: auto; z-index: 120; }
 .pb-top { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; }
-.pb-card { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; background: transparent; border: 0; box-shadow: none; padding: 0; }
+.pb-card { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; background: transparent; border: 0; box-shadow: none; padding: 0; }
 .pb-card .pb-badge { flex: none; }
 .pb-dot { width: 10px; height: 10px; border-width: 1.5px; }
 .pb-dots { flex: none; gap: 3px; }
 .pb-shield { flex: none; }
 .pb-cell { width: 12px; }
-.pb-foe { flex: 1 1 0; min-width: 0; min-height: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font: 800 13px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; background: #2f6bff; color: #fff; border: 2px solid #141416; border-radius: 8px; cursor: pointer; max-width: 200px; }
+.pb-foe { flex: 0 1 auto; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font: 800 13px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; background: #2f6bff; color: #fff; border: 2px solid #141416; border-radius: 8px; cursor: pointer; max-width: 200px; }
 .pb-foe--static { cursor: default; }
 .pb-foe__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pb-badge--ai, .pb-badge--challenge { display: none; }
-.pb-util-row { position: static; z-index: 121; display: flex; flex-direction: row; align-items: center; gap: 4px; max-width: 120px; flex: none; }
+.pb-util-row { position: static; z-index: 121; display: flex; flex-direction: row; align-items: center; gap: 8px; flex: none; }
 .pb-menu { position: relative; }
 .pb-menu__panel { position: absolute; right: 0; top: 50px; width: 168px; flex-direction: column; gap: 8px; padding: 8px; background: #ededeb; border: 3px solid #141416; border-radius: 10px; box-shadow: 4px 4px 0 #141416; z-index: 101; }
 .pb-menu__panel .pb-btn { width: 100%; justify-content: flex-start; }
-.pb-btn--lang { min-height: 44px; }
 .pb-pill { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; background: #ededeb; border: 2px solid #141416; border-radius: 999px; font: 800 12px ui-monospace, Menlo, monospace; white-space: nowrap; }
 .pb-bounty { pointer-events: auto; cursor: pointer; min-height: 44px; display: inline-flex; flex-wrap: nowrap; overflow: hidden; max-width: calc(100vw - 16px); align-items: center; gap: 4px; background: #1e1f22; color: #ededeb; border: 2px solid #ff5a1f; border-radius: 999px; padding: 0 10px; font: 800 12px ui-monospace, Menlo, monospace; }
 
@@ -252,4 +239,23 @@ export const BRAWLER_CSS = `
 .pb-chips .pb-btn { min-height: 36px; padding: 0 10px; box-shadow: 2px 2px 0 #141416; }
 .pb-chips .pb-bounty { min-height: 36px; }
 @media (max-width: 480px) { .pb-foe { max-width: none; } .pb-menu__panel { right: -4px; } }
+
+/* ---- single language entry: globe icon + code badge, list opens from the bottom (desktop: dropdown) ---- */
+.pb-lang { position: relative; color: #141416; }
+.pb-lang__globe { display: block; }
+.pb-lang__code { position: absolute; right: 1px; bottom: 1px; min-width: 18px; padding: 0 3px; font: 900 12px/16px ui-monospace, Menlo, monospace; text-align: center; color: #fff; background: #141416; border-radius: 6px; }
+.pb-lang__sheet { position: fixed; inset: 0; z-index: 130; display: none; pointer-events: none; }
+.pb-lang__sheet--open { display: block; pointer-events: auto; }
+.pb-lang__backdrop { position: absolute; inset: 0; background: rgba(20, 20, 22, 0.45); }
+.pb-lang__panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 60vh; display: flex; flex-direction: column; background: #ededeb; border: 3px solid #141416; border-bottom: 0; border-radius: 14px 14px 0 0; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.pb-lang__title { font-size: 13px; font-weight: 900; padding: 2px 4px 8px; color: #3a3d43; }
+.pb-lang__list { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; }
+.pb-lang__item { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px; font: 800 16px ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif; color: #141416; background: #fff; border: 2.5px solid #141416; border-radius: 10px; cursor: pointer; text-align: left; }
+.pb-lang__item.is-on { background: #fff6c8; }
+.pb-lang__tick { color: #0a8f3c; font-weight: 900; }
+@media (min-width: 768px) {
+  .pb-lang__backdrop { background: transparent; }
+  .pb-lang__panel { left: auto; right: 56px; bottom: auto; top: 54px; width: 240px; max-height: min(60vh, 420px); border: 3px solid #141416; border-radius: 12px; box-shadow: 4px 4px 0 #141416; padding: 8px; }
+}
+@media (max-width: 380px) { .pb-foe__name { display: none; } .pb-foe { padding: 0; justify-content: center; width: 44px; } }
 `;

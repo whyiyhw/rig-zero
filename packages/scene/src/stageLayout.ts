@@ -80,6 +80,7 @@ export function computeFraming(
   spread = 0,
   tighten = 0,
   reserve = 0,
+  lift = 0,
 ): Framing {
   // The battle page owns the whole canvas: no deck, no bar.
   const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height) + reserve;
@@ -95,10 +96,13 @@ export function computeFraming(
   }
   // Portrait battle: zoom in as far as the cars allow; the stage owns the whole screen now.
   // Before first contact the whole span stays in frame; after it `tighten` (0..1) closes in on the clash.
-  const floor = (portrait ? 4.8 : 8.2) * (1 - 0.22 * tighten);
-  const spanW = Math.max(floor, spread + (portrait ? 3.0 : 3.8) - 0.9 * tighten);
+  // Portrait is width-bound (6.8 m between the spawn points), so the margin around the pair is kept tight:
+  // the machines, the wall and the debris should fill 55-65% of the screen height, not a thin band.
+  const floor = (portrait ? 3.0 : 8.2) * (1 - (portrait ? 0.12 : 0.22) * tighten);
+  const spanW = Math.max(floor, spread + (portrait ? 1.7 : 3.8) - (portrait ? 0 : 0.9) * tighten);
   const z = distanceForSpan(spanW, 3.2, aspect, fov);
-  const lookY = 0.75;
+  // Portrait: aim higher so the rail sits in the lower third and the 4 m wall still fits above it.
+  const lookY = (portrait ? 1.7 : 0.75) + lift;
   return { lookX: focusX, lookY, x: focusX, y: lookY + 0.5, z, fov };
 }
 
