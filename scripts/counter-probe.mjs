@@ -19,6 +19,8 @@
  *   r3thermo  rocket, gas canister, bomb (blast)
  * `allowed` per scenario is the label set the server derives from that last build
  * (`counterIntentOptions`): the closed intents that describe it, plus the fair rival.
+ * `history` is one entry per settled round (the build of the round's last launch) and `defeats`
+ * the rounds lost so far, exactly as the client folds its run log (`settledLaunches`).
  */
 import { performance } from 'node:perf_hooks';
 
@@ -37,27 +39,29 @@ const SCENARIOS = [
   {
     what: 'poison round 6 is refused before anything is asked',
     want: 'bad_round',
-    body: { v: 1, round: 6, history: [{ round: 1, won: true, vsCode: r1 }], candidates: [cand('@DUCK_LORD', 'V2AAAAAVAAABAAAAHH', 0)] },
+    body: { v: 1, round: 6, defeats: 0, history: [{ round: 1, won: true, vsCode: r1 }], candidates: [cand('@DUCK_LORD', 'V2AAAAAVAAABAAAAHH', 0)] },
   },
   {
     what: 'round 2 after the starter rocket',
     body: {
       v: 1,
       round: 2,
+      defeats: 0,
       history: [{ round: 1, won: true, vsCode: r1 }],
       candidates: [cand('@SPRINGY_BOI', 'V2AAAJAAAAACAAAAEM', 0), cand('@NOODLE_ARM', 'V2AAAAAVAAABAAABHZ', 0), cand('@DUCK_LORD', 'V2AAAAAVAAABAAAAHH', 0), cand('@RUST_ROCKET', 'V2AAAAAAAPACAAAFKP', 1)],
     },
     allowed: ['anti_thermo', 'balanced_rival'],
   },
   {
-    what: 'round 4 after a heavy build on a hot knob (lost round 3)',
+    what: 'round 4 after a heavy build on a hot knob (round 3 cost a cell, taken on the retry)',
     body: {
       v: 1,
       round: 4,
+      defeats: 1,
       history: [
         { round: 1, won: true, vsCode: r1 },
         { round: 2, won: true, vsCode: r2 },
-        { round: 3, won: false, vsCode: r3hot },
+        { round: 3, won: true, vsCode: r3hot },
       ],
       candidates: [cand('@TURBO_GRANDMA', 'V2CAAJAVAAABAAAAJ7', 0.5), cand('@SCREAM_BEAN', 'V2AAAJAWAUABAAAAQV', 0.5), cand('@MAG_BARON', 'V2AAAJAAAQABAAAAJM', 1), cand('@PICKLE_MECH', 'V2AAAMAVAAAFAAADNK', 1)],
     },
@@ -68,6 +72,7 @@ const SCENARIOS = [
     body: {
       v: 1,
       round: 4,
+      defeats: 0,
       history: [
         { round: 1, won: true, vsCode: r1 },
         { round: 2, won: true, vsCode: r2 },
@@ -82,6 +87,7 @@ const SCENARIOS = [
     body: {
       v: 1,
       round: 5,
+      defeats: 0,
       history: [
         { round: 1, won: true, vsCode: r1 },
         { round: 2, won: true, vsCode: r2 },

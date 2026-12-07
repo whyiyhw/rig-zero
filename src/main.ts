@@ -110,7 +110,7 @@ import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
 import { createBrawlerHud, type HudViewExtras } from '@ui/brawlerHud';
 import { fetchGhostFeed, seedGhostsForRound, submitGhost } from '@ui/ghostClient';
-import { requestCounter } from '@ui/counterClient';
+import { requestCounter, settledLaunches } from '@ui/counterClient';
 import { readDifficulty, writeDifficulty } from '@ui/difficultyPref';
 import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
@@ -396,10 +396,6 @@ function bootstrap(): void {
   const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null =>
     pickFromPool(pool, draft.seed, round, lossesBefore(draft.history, round));
 
-  /** Settled rounds of this run as the counter endpoint wants them (last five launches). */
-  const settledLaunches = (round: number): { round: number; won: boolean; vsCode: string }[] =>
-    run.clashes.filter((c) => c.round < round).slice(-5).map((c) => ({ round: c.round, won: c.won, vsCode: c.player }));
-
   const targetedRound = (round: number): boolean => mode === 'free' && difficulty === 'targeted' && isCounterRound(round);
 
   /**
@@ -411,7 +407,12 @@ function bootstrap(): void {
    * launch, no fair candidate) or the difficulty was flipped meanwhile: the normal pick stands.
    */
   const pickTargeted = async (round: number, pool: readonly GhostRecord[], here: () => boolean, untouched: () => boolean): Promise<boolean> => {
-    const history = settledLaunches(round);
+    // One entry per settled round (a retried round once, its deciding launch); defeats = cells spent.
+    const defeats = lossesBefore(draft.history, round);
+    const history = settledLaunches(
+      run.clashes.map((c) => ({ round: c.round, won: c.won, vsCode: c.player })),
+      round,
+    );
     const last = history.length > 0 ? decodeVsCode(history[history.length - 1].vsCode) : null;
     if (!last) return false;
     const candidates = counterCandidates([...pool, ...seedGhostsForRound(round).filter((g) => g.round === round)], round, lossesBefore(draft.history, round));
@@ -432,12 +433,14 @@ function bootstrap(): void {
       else render();
       const M = MESSAGES[localeStore.get()].difficulty;
       const key = aiTag.intentKey as keyof typeof M.intent;
-      if (M.intent[key]) showNotice(formatMessage(M.arrived, { intent: M.intent[key] }));
+      const line = M.intent[key] ? formatMessage(M.arrived, { intent: M.intent[key] }) : null;
+      // Jev's pick replaces the simulation pick a moment later: the line only speaks up again when the reason changed.
+      if (line && line !== notice) showNotice(line);
     };
     field(ranked[0].ghost, { provider: 'sim', mode: 'counter', intentKey: counterIntent(last.build) });
     const top = ranked.slice(0, COUNTER_K);
     const answer = await requestCounter(
-      { round, history, candidates: top.map((c) => ({ name: c.ghost.name, vsCode: c.ghost.vsCode, winRate: c.winRate, hullLeft: c.hullLeft })) },
+      { round, history, defeats, candidates: top.map((c) => ({ name: c.ghost.name, vsCode: c.ghost.vsCode, winRate: c.winRate, hullLeft: c.hullLeft })) },
       { live: counterLive },
     );
     if (!answer || !allowed.includes(answer.intent) || !untouched()) return true;
@@ -1376,7 +1379,8 @@ function bootstrap(): void {
       },
       onToggleDifficulty() {
         // Free play only (the menu hides the item on a daily). The opponent of the round on show
-        // was picked under the old setting and stays; the new one applies from the next round.
+        // was picked under the old setting and stays; the new one applies from the next round (a
+        // round whose opponent is still being worked out at this moment simply takes the new rule).
         if (mode === 'daily') return;
         difficulty = difficulty === 'targeted' ? 'normal' : 'targeted';
         writeDifficulty(difficulty);

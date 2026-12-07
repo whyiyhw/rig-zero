@@ -841,9 +841,12 @@ async function runLoop(label, viewport, viaShareSheet) {
  * around it (stubbed /api/counter answers), a mid-run switch that applies from the next round only,
  * the daily never taking a targeted pick, and the English labels. The full flow runs on the
  * narrowest phone; the desktop run stops after the offline part. `E2E_DIFF_SEED` overrides the
- * seed (4: taking the first card of every belt clears the run under targeted opponents).
+ * seed of the offline part (4: taking the first card of every belt clears the run under targeted
+ * opponents); `E2E_DIFF_LIVE_SEED` the seed of the live part (33: the same policy loses round 3
+ * once and takes it on the retry, so the request of round 4 carries a retried round).
  */
 const DIFF_SEED = Number(process.env.E2E_DIFF_SEED || 4);
+const LIVE_SEED = Number(process.env.E2E_DIFF_LIVE_SEED || 33);
 /** zh line of the opponent card for each intent key (the e2e only reads the page, it never calls core). */
 const INTENT_ZH = {
   anti_heavy: '针对你的重装',
@@ -864,7 +867,9 @@ async function runDifficulty(label, viewport, touch, full) {
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && !m.text().includes('500 (Internal Server Error)') && errors.push(m.text()));
   // /api/counter, stubbed per call. The page only asks with `counter=1` (a localhost e2e); without
-  // it nothing is ever requested. A round's answer is `answers[i]` (the last one repeats):
+  // it nothing is ever requested. The stub checks the request the way the endpoint does (one entry
+  // per settled round, oldest first; at most four candidates) and answers 400 otherwise. A round's
+  // answer is `answers[i]` (the last one repeats):
   //   { status, type, body }  a raw HTTP answer (a broken endpoint)
   //   { pick: 'last' | <index>, intent, delay }  a well-formed `source: 'jev'` answer for that shortlist entry
   const calls = [];
@@ -873,6 +878,14 @@ async function runDifficulty(label, viewport, touch, full) {
     const body = JSON.parse(r.request().postData() || '{}');
     const a = answers[Math.min(calls.length, answers.length - 1)] ?? { status: 500, type: 'text/html', body: '<!doctype html><title>RIG-0</title>' };
     calls.push({ body, at: Date.now() });
+    // the endpoint's own rule: a run log with a retried round twice in it is refused as a whole
+    const rounds = Array.isArray(body.history) ? body.history.map((h) => h.round) : [];
+    const sane =
+      body.v === 1 && rounds.length >= 1 && rounds.every((x, i) => Number.isInteger(x) && x >= 1 && x < body.round && (i === 0 || x > rounds[i - 1])) && Array.isArray(body.candidates) && body.candidates.length >= 1 && body.candidates.length <= 4 && body.candidates.every((c) => CODE_RE.test(c.vsCode));
+    if (!sane) {
+      await r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'bad_history' }) });
+      return;
+    }
     if (a.delay) await sleep(a.delay);
     const index = a.pick === undefined || a.pick === 'last' ? body.candidates.length - 1 : a.pick;
     const c = body.candidates[index] ?? {};
@@ -951,8 +964,8 @@ async function runDifficulty(label, viewport, touch, full) {
     check(`${tag}: ${what}: opponent card names the intent and who picked it`, (await attr('.pb-foe-intent', 'data-by')) === by && (await attr('.pb-foe-intent', 'data-intent')) === key && line === `🎯 ${INTENT_ZH[key]} · ${by === 'jev' ? 'JEV 选定' : '推演选定'}`, line);
     return line;
   }
-  const open = async (query) => {
-    await page.goto(`${BASE}/?test=1&seed=${DIFF_SEED}&lang=zh${query}`);
+  const open = async (query, seed = DIFF_SEED) => {
+    await page.goto(`${BASE}/?test=1&seed=${seed}&lang=zh${query}`);
     await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
     await sleep(1200);
   };
@@ -1052,9 +1065,9 @@ async function runDifficulty(label, viewport, touch, full) {
     answers.push({ pick: 'last', intent: 'balanced_rival' });
     // R5: a good answer that arrives after the player has launched
     answers.push({ pick: 0, intent: 'balanced_rival', delay: 2500 });
-    await open('&counter=1');
+    await open('&counter=1', LIVE_SEED);
     s = await st();
-    check(`${tag}: live: reloaded on targeted with the endpoint on`, s.difficulty === 'targeted' && s.round === 1);
+    check(`${tag}: live: reloaded on targeted with the endpoint on (seed ${LIVE_SEED}: one retried round ahead)`, s.difficulty === 'targeted' && s.round === 1);
     check(`${tag}: live: reaches round 2`, await playToRound(2));
     let c = await counterCard('live R2 (endpoint broken)', 'sim');
     s = await st();
@@ -1063,7 +1076,7 @@ async function runDifficulty(label, viewport, touch, full) {
     await sleep(200);
     check(`${tag}: live R2: the request carries the settled round and the ranked shortlist`, (() => {
       const b = calls[0].body;
-      return b.v === 1 && b.round === 2 && Array.isArray(b.history) && b.history.length === 1 && b.history[0].round === 1 && typeof b.history[0].won === 'boolean' && CODE_RE.test(b.history[0].vsCode) && Array.isArray(b.candidates) && b.candidates.length >= 1 && b.candidates.length <= 4 && b.candidates.every((x) => CODE_RE.test(x.vsCode) && [0, 0.5, 1].includes(x.winRate) && x.hullLeft >= 0 && x.hullLeft <= 1) && b.candidates.every((x, i) => i === 0 || x.winRate >= b.candidates[i - 1].winRate);
+      return b.v === 1 && b.round === 2 && b.defeats === 0 && Array.isArray(b.history) && b.history.length === 1 && b.history[0].round === 1 && b.history[0].won === true && CODE_RE.test(b.history[0].vsCode) && Array.isArray(b.candidates) && b.candidates.length >= 1 && b.candidates.length <= 4 && b.candidates.every((x) => CODE_RE.test(x.vsCode) && [0, 0.5, 1].includes(x.winRate) && x.hullLeft >= 0 && x.hullLeft <= 1) && b.candidates.every((x, i) => i === 0 || x.winRate >= b.candidates[i - 1].winRate);
     })(), JSON.stringify(calls[0].body).slice(0, 220));
 
     check(`${tag}: live: reaches round 3`, await playToRound(3));
@@ -1071,7 +1084,7 @@ async function runDifficulty(label, viewport, touch, full) {
     await sleep(600);
     await counterCard('live R3 (label that does not fit)', 'sim');
     s = await st();
-    check(`${tag}: live R3: a label that does not describe the build is refused, the simulation pick stands`, s.counter?.provider === 'sim' && s.counter?.intentKey !== 'anti_toybox' && calls.length === 2 && calls[1].body.round === 3 && calls[1].body.history.length === 2);
+    check(`${tag}: live R3: a label that does not describe the build is refused, the simulation pick stands`, s.counter?.provider === 'sim' && s.counter?.intentKey !== 'anti_toybox' && calls.length === 2 && calls[1].body.round === 3 && calls[1].body.history.length === 2 && calls[1].body.defeats === 0);
     await tapSel('[data-act="closeOverlay"]');
     await sleep(200);
 
@@ -1080,8 +1093,9 @@ async function runDifficulty(label, viewport, touch, full) {
     s = await st();
     const sent = calls[2].body;
     const jevPick = sent.candidates[sent.candidates.length - 1];
-    check(`${tag}: live R4: a good answer swaps in Jev choice of the shortlist`, s.counter?.provider === 'jev' && s.counter?.mode === 'counter' && s.counter?.intentKey === 'balanced_rival' && s.target?.name === jevPick.name, `${JSON.stringify(s.counter)} ${s.target?.name} vs ${jevPick.name}`);
-    check(`${tag}: live R4: the settled builds go along, oldest first`, sent.round === 4 && sent.history.map((h) => h.round).join() === '1,2,3' && sent.history.every((h) => CODE_RE.test(h.vsCode)));
+    check(`${tag}: live R4: a good answer swaps in Jev choice of the shortlist`, s.counter?.provider === 'jev' && s.counter?.mode === 'counter' && s.counter?.intentKey === 'balanced_rival' && s.target?.name === jevPick.name, `${JSON.stringify(s.counter)} ${s.target?.name} vs ${jevPick.name} (${sent.candidates.length} candidates)`);
+    check(`${tag}: live R4: round 3 cost a cell and was taken on the retry`, s.integrity === 1 && (await page.locator('.pb-cell--lost').count()) === 1, `integrity ${s.integrity}`);
+    check(`${tag}: live R4: the settled builds go along once per round, oldest first, with the defeat counted beside them`, sent.round === 4 && sent.history.map((h) => h.round).join() === '1,2,3' && sent.defeats === 1 && sent.history.every((h) => h.won === true && CODE_RE.test(h.vsCode)), JSON.stringify(sent.history.map((h) => [h.round, h.won])) + ` defeats=${sent.defeats}`);
     check(`${tag}: live R4: a notice says the opponent studied the build`, /🎯 对手研究了你的配装：和你的配装势均力敌/.test(await text('.pb-strip')), (await text('.pb-strip')).replace(/\n/g, ' | ').slice(0, 80));
     await counterCard('live R4 (Jev pick)', 'jev');
     await shot('diff-06-r4-jev-pick');

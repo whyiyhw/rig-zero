@@ -295,8 +295,10 @@ export interface CounterCandidate {
 }
 
 export interface CounterPlayer {
-  /** Settled rounds, oldest first: the build the player launched with and whether it won. */
+  /** Settled rounds, oldest first, one per round: the build of the round's last launch and whether it won. */
   readonly rounds: readonly { readonly round: number; readonly won: boolean; readonly build: MachineBuild }[];
+  /** Rounds lost so far (integrity cells spent). Absent only for a client that does not say: the lost entries are counted then. */
+  readonly defeats?: number;
 }
 
 export interface CounterPick {
@@ -339,7 +341,7 @@ export function buildCounterRequest(
   const allowed = intents.filter((k, i) => (AI_INTENT_KEYS as readonly string[]).includes(k) && intents.indexOf(k) === i);
   const intent: Record<string, string> = {};
   for (const k of allowed) intent[k] = INTENT_CRITERIA[k];
-  const losses = player.rounds.filter((r) => !r.won).length;
+  const losses = typeof player.defeats === 'number' ? player.defeats : player.rounds.filter((r) => !r.won).length;
   return {
     ids,
     intents: allowed,

@@ -3,7 +3,7 @@ import { SEED_GHOSTS } from '../../packages/core/src/seedGhosts';
 import { decodeVsCode, encodeVsCode } from '../../packages/core/src/codec';
 import { makeBuild } from '../../packages/core/src/parts';
 import { counterIntentOptions } from '../../packages/core/src/counterPick';
-import { COUNTER_MAX_BYTES, COUNTER_MAX_HISTORY, handleCounter, JEV_COUNTER_LIMIT_SECONDS, onRequestPost, parseCounterBody, type Env } from '../api/counter';
+import { COUNTER_MAX_BYTES, COUNTER_MAX_DEFEATS, COUNTER_MAX_HISTORY, handleCounter, JEV_COUNTER_LIMIT_SECONDS, onRequestPost, parseCounterBody, type Env } from '../api/counter';
 import { buildCounterRequest, describeBuild, JEV_COUNTER_TIMEOUT_MS, JEV_MAX_CANDIDATES, pickCounterWithJev } from '../lib/jevClient';
 
 const SECRET = 'sk-or-test-SECRET-123';
@@ -117,7 +117,7 @@ describe('POST /api/counter: the body is checked strictly (a 400, never a silent
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.round).toBe(2);
-    expect(parsed.player.rounds).toEqual([{ round: 1, won: true, build: starter }]);
+    expect(parsed.player).toEqual({ rounds: [{ round: 1, won: true, build: starter }] }); // defeats not said: none assumed
     expect(parsed.candidates.map((c) => c.ghost.name)).toEqual(R2.slice(0, 3).map((g) => g.name));
     // build fields come from the code, never from the payload
     expect(parsed.candidates[0].ghost).toEqual(R2[0]);
@@ -157,14 +157,29 @@ describe('POST /api/counter: the body is checked strictly (a 400, never a silent
     await rejected(good({ history: [{ round: 1, won: true, vsCode: R5[0].vsCode }] }), 'bad_history');
     await rejected(good({ history: [null] }), 'bad_history');
     await rejected(good({ history: [null] }), 'bad_history');
-    // one entry per settled round, oldest first: the last entry is the build Jev counters
+    // one entry per settled round, oldest first: the last entry is the build Jev counters. The run
+    // log holds a retried round twice (lost, then taken); the client folds it before sending.
     await rejected(good({ history: [played[0], { ...played[1], round: 1 }] }), 'bad_history');
+    await rejected(good({ history: [played[0], { ...played[0], won: false }, played[1]] }), 'bad_history');
     await rejected(good({ round: 4, history: [...played].reverse() }), 'bad_history');
     // six entries are over the cap, whatever they say
     await rejected(good({ round: 5, history: Array.from({ length: 6 }, (_, i) => ({ round: i, won: true, vsCode: starterCode })) }), 'bad_history');
-    const parsed = parseCounterBody(JSON.stringify(good({ round: 4, history: played })));
+    const parsed = parseCounterBody(JSON.stringify(good({ round: 4, history: played, defeats: 1 })));
     expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(parsed.player.rounds.map((r) => r.round)).toEqual([1, 2, 3]);
+    if (parsed.ok) {
+      expect(parsed.player.rounds.map((r) => r.round)).toEqual([1, 2, 3]);
+      expect(parsed.player.defeats).toBe(1);
+    }
+  });
+
+  it('defeats: an optional whole number of rounds lost so far', async () => {
+    for (const defeats of [0, 1, 2, COUNTER_MAX_DEFEATS]) expect(parseCounterBody(JSON.stringify(good({ defeats }))).ok, `defeats ${defeats}`).toBe(true);
+    for (const defeats of [-1, 1.5, COUNTER_MAX_DEFEATS + 1, '1', null, {}, NaN, Infinity]) {
+      await rejected(good({ defeats }), 'bad_history');
+    }
+    // what the client sends after a retried round: one entry (the launch that took the round), the cell it cost beside it
+    const afterRetry = [played[0], played[1], { ...played[2], won: true }];
+    expect(parseCounterBody(JSON.stringify(good({ round: 4, history: afterRetry, defeats: 1 }))).ok).toBe(true);
   });
 
   it('candidates: 1..4, distinct codes, legal for the round and fair, a clean name', async () => {
@@ -357,7 +372,7 @@ describe('POST /api/counter: Jev picks the counter', () => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jevOk('c1', 'balanced_rival'));
     const hotCode = encodeVsCode(hotHeavy);
     await call(
-      good({ round: 3, history: played.slice(0, 1).concat([{ round: 2, won: false, vsCode: hotCode }]) }),
+      good({ round: 3, defeats: 1, history: played.slice(0, 1).concat([{ round: 2, won: true, vsCode: hotCode }]) }),
       on,
       fetchMock as unknown as typeof fetch,
     );
@@ -375,12 +390,13 @@ describe('POST /api/counter: Jev picks the counter', () => {
     expect(sent.state.player).toEqual({
       settledRounds: [
         { round: 1, won: true, build: describeBuild(starter) },
-        { round: 2, won: false, build: describeBuild(hotHeavy) },
+        { round: 2, won: true, build: describeBuild(hotHeavy) },
       ],
-      lostRounds: 1,
+      lostRounds: 1, // the defeats figure: round 2 cost a cell before it was taken on the retry
       integrityLeft: 1,
     });
-    // the player's builds in words: hull, parts with their family and level, the knob; no codes, no names
+    // the player's builds in words: hull, parts with their family and level, the knob; no codes, no names.
+    // (The client folds a retried round into one entry and counts the defeat in `defeats`.)
     expect(describeBuild(starter)).toBe('standard hull; rocket (thermo); overclock 1.00x.');
     expect(describeBuild(hotHeavy)).toBe('standard hull; anvil (juggernaut), rocket (thermo); overclock 1.60x.');
     // a decoded build (sockets in code order) reads exactly like the one that was launched
@@ -446,10 +462,14 @@ describe('jevClient: the counter request', () => {
     expect(Object.keys(opponent.intent.criteria)).toEqual(['anti_thermo', 'balanced_rival', 'anti_heavy']);
   });
 
-  it('works without simulation figures and never repeats a candidate line', () => {
+  it('works without simulation figures and never repeats a candidate line; defeats are told, else the lost entries are counted', () => {
     const req = buildCounterRequest('m', 2, [{ ghost: R2[0] }], { rounds: [{ round: 1, won: false, build: starter }] }, ['balanced_rival']);
     const state = req.body.state as { player: { lostRounds: number; integrityLeft: number } };
     expect(state.player).toMatchObject({ lostRounds: 1, integrityLeft: 1 });
+    const said = buildCounterRequest('m', 4, [{ ghost: R2[0] }], { rounds: played.map((p) => ({ round: p.round, won: true, build: starter })), defeats: 1 }, ['balanced_rival']);
+    expect((said.body.state as { player: { lostRounds: number; integrityLeft: number } }).player).toMatchObject({ lostRounds: 1, integrityLeft: 1 });
+    const clean = buildCounterRequest('m', 4, [{ ghost: R2[0] }], { rounds: played.map((p) => ({ round: p.round, won: true, build: starter })), defeats: 0 }, ['balanced_rival']);
+    expect((clean.body.state as { player: { lostRounds: number; integrityLeft: number } }).player).toMatchObject({ lostRounds: 0, integrityLeft: 2 });
     expect((req.body.questions as { opponent: { criteria: Record<string, string> } }).opponent.criteria.c1.endsWith('overclock 1.00x.')).toBe(true);
   });
 

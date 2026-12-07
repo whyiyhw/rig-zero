@@ -12,7 +12,7 @@ import { SEED_GHOSTS } from '@core/seedGhosts';
 import type { HudState } from '@core/contracts';
 import type { EnemyIntel } from '@core/clashTypes';
 import { createBrawlerHud, renderActions, renderTopCard } from '../brawlerHud';
-import { COUNTER_PATH, COUNTER_TIMEOUT_MS, requestCounter, type CounterRequest } from '../counterClient';
+import { COUNTER_PATH, COUNTER_TIMEOUT_MS, requestCounter, settledLaunches, type CounterRequest, type SettledLaunch } from '../counterClient';
 import { DIFFICULTY_PREF_KEY, readDifficulty, writeDifficulty } from '../difficultyPref';
 import { renderOpponentCard } from '../partInfo';
 import { BRAWLER_CSS } from '../uiKit';
@@ -22,9 +22,12 @@ const starter = makeBuild({ back: 'rocket' }, { overclock: 1 });
 const req = (over: Partial<CounterRequest> = {}): CounterRequest => ({
   round: 2,
   history: [{ round: 1, won: true, vsCode: encodeVsCode(starter) }],
+  defeats: 0,
   candidates: R2.map((g, i) => ({ name: g.name, vsCode: g.vsCode, winRate: [0, 0, 1, 1][i], hullLeft: 0.6 })),
   ...over,
 });
+/** The launches of a run as its log keeps them: every launch, the lost ones included. */
+const launch = (round: number, won: boolean, i: number): SettledLaunch => ({ round, won, vsCode: `${R2[i % R2.length].vsCode.slice(0, 15)}${i % 10}` });
 
 const jsonRes = (body: unknown, init: { ok?: boolean; status?: number; type?: string } = {}): Response =>
   ({
@@ -80,6 +83,33 @@ describe('difficultyPref', () => {
 describe('counterClient', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('folds the run log into one entry per settled round: the launch that decided the round, oldest first', () => {
+    // rounds 1 and 2 cleared, round 3 lost then taken on the retry, round 4 cleared twice? (a run cannot: it would be over)
+    const log = [launch(1, true, 0), launch(2, true, 1), launch(3, false, 2), launch(3, true, 3), launch(4, true, 4)];
+    expect(settledLaunches(log, 5)).toEqual([launch(1, true, 0), launch(2, true, 1), launch(3, true, 3), launch(4, true, 4)]);
+    // the round being picked is not settled yet, whatever its log says
+    expect(settledLaunches(log, 3).map((l) => l.round)).toEqual([1, 2]);
+    expect(settledLaunches(log, 1)).toEqual([]);
+    expect(settledLaunches([], 4)).toEqual([]);
+    // a lost launch stays the round's entry only while the round is still open: it is then not sent at all
+    const open = [launch(1, true, 0), launch(2, true, 1), launch(3, false, 2)];
+    expect(settledLaunches(open, 3).map((l) => l.round)).toEqual([1, 2]);
+    // at most the last five rounds (a run has four at the very most before round 5)
+    expect(settledLaunches([1, 2, 3, 4, 5, 6, 7].map((r) => launch(r, true, r)), 8).map((l) => l.round)).toEqual([3, 4, 5, 6, 7]);
+    // the input log is left alone
+    expect(log).toHaveLength(5);
+  });
+
+  it('a history of unique ascending rounds with the defeats counted beside it is what goes over the wire', async () => {
+    const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => jev());
+    const log = [launch(1, true, 0), launch(2, true, 1), launch(3, false, 2), launch(3, true, 3)];
+    await requestCounter(req({ round: 4, history: settledLaunches(log, 4), defeats: 1 }), { fetchImpl: fetchImpl as unknown as typeof fetch });
+    const sent = JSON.parse(fetchImpl.mock.calls[0][1].body as string);
+    expect(sent.history.map((h: { round: number }) => h.round)).toEqual([1, 2, 3]);
+    expect(sent.defeats).toBe(1);
+    for (let i = 1; i < sent.history.length; i++) expect(sent.history[i].round).toBeGreaterThan(sent.history[i - 1].round);
+  });
+
   it('?test=1 rule: not live means no network at all', async () => {
     const fetchImpl = vi.fn();
     expect(await requestCounter(req(), { live: false, fetchImpl: fetchImpl as unknown as typeof fetch })).toBeNull();
@@ -104,7 +134,7 @@ describe('counterClient', () => {
     expect(url).toBe('/x/counter');
     expect(init.method).toBe('POST');
     expect(init.headers).toEqual({ 'content-type': 'application/json', accept: 'application/json' });
-    expect(JSON.parse(init.body as string)).toEqual({ v: 1, round: 2, history: many.slice(-5), candidates: five.slice(0, 4) });
+    expect(JSON.parse(init.body as string)).toEqual({ v: 1, round: 2, history: many.slice(-5), defeats: 0, candidates: five.slice(0, 4) });
     expect(init.signal).toBeInstanceOf(AbortSignal);
     // the ghost block is checked against the candidate at the index, so a stale answer cannot slip another machine in
     const stale = vi.fn(async () => jev({ ghost: { name: '@X', vsCode: five[1].vsCode } }));

@@ -1,6 +1,6 @@
 /**
- * Targeted difficulty client (v0.4): hands the simulated shortlist and the settled builds to
- * POST /api/counter and reads back Jev's choice. Never throws; anything unexpected (offline,
+ * Targeted difficulty client (v0.4): hands the simulated shortlist and the settled builds (one per
+ * round, see `settledLaunches`) to POST /api/counter and reads back Jev's choice. Never throws; anything unexpected (offline,
  * timeout, 4xx/5xx, a choice outside the shortlist, an unknown intent) resolves to `null` and the
  * caller keeps its own simulation pick. `?test=1` stays offline unless `live` is set by the entry
  * (localhost e2e only).
@@ -12,9 +12,31 @@ export const COUNTER_PATH = '/api/counter';
 /** Server gives Jev 2.5s; a little slack for the round trip. */
 export const COUNTER_TIMEOUT_MS = 3500;
 
+/** One launch of the run, as the run log keeps them. */
+export interface SettledLaunch {
+  readonly round: number;
+  readonly won: boolean;
+  readonly vsCode: string;
+}
+
+/**
+ * The settled rounds before `round`, oldest first and one per round: the build of the round's last
+ * launch and whether that launch won. The run log holds every launch, so a round that was lost and
+ * then taken on the retry is in it twice; the endpoint takes one entry per round (and refuses a
+ * repeated round), so the launch that decided the round is the one kept. The defeat itself is not
+ * an entry: it is counted by the caller (`defeats`).
+ */
+export function settledLaunches(clashes: readonly SettledLaunch[], round: number): SettledLaunch[] {
+  const lastOfRound = new Map<number, SettledLaunch>();
+  for (const c of clashes) if (c.round < round) lastOfRound.set(c.round, c);
+  return [...lastOfRound.values()].slice(-5);
+}
+
 export interface CounterRequest {
   readonly round: number;
-  readonly history: readonly { readonly round: number; readonly won: boolean; readonly vsCode: string }[];
+  readonly history: readonly SettledLaunch[];
+  /** Rounds lost so far (integrity cells spent): what the history, one entry per round, cannot say. */
+  readonly defeats: number;
   readonly candidates: readonly { readonly name: string; readonly vsCode: string; readonly winRate: number; readonly hullLeft?: number }[];
 }
 
@@ -51,7 +73,7 @@ export async function requestCounter(req: CounterRequest, options: CounterClient
         method: 'POST',
         signal: controller.signal,
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ v: 1, round: req.round, history: req.history.slice(-5), candidates: req.candidates.slice(0, 4) }),
+        body: JSON.stringify({ v: 1, round: req.round, history: req.history.slice(-5), defeats: req.defeats, candidates: req.candidates.slice(0, 4) }),
       });
       const type = res.headers?.get?.('content-type') ?? '';
       if (!res.ok || !type.toLowerCase().includes('application/json')) return null;

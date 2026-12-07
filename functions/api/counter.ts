@@ -2,7 +2,9 @@
  * Targeted difficulty (v0.4): POST /api/counter
  *
  *   { v: 1, round: 2..5,
- *     history:    [{ round, won, vsCode }]   settled rounds oldest first, the build the player launched with (1..5)
+ *     history:    [{ round, won, vsCode }]   settled rounds oldest first, one per round: the build of the
+ *                                           round's last launch and whether it won (1..5)
+ *     defeats:    0..5                       rounds lost so far (a retried round is one entry, its defeat is counted here)
  *     candidates: [{ name, vsCode, winRate?, hullLeft? }] the client's simulated shortlist, best counter first (1..4) }
  *
  *   200 { source: 'jev', index, ghost: { name, vsCode }, intent, confidence }
@@ -29,6 +31,7 @@ export type Env = JevEnv;
 
 export const COUNTER_MAX_BYTES = 2048;
 export const COUNTER_MAX_HISTORY = 5;
+export const COUNTER_MAX_DEFEATS = 5;
 export const JEV_COUNTER_LIMIT_SECONDS = 10;
 const CODE_RE = /^[A-Z0-9]{6,18}$/;
 
@@ -38,7 +41,7 @@ type Parsed =
 
 /** Strict body check; anything off is a 400, never a silent fix. */
 export function parseCounterBody(text: string): Parsed {
-  let body: { v?: unknown; round?: unknown; history?: unknown; candidates?: unknown } | null;
+  let body: { v?: unknown; round?: unknown; history?: unknown; defeats?: unknown; candidates?: unknown } | null;
   try {
     body = JSON.parse(text) as typeof body;
   } catch {
@@ -47,6 +50,11 @@ export function parseCounterBody(text: string): Parsed {
   if (!body || typeof body !== 'object' || body.v !== 1) return { ok: false, error: 'bad_payload' };
   const round = body.round;
   if (typeof round !== 'number' || !isCounterRound(round)) return { ok: false, error: 'bad_round' };
+  // A run cannot lose more than its integrity cells; a little slack costs nothing (it only shapes what Jev is told).
+  const defeats = body.defeats;
+  if (defeats !== undefined && (typeof defeats !== 'number' || !Number.isInteger(defeats) || defeats < 0 || defeats > COUNTER_MAX_DEFEATS)) {
+    return { ok: false, error: 'bad_history' };
+  }
 
   const history = body.history;
   if (!Array.isArray(history) || history.length < 1 || history.length > COUNTER_MAX_HISTORY) return { ok: false, error: 'bad_history' };
@@ -93,7 +101,7 @@ export function parseCounterBody(text: string): Parsed {
       ...(typeof c.hullLeft === 'number' ? { hullLeft: c.hullLeft } : {}),
     });
   }
-  return { ok: true, round, player: { rounds }, candidates };
+  return { ok: true, round, player: { rounds, ...(typeof defeats === 'number' ? { defeats } : {}) }, candidates };
 }
 
 export interface CounterDeps {
