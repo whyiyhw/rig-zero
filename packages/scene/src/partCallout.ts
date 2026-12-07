@@ -50,12 +50,13 @@ interface Slot {
 
 export type CalloutResolver = (side: Side, slot: SlotId | null, out: THREE.Vector3) => void;
 
-const TEX_W = 320;
-const TEX_H = 84;
-const WORLD_W = 1.5;
+const TEX_W = 280;
+const TEX_H = 72;
+const WORLD_W = 1.18;
 const WORLD_H = WORLD_W * (TEX_H / TEX_W);
-/** Tag size per metre of camera distance: world height = 5% of the visible height at the rail. */
-const TAG_PER_Z = (0.05 * 2 * Math.tan((32 * Math.PI) / 360)) / WORLD_H;
+const TAG_TAN_HALF = Math.tan((32 * Math.PI) / 360);
+/** Tag size per metre of camera distance: world height = 3.8% of the visible height at the rail. */
+const TAG_PER_Z = (0.038 * 2 * TAG_TAN_HALF) / WORLD_H;
 
 function drawTag(text: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -63,21 +64,27 @@ function drawTag(text: string): THREE.CanvasTexture {
   c.height = TEX_H;
   const ctx = c.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = 'rgba(20,21,24,0.94)';
+    ctx.fillStyle = 'rgba(20,21,24,0.92)';
     ctx.beginPath();
-    ctx.roundRect(3, 3, TEX_W - 6, TEX_H - 6, TEX_H * 0.28);
+    ctx.roundRect(3, 3, TEX_W - 6, TEX_H - 6, TEX_H * 0.26);
+    ctx.fill();
+    ctx.fillStyle = '#ff5a1f';
+    ctx.beginPath();
+    ctx.roundRect(8, 12, 8, TEX_H - 24, 4);
     ctx.fill();
     ctx.strokeStyle = '#ff5a1f';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(3, 3, TEX_W - 6, TEX_H - 6, TEX_H * 0.26);
     ctx.stroke();
-    ctx.font = `bold ${Math.round(TEX_H * 0.5)}px ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.font = `bold ${Math.round(TEX_H * 0.48)}px ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffd000';
     const w = ctx.measureText(text).width;
-    const avail = TEX_W * 0.86;
+    const avail = TEX_W * 0.78;
     ctx.save();
-    ctx.translate(TEX_W / 2, TEX_H / 2 + 2);
+    ctx.translate(TEX_W / 2 + 6, TEX_H / 2 + 1);
     if (w > avail) ctx.scale(avail / w, 1);
     ctx.fillText(text, 0, 0);
     ctx.restore();
@@ -192,13 +199,22 @@ export class PartCallouts {
     this.avoidActive = true;
   }
 
-  /** `camZ` keeps the tag the same size on screen (about 5% of the stage height) as the camera moves. */
-  update(dt: number, camZ: number): void {
+  /**
+   * `camZ` keeps the tag readable without dwarfing the machine; `aspect` clamps width to <= 27% of
+   * the viewport on narrow portrait phones.
+   */
+  update(dt: number, camZ: number, aspect = 16 / 9): void {
     const zoom = Math.min(3, Math.max(0.3, camZ * TAG_PER_Z));
     this.clock += dt;
     if (this.avoidActive && this.clock > this.avoidUntil) this.avoidActive = false;
-    const tagW = WORLD_W * zoom;
-    const tagH = WORLD_H * zoom;
+    const maxW = 0.27 * 2 * camZ * TAG_TAN_HALF * Math.max(0.25, aspect);
+    let tagW = WORLD_W * zoom;
+    let tagH = WORLD_H * zoom;
+    if (tagW > maxW) {
+      const k = maxW / tagW;
+      tagW *= k;
+      tagH *= k;
+    }
     let placed = 0;
     for (const s of this.slots) {
       if (!s.active) continue;
@@ -209,11 +225,11 @@ export class PartCallouts {
       }
       const u = s.age / CALLOUT_LIFE;
       this.resolve(s.side, s.slot, this.tmp);
-      const rise = 0.42 + 0.5 * (1 - (1 - u) * (1 - u));
+      const rise = 0.34 + 0.38 * (1 - (1 - u) * (1 - u));
       const x = this.tmp.x;
       let y = this.tmp.y + rise * zoom;
       // stay above the joule badge at the impact point
-      if (this.avoidActive && Math.abs(x - this.avoidX) < tagW / 2 + 0.03 * camZ) y = Math.max(y, this.avoidY + 0.06 * camZ + tagH / 2);
+      if (this.avoidActive && Math.abs(x - this.avoidX) < tagW / 2 + 0.03 * camZ) y = Math.max(y, this.avoidY + 0.05 * camZ + tagH / 2);
       // never sit on top of a tag already placed this frame
       for (let i = 0; i < placed; i++) {
         const o = this.placedPos[i];

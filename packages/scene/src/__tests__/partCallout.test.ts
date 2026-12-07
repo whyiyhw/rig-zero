@@ -109,4 +109,18 @@ describe('PartCallouts', () => {
     expect(c.show('anvil', 'enemy', null, 0.07, 1)).toBe(false); // full, not important enough
     c.dispose();
   });
+
+  it('clamps tag width on narrow portrait aspect ratios so tags never dwarf the machine', () => {
+    const { c, scene } = make();
+    c.show('spring', 'player', 'front', 0, 2);
+    const camZ = 18;
+    const aspect = 390 / 844;
+    c.update(0.16, camZ, aspect);
+    const group = scene.getObjectByName('part_callouts')!;
+    const active = group.children.find((o) => o.visible) as THREE.Sprite;
+    expect(active).toBeDefined();
+    const visW = 2 * camZ * Math.tan((32 * Math.PI) / 360) * aspect;
+    expect(active.scale.x / visW).toBeLessThanOrEqual(0.3);
+    c.dispose();
+  });
 });

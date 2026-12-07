@@ -523,9 +523,27 @@ export function shadowLook(h: number): { opacity: number; scale: number } {
   return { opacity: 0.5 * (1 - lift), scale: 1 - 0.5 * lift };
 }
 
+/**
+ * Attenuated impulse `[0..1]` delivered to a prop at `propX` by an impact at `impactX`.
+ * Pure, exported for unit tests.
+ */
+export function propImpulse(propX: number, impactX: number, strength: number): number {
+  const clamped = Math.max(0, Math.min(1, strength));
+  const dist = Math.abs(propX - impactX);
+  return Math.max(0, Math.min(1, clamped / (1 + dist * 0.22)));
+}
+
 export interface StageDressing {
   /** Updates a machine's contact shadow; `y` is the height of its body origin above the rail top (m). */
   setShadow(side: 'player' | 'enemy', x: number, y: number, visible: boolean): void;
+  /** Shakes, jumps and topples nearby workshop props + hanging beacons on impact. */
+  jolt(impactX: number, strength: number, reducedMotion?: boolean): void;
+  /** Drives the overhead emergency warning beacons (`0` = off, `0..1` = hazard intensity). */
+  setAlarm(level: number): void;
+  /** Steps reactive prop springs, hanging pendulums and alarm strobes. */
+  update(dt: number, elapsed: number, reducedMotion?: boolean): void;
+  /** Snaps every displaced prop, beacon and alarm back to its neutral rest pose. */
+  resetProps(): void;
   dispose(): void;
 }
 
@@ -578,22 +596,44 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
   }
 
   // props behind the rail, kept to the sides so the centre stays clear of the clash
+  interface PropBody {
+    readonly mesh: THREE.Object3D;
+    readonly rx: number;
+    readonly ry: number;
+    readonly rz: number;
+    readonly seed: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    tilt: number;
+    vTilt: number;
+    restTilt: number;
+  }
+  const bodies: PropBody[] = [];
+  const registerBody = (mesh: THREE.Object3D, rx: number, ry: number, rz: number): void => {
+    bodies.push({ mesh, rx, ry, rz, seed: bodies.length + 1, x: rx, y: ry, vx: 0, vy: 0, tilt: 0, vTilt: 0, restTilt: 0 });
+  };
   const props: THREE.Mesh[] = [];
   const crate = (x: number, y: number, z: number, s: number, color: number, strap: number): void => {
     const m = createOutlinedMesh(new THREE.BoxGeometry(s, s, s), color, 1);
-    m.position.set(x, DESK_LEVEL + y + s / 2, z);
+    const py = DESK_LEVEL + y + s / 2;
+    m.position.set(x, py, z);
     const band = createOutlinedMesh(new THREE.BoxGeometry(s * 1.02, s * 0.16, s * 1.02), strap, 0.8);
     m.add(band);
     props.push(m, band);
     root.add(m);
+    registerBody(m, x, py, z);
   };
   const barrel = (x: number, z: number, color: number): void => {
     const m = createOutlinedMesh(new THREE.CylinderGeometry(0.32, 0.32, 0.85, 18), color, 1);
-    m.position.set(x, DESK_LEVEL + 0.425, z);
+    const py = DESK_LEVEL + 0.425;
+    m.position.set(x, py, z);
     const ring = createOutlinedMesh(new THREE.CylinderGeometry(0.335, 0.335, 0.08, 18), 0x45484f, 0.8);
     m.add(ring);
     props.push(m, ring);
     root.add(m);
+    registerBody(m, x, py, z);
   };
   // muted on purpose (lower saturation, thin outline) and kept away from the rail ends, where a
   // beaten machine comes to rest: the machines must be the loudest things in the picture
@@ -605,10 +645,65 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
   barrel(11.4, -2.5, 0x8a8f96);
   crate(12.6, 0, -2.5, 1.05, 0xc3c3bc, 0x7b7f86);
   crate(-12.8, 0, -2.6, 0.9, 0xb9a08f, 0x7b7f86);
+
+  // wall-mounted industrial warning plaque that rattles on heavy impacts
+  const sign = createOutlinedMesh(new THREE.BoxGeometry(1.1, 0.44, 0.08), 0xd2b348, 0.9);
+  sign.position.set(0, 2.95, -3.5);
+  const signBand = createOutlinedMesh(new THREE.BoxGeometry(0.92, 0.14, 0.1), 0x26282d, 0.6);
+  sign.add(signBand);
+  props.push(sign, signBand);
+  root.add(sign);
+  registerBody(sign, 0, 2.95, -3.5);
+
+  // overhead hanging warning lamps / emergency beacons
+  interface Beacon {
+    readonly pivot: THREE.Group;
+    readonly domeMat: THREE.MeshBasicMaterial;
+    readonly coneMat: THREE.MeshBasicMaterial;
+    readonly x: number;
+    angle: number;
+    vel: number;
+  }
+  const beacons: Beacon[] = [];
+  const rodGeo = new THREE.BoxGeometry(0.06, 1.35, 0.06);
+  const hoodGeo = new THREE.CylinderGeometry(0.18, 0.36, 0.24, 12);
+  const domeGeo = new THREE.SphereGeometry(0.16, 10, 8);
+  const coneGeo = new THREE.ConeGeometry(0.95, 2.4, 16);
+  const rodMat = new THREE.MeshBasicMaterial({ color: 0x26282d });
+  geos.push(rodGeo, hoodGeo, domeGeo, coneGeo);
+  mats.push(rodMat);
+  for (const bx of [-2.8, 2.8]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(bx, 4.7, -2.3);
+    const rod = new THREE.Mesh(rodGeo, rodMat);
+    rod.position.y = -0.68;
+    const hood = new THREE.Mesh(hoodGeo, rodMat);
+    hood.position.y = -1.36;
+    const domeMat = new THREE.MeshBasicMaterial({ color: 0x454952, toneMapped: false });
+    const dome = new THREE.Mesh(domeGeo, domeMat);
+    dome.position.y = -1.48;
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a1f,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.position.y = -2.68;
+    cone.visible = false;
+    mats.push(domeMat, coneMat);
+    pivot.add(rod, hood, dome, cone);
+    root.add(pivot);
+    beacons.push({ pivot, domeMat, coneMat, x: bx, angle: 0, vel: 0 });
+  }
+
   for (const p of props) {
     geos.push(p.geometry);
     mats.push(p.material as THREE.Material);
   }
+  let alarmLevel = 0;
 
   // contact shadows
   const blobCanvas = paintBlob();
@@ -646,6 +741,91 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
       sh.mat.opacity = look.opacity;
       sh.mesh.scale.set(look.scale, look.scale, 1);
       sh.mesh.position.set(x, surface + 0.02, 0);
+    },
+    jolt(impactX, strength, reducedMotion = false) {
+      if (reducedMotion) return;
+      const s = Math.max(0, Math.min(1, strength));
+      for (const b of bodies) {
+        const imp = propImpulse(b.rx, impactX, s);
+        if (imp < 0.08) continue;
+        const dir = Math.sign(b.rx - impactX) || (b.seed % 2 ? 1 : -1);
+        b.vy += imp * (2.5 + (b.seed % 3) * 0.6);
+        b.vx += dir * imp * 1.4;
+        b.vTilt += dir * imp * (4.2 + (b.seed % 2) * 1.8);
+        if (s >= 0.78 && imp > 0.26) b.restTilt = dir * (0.28 + (b.seed % 3) * 0.14);
+      }
+      for (const bc of beacons) {
+        const imp = propImpulse(bc.x, impactX, s);
+        const dir = Math.sign(bc.x - impactX) || 1;
+        bc.vel += dir * imp * 3.4;
+      }
+    },
+    setAlarm(level) {
+      alarmLevel = Math.max(0, Math.min(1, level));
+    },
+    update(dt, elapsed, reducedMotion = false) {
+      for (const b of bodies) {
+        b.vy -= 18 * dt;
+        b.y += b.vy * dt;
+        if (b.y < b.ry) {
+          b.y = b.ry;
+          b.vy = Math.abs(b.vy) > 0.6 ? -b.vy * 0.36 : 0;
+        }
+        const tx = b.rx + b.restTilt * 0.35;
+        b.vx += (tx - b.x) * 14 * dt;
+        b.vx *= Math.exp(-dt * 6);
+        b.x += b.vx * dt;
+        b.vTilt += (b.restTilt - b.tilt) * 26 * dt;
+        b.vTilt *= Math.exp(-dt * 5.2);
+        b.tilt += b.vTilt * dt;
+        b.mesh.position.set(b.x, b.y, b.rz);
+        b.mesh.rotation.z = b.tilt;
+      }
+      beacons.forEach((bc, idx) => {
+        bc.vel += -16 * bc.angle * dt;
+        bc.vel *= Math.exp(-dt * 1.8);
+        bc.angle += bc.vel * dt;
+        bc.pivot.rotation.z = bc.angle;
+        const cone = bc.pivot.children[3] as THREE.Mesh;
+        if (alarmLevel <= 0.02) {
+          bc.domeMat.color.setHex(0x454952);
+          bc.coneMat.opacity = 0;
+          cone.visible = false;
+        } else if (reducedMotion) {
+          bc.domeMat.color.setHex(0xff8a2a);
+          bc.coneMat.color.setHex(0xff8a2a);
+          bc.coneMat.opacity = 0.08 * alarmLevel;
+          cone.visible = true;
+        } else {
+          const hot = Math.sin(elapsed * (11 + alarmLevel * 10) + idx * Math.PI) > 0;
+          bc.domeMat.color.setHex(hot ? 0xff2e2e : 0xff9a1f);
+          bc.coneMat.color.setHex(hot ? 0xff2e2e : 0xff7a1a);
+          bc.coneMat.opacity = (hot ? 0.26 : 0.08) * alarmLevel;
+          cone.visible = true;
+        }
+      });
+    },
+    resetProps() {
+      alarmLevel = 0;
+      for (const b of bodies) {
+        b.x = b.rx;
+        b.y = b.ry;
+        b.vx = 0;
+        b.vy = 0;
+        b.tilt = 0;
+        b.vTilt = 0;
+        b.restTilt = 0;
+        b.mesh.position.set(b.rx, b.ry, b.rz);
+        b.mesh.rotation.z = 0;
+      }
+      for (const bc of beacons) {
+        bc.angle = 0;
+        bc.vel = 0;
+        bc.pivot.rotation.z = 0;
+        bc.domeMat.color.setHex(0x454952);
+        bc.coneMat.opacity = 0;
+        (bc.pivot.children[3] as THREE.Mesh).visible = false;
+      }
     },
     dispose() {
       for (const t of textures) t.dispose();

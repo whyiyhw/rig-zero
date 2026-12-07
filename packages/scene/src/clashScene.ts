@@ -21,7 +21,7 @@ import {
   type StarLevel,
 } from '@core/clashTypes';
 import { CAR_HALF, CLASH_TICK_HZ, TRACK_END, TRACK_HALF } from '@core/clash';
-import { SLOT_OFFSETS } from '@core/parts';
+import { OVERCLOCK_RED_MIN, SLOT_OFFSETS } from '@core/parts';
 import { MESSAGES, formatMessage, type Locale } from '@core/i18n';
 import type {
   AssetLoadReport,
@@ -433,6 +433,7 @@ export function createClashScene(
   const camFrom: Framing = computeFraming(W, Math.max(1, H - PREP_BAR_PX), 'build', 0, 0, 0, prepReserveAbove(1, false));
   const camNow = { x: camFrom.x, y: camFrom.y, z: camFrom.z, lookX: camFrom.lookX, lookY: camFrom.lookY };
   let kickAmt = 0;
+  let kickDir: 1 | -1 = 1;
   let slotFlash = 0;
   let hoverSlot: SlotId | null = null;
   let slotPulse: { slot: SlotId; t: number } | null = null;
@@ -581,6 +582,7 @@ export function createClashScene(
     winnerSide = null;
     player.face.reset();
     player.root.position.set(0, 0, 0);
+    player.inner.position.y = -PIVOT_Y;
     player.pivot.rotation.z = 0;
     player.root.scale.setScalar(1);
     enemy.root.visible = false;
@@ -617,6 +619,11 @@ export function createClashScene(
   function clearBattlefield(): void {
     vfx.clear();
     callouts.clear();
+    dressing.resetProps();
+    impactFlashLeft = 0;
+    impactOverlay.visible = false;
+    player.inner.position.y = -PIVOT_Y;
+    enemy.inner.position.y = -PIVOT_Y;
     for (const d of debris.values()) pool.release(d.key, d.obj);
     debris.clear();
     for (const bl of blocks.values()) pool.release(bl.key, bl.obj);
@@ -755,6 +762,7 @@ export function createClashScene(
     const ec = carOf('enemy');
     const pos = (side: Side): THREE.Vector3 => carAnchor(carOf(side))();
     const dirOf = (side: Side): 1 | -1 => carOf(side).facing;
+    const reduced = prefersReducedMotion();
     let side: Side = 'player';
     let at: ScreenPoint = toScreen(pc.root.position.x, 0.6);
     const point = (x: number, y: number): void => {
@@ -766,7 +774,10 @@ export function createClashScene(
         side = ev.car;
         const p = slotWorld(carOf(ev.car).root.position, ev.slot, dirOf(ev.car));
         vfx.partBurst(p.x, p.y);
+        vfx.addDamageSmoke(carAnchor(carOf(ev.car), ev.slot), 2.2);
         audio('break', 0.5);
+        kick(0.35, -dirOf(ev.car));
+        dressing.jolt(p.x, 0.35, reduced);
         point(p.x, p.y);
         break;
       }
@@ -788,6 +799,9 @@ export function createClashScene(
       case 'oil_ignite': {
         side = ev.car;
         vfx.burn(carAnchor(carOf(ev.car)), 1.6);
+        for (const z of snap.oil) {
+          if (z.lit) vfx.oilFlameWall(z.x0, z.x1, 1.4);
+        }
         audio('ignition', 0.8);
         const p = pos(ev.car);
         point(p.x, p.y);
@@ -823,17 +837,24 @@ export function createClashScene(
         const k = Math.min(1, ev.energy / 1200);
         audio('hit', k, ev.combo);
         for (const t of ev.tags) {
+          if (t === 'anvil') vfx.anvilSmash(ev.x, ev.y);
+          else if (t === 'quack') vfx.quackBurst(ev.x, ev.y);
+          else if (t === 'hammer') vfx.hammerBonk(ev.x, ev.y);
           const cue = TAG_CUE[t];
           if (cue) audio(cue, Math.max(0.5, k));
         }
-        kick(Math.min(1, 0.25 + k));
-        if (ev.crit || ev.energy > 600) clock.hitStop(0.11);
+        kick(Math.min(1, 0.38 + k * 0.68), ev.playerDealt >= ev.enemyDealt ? 1 : -1);
+        dressing.jolt(ev.x, Math.min(1, 0.42 + k * 0.58), reduced);
+        if (ev.crit || ev.energy > 450) triggerImpactFrame(ev.crit ? 0.92 : 0.65, ev.crit ? 0xffd000 : 0xffffff);
+        if (ev.crit || ev.energy > 500) clock.hitStop(0.11);
         break;
       }
       case 'reflect': {
         side = ev.car;
         const p = pos(ev.car);
-        vfx.reflectFlare(p.x, p.y + 0.1, dirOf(ev.car));
+        const other: Side = ev.car === 'player' ? 'enemy' : 'player';
+        const tx = enemy.root.visible ? pos(other).x : p.x + dirOf(ev.car) * 3;
+        vfx.reflectFlare(p.x, p.y + 0.1, dirOf(ev.car), tx);
         audio('mirror', Math.min(1, ev.amount / 40 + 0.4));
         point(p.x, p.y);
         break;
@@ -841,8 +862,10 @@ export function createClashScene(
       case 'lift': {
         side = ev.car;
         const p = pos(ev.target);
-        vfx.dust(p.x, 0.1, 10);
+        vfx.liftBurst(p.x, p.y, dirOf(ev.car), ev.part, ev.vy);
         audio('spring', Math.min(1, ev.vy / 7 + 0.3));
+        kick(0.34, dirOf(ev.car));
+        dressing.jolt(p.x, 0.36, reduced);
         point(p.x, p.y);
         break;
       }
@@ -898,9 +921,10 @@ export function createClashScene(
       case 'stall': {
         side = ev.car;
         const p = pos(ev.car);
-        if (ev.cause === 'nitro') vfx.freezeRing(p.x, p.y);
-        else if (ev.cause === 'microwave') vfx.shockwave(p.x, p.y, 0.9, 0xff7a1a);
-        else if (ev.cause === 'hammer') vfx.impact(p.x, p.y + 0.4, 200, false);
+        const other: Side = ev.car === 'player' ? 'enemy' : 'player';
+        if (ev.cause === 'nitro') vfx.cryoFreeze(p.x, p.y, carAnchor(carOf(ev.car)));
+        else if (ev.cause === 'microwave') vfx.microwaveZap(pos(other), carAnchor(carOf(ev.car)));
+        else if (ev.cause === 'hammer') vfx.hammerBonk(p.x, p.y + 0.4, carAnchor(carOf(ev.car)));
         else vfx.dust(p.x, 0.1, 6);
         audio(ev.cause === 'hammer' ? 'hammer' : ev.cause === 'microwave' ? 'weld' : ev.cause === 'nitro' ? 'watch' : 'locked', 0.6);
         point(p.x, p.y);
@@ -934,23 +958,29 @@ export function createClashScene(
         vfx.wallBreak(ev.x, ev.y);
         audio('wall', Math.min(1, ev.joules / 800 + 0.3), ev.combo);
         point(ev.x, ev.y);
-        kick(0.3);
+        kick(0.45, 1);
+        dressing.jolt(ev.x, 0.45, reduced);
         break;
       }
       case 'break': {
         side = ev.car;
         const p = slotWorld(carOf(ev.car).root.position, ev.slot, dirOf(ev.car));
         vfx.partBurst(p.x, p.y, ev.cause === 'burn' ? 0xff5a1f : 0xffd000);
+        vfx.addDamageSmoke(carAnchor(carOf(ev.car), ev.slot), 2.2);
         audio(ev.cause === 'bomb' ? 'bomb' : ev.cause === 'saw' ? 'saw' : ev.cause === 'slam' ? 'slam' : 'break', 0.7);
+        kick(0.32, -dirOf(ev.car));
+        dressing.jolt(p.x, 0.3, reduced);
         point(p.x, p.y);
         break;
       }
       case 'second_slam': {
         side = ev.car;
-        vfx.shockwave(ev.x, 0.3, 1.2, 0xffffff);
+        vfx.secondSlam(ev.x, 0.1, ev.joules);
         audio('slam', Math.min(1, ev.joules / 800 + 0.4), ev.combo);
         point(ev.x, 0.5);
-        kick(0.5);
+        kick(0.68, dirOf(ev.car));
+        triggerImpactFrame(0.68, 0xffffff);
+        dressing.jolt(ev.x, 0.72, reduced);
         break;
       }
       case 'bomb_blast': {
@@ -958,7 +988,9 @@ export function createClashScene(
         vfx.blast(ev.x, ev.y, ev.radius);
         audio('bomb', Math.min(1, ev.energy / 800 + 0.5), ev.combo);
         point(ev.x, ev.y);
-        kick(0.8);
+        kick(0.95, dirOf(ev.car));
+        triggerImpactFrame(0.95, 0xffd000);
+        dressing.jolt(ev.x, 0.95, reduced);
         clock.hitStop(0.14);
         break;
       }
@@ -976,7 +1008,10 @@ export function createClashScene(
         vfx.explosion(p.x, p.y);
         audio('destroyed', 1);
         point(p.x, p.y);
-        kick(1);
+        kick(1, dirOf(ev.car));
+        triggerImpactFrame(1, 0xffffff);
+        dressing.jolt(p.x, 1, reduced);
+        dressing.setAlarm(1);
         clock.hitStop(0.18);
         startVerdictSlowmo(ev.car);
         break;
@@ -1046,8 +1081,65 @@ export function createClashScene(
   }
 
   // ---- kick / flash ----------------------------------------------------
-  function kick(strength: number): void {
+  const impactOverlay = new THREE.Group();
+  impactOverlay.visible = false;
+  overlay.add(impactOverlay);
+  const impactFlashGeo = new THREE.PlaneGeometry(1, 1);
+  const impactFlashMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const impactFlashQuad = new THREE.Mesh(impactFlashGeo, impactFlashMat);
+  impactFlashQuad.position.set(W / 2, H / 2, 120);
+  impactFlashQuad.scale.set(W, H, 1);
+  impactOverlay.add(impactFlashQuad);
+  const spikeShape = new THREE.Shape();
+  spikeShape.moveTo(0, 0.56);
+  spikeShape.lineTo(-0.045, 1.15);
+  spikeShape.lineTo(0.045, 1.15);
+  spikeShape.closePath();
+  const impactSpikeGeo = new THREE.ShapeGeometry(spikeShape);
+  const impactSpikeMat = new THREE.MeshBasicMaterial({
+    color: 0xffd000,
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const impactSpikes = new THREE.Group();
+  impactSpikes.position.set(W / 2, H / 2, 130);
+  for (let i = 0; i < 18; i++) {
+    const sp = new THREE.Mesh(impactSpikeGeo, impactSpikeMat);
+    sp.rotation.z = (i / 18) * Math.PI * 2 + (i % 2) * 0.08;
+    sp.scale.setScalar(0.85 + (i % 3) * 0.14);
+    impactSpikes.add(sp);
+  }
+  impactSpikes.scale.set(W * 0.54, H * 0.54, 1);
+  impactOverlay.add(impactSpikes);
+  let impactFlashLeft = 0;
+  let impactFlashDur = 0.08;
+  let impactStrength = 0;
+
+  function triggerImpactFrame(strength: number, color: number): void {
+    if (prefersReducedMotion()) return;
+    impactStrength = Math.max(impactStrength, Math.min(1, strength));
+    impactFlashDur = 0.075 + impactStrength * 0.035;
+    impactFlashLeft = impactFlashDur;
+    impactFlashMat.color.setHex(color);
+    impactSpikeMat.color.setHex(color === 0xffffff ? 0xff5a1f : 0xffffff);
+    impactSpikes.rotation.z = Math.random() * Math.PI;
+    impactOverlay.visible = true;
+  }
+
+  function kick(strength: number, dir = 1): void {
     kickAmt = Math.max(kickAmt, Math.min(1, Math.max(0, strength)));
+    kickDir = dir >= 0 ? 1 : -1;
     shakeT = 0;
   }
 
@@ -1454,10 +1546,52 @@ export function createClashScene(
 
     stepRun(dt);
     vfx.update(dt);
-    callouts.update(dt, camNow.z);
+    callouts.update(dt, camNow.z, W / stageHeight());
+    const reduced = prefersReducedMotion();
+    dressing.update(dt, elapsed, reduced);
     updateFaces();
     dressing.setShadow('player', player.root.position.x, player.root.position.y, player.root.visible);
     dressing.setShadow('enemy', enemy.root.position.x, enemy.root.position.y, mode === 'clash' && enemy.root.visible);
+
+    if (mode === 'clash' && lastSnap) {
+      const playerRed = (build?.overclock ?? 1) >= OVERCLOCK_RED_MIN;
+      const enemyRed = !!run && run.clash.target.kind === 'ghost' && run.clash.target.build.overclock >= OVERCLOCK_RED_MIN;
+      const syncSideThruster = (car: CarView, cs: ClashSnapshot['player'] | null, red: boolean): void => {
+        if (!cs || cs.destroyed || cs.out || !car.root.visible) {
+          vfx.clearSide(car.side);
+          car.inner.position.y = -PIVOT_Y;
+          return;
+        }
+        const frac = cs.thrustMax > 0 ? Math.min(1.3, cs.thrustNow / cs.thrustMax) : 0;
+        const tail = slotWorld(car.root.position, 'back', car.facing);
+        vfx.syncThruster(car.side, tail, car.facing, frac, red, dt);
+        car.inner.position.y = -PIVOT_Y + (red && !reduced && cs.thrustNow > 0 ? Math.sin(elapsed * 58) * 0.018 : 0);
+      };
+      syncSideThruster(player, lastSnap.player, playerRed);
+      syncSideThruster(enemy, lastSnap.enemy, enemyRed);
+      const lowHp =
+        lastSnap.player.hp < lastSnap.player.maxHp * 0.35 ||
+        (!!lastSnap.enemy && lastSnap.enemy.hp < lastSnap.enemy.maxHp * 0.35);
+      const alarm = lastSnap.player.destroyed || lastSnap.enemy?.destroyed ? 1 : playerRed || enemyRed || lowHp ? 0.58 : 0;
+      dressing.setAlarm(alarm);
+    } else {
+      dressing.setAlarm(0);
+    }
+
+    if (impactFlashLeft > 0) {
+      impactFlashLeft = Math.max(0, impactFlashLeft - dt);
+      const u = impactFlashDur > 0 ? impactFlashLeft / impactFlashDur : 0;
+      impactFlashQuad.position.set(W / 2, H / 2, 120);
+      impactFlashQuad.scale.set(W, H, 1);
+      impactSpikes.position.set(W / 2, H / 2, 130);
+      impactSpikes.scale.set(W * 0.54, H * 0.54, 1);
+      impactFlashMat.opacity = 0.28 * impactStrength * u;
+      impactSpikeMat.opacity = 0.85 * u;
+      impactOverlay.visible = impactFlashLeft > 0;
+      if (impactFlashLeft <= 0) impactStrength = 0;
+    } else {
+      impactOverlay.visible = false;
+    }
 
     // camera
     let f: Framing;
@@ -1498,14 +1632,24 @@ export function createClashScene(
     camNow.z += (f.z - camNow.z) * k;
     camNow.lookX += (f.lookX - camNow.lookX) * k;
     camNow.lookY += (f.lookY - camNow.lookY) * k;
-    kickAmt = Math.max(0, kickAmt - dt * 2.6);
+    kickAmt = Math.max(0, kickAmt - dt * (mode === 'clash' ? 2.4 : 3.0));
     shakeT += dt;
-    const shake = kickAmt * 0.05 * Math.sin(shakeT * 70);
+    const clashJolt = mode === 'clash' && !reduced;
+    const shakeX = clashJolt
+      ? kickAmt * 0.26 * Math.sin(shakeT * 88 + 0.4) * Math.cos(shakeT * 39)
+      : kickAmt * (reduced ? 0.015 : 0.05) * Math.sin(shakeT * 70);
+    const shakeY = clashJolt
+      ? kickAmt * 0.2 * Math.sin(shakeT * 105 + 1.9)
+      : shakeX * 0.6;
+    const zPunch = clashJolt ? kickAmt * 0.62 : kickAmt * (reduced ? 0 : 0.24);
     applyFraming(
       stageCam,
-      { ...f, x: camNow.x + shake, y: camNow.y + shake * 0.6, z: camNow.z - kickAmt * 0.32, lookX: camNow.lookX, lookY: camNow.lookY },
+      { ...f, x: camNow.x + shakeX, y: camNow.y + shakeY, z: camNow.z - zPunch, lookX: camNow.lookX, lookY: camNow.lookY },
       W / stageHeight(),
     );
+    if (clashJolt && kickAmt > 0.01) {
+      stageCam.rotation.z += kickDir * kickAmt * 0.045 * Math.sin(shakeT * 54);
+    }
 
     // sockets: yellow only marks a target the player can act on right now; steel otherwise
     slotFlash = Math.max(0, slotFlash - dt);
@@ -1604,7 +1748,7 @@ export function createClashScene(
       renderer.render(deck.scene, deck.camera);
     }
 
-    if (drag && drag.kind === 'part') {
+    if ((drag && drag.kind === 'part') || (battle && impactOverlay.visible)) {
       renderer.clearDepth();
       renderer.setViewport(0, 0, W, H);
       renderer.setScissor(0, 0, W, H);
@@ -1655,7 +1799,7 @@ export function createClashScene(
       rig.add(obj);
       if (id === 'crown_beacon') crown = true;
     }
-    rig.rotation.y = -0.38;
+    rig.rotation.y = -0.14;
     const extras: THREE.Object3D[] = [];
     // studio floor
     const floorMesh = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.08, 48), new THREE.MeshToonMaterial({ color: 0xcfcfca }));
@@ -1683,8 +1827,8 @@ export function createClashScene(
     p.scene.add(root);
 
     const cam = new THREE.PerspectiveCamera(30, 4 / 3, 0.1, 60);
-    cam.position.set(0.5, 2.4, 7.4);
-    cam.lookAt(0, 0.75, 0);
+    cam.position.set(0.15, 1.35, 5.6);
+    cam.lookAt(0, 0.65, 0);
     cam.updateMatrixWorld(true);
 
     updateOutlineResolution(640, 480);
@@ -1742,6 +1886,10 @@ export function createClashScene(
     });
     moveMarkerGeo.dispose();
     moveMarkerMat.dispose();
+    impactFlashGeo.dispose();
+    impactFlashMat.dispose();
+    impactSpikeGeo.dispose();
+    impactSpikeMat.dispose();
     socketGeo.dispose();
     crossGeo.dispose();
     haloGeo.dispose();

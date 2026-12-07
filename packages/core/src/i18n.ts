@@ -129,6 +129,9 @@ export interface ClashMessages {
     readonly evShake: string;
     readonly evYank: string;
     readonly evFirst: string;
+    readonly totalImpact: string;
+    readonly prepNextRound: string;
+    readonly roundDone: string;
   };
   /** First-tap preview card, drag snap tags and the round-1 / round-2 coaching. */
   readonly preview: {
@@ -459,6 +462,9 @@ const ZH_MESSAGES: ClashMessages = {
       evShake: '{who}的{part}震脱了',
       evYank: '{part}被磁铁吸走',
       evFirst: '首次碰撞',
+      totalImpact: '累计',
+      prepNextRound: '准备第 {n} 轮',
+      roundDone: '已完成 {n}/{total}',
     },
     preview: {
       target: '目标槽 {slot}',
@@ -1029,6 +1035,9 @@ const EN_MESSAGES: ClashMessages = {
       evShake: '{who}: {part} shook loose',
       evYank: '{part} yanked by the magnet',
       evFirst: 'First impact',
+      totalImpact: 'TOTAL',
+      prepNextRound: 'Prep Round {n}',
+      roundDone: 'Done {n}/{total}',
     },
     preview: {
       target: 'Target slot {slot}',

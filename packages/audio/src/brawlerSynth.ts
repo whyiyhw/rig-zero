@@ -225,39 +225,52 @@ export class BrawlerSynth {
         this.tone(70, 120, 0.4, 'sawtooth', 0.07 + k * 0.05);
         break;
       case 'hit': {
-        const base = 120 + Math.min(12, s) * 14;
-        this.tone(base * 1.8, base * 0.55, 0.12, 'sine', 0.2 + k * 0.2);
-        this.noise(0.1 + k * 0.1, 'bandpass', 1400, 400, 0.12 + k * 0.14, 0, 0.8);
-        this.tone(base * 4, base * 2, 0.05, 'square', 0.04 + k * 0.04);
+        const base = 115 + Math.min(12, s) * 14;
+        this.tone(base * 1.9, base * 0.5, 0.14, 'sine', 0.22 + k * 0.2);
+        this.tone(95, 28, 0.16 + k * 0.08, 'sine', 0.16 + k * 0.18);
+        this.noise(0.11 + k * 0.12, 'bandpass', 1700, 420, 0.14 + k * 0.16, 0, 0.8);
+        this.tone(base * 4.2, base * 1.8, 0.06, 'square', 0.05 + k * 0.05);
+        if (k > 0.45) {
+          this.noise(0.06, 'highpass', 3600, 1800, 0.08 + k * 0.06, 0.03, 1.2);
+        }
         break;
       }
       case 'wall':
-        this.noise(0.2, 'highpass', 1600, 700, 0.14 + k * 0.1);
-        this.tone(260, 90, 0.16, 'square', 0.1);
+        this.noise(0.22, 'highpass', 1800, 650, 0.16 + k * 0.1);
+        this.tone(90, 32, 0.2, 'sine', 0.2 + k * 0.1);
+        this.tone(260, 85, 0.16, 'square', 0.11);
         this.tone(160 + Math.min(10, s) * 12, 70, 0.14, 'triangle', 0.12, 0.03);
         break;
       case 'break':
-        this.noise(0.25, 'bandpass', 2200, 600, 0.16 + k * 0.08, 0, 0.7);
-        this.tone(360, 90, 0.22, 'sawtooth', 0.1 + k * 0.06);
+        this.noise(0.28, 'bandpass', 2500, 550, 0.18 + k * 0.1, 0, 0.7);
+        this.tone(380, 75, 0.24, 'sawtooth', 0.12 + k * 0.07);
+        this.tone(110, 34, 0.18, 'sine', 0.18);
+        for (let i = 0; i < 3; i++) {
+          this.noise(0.04, 'highpass', 3200 + i * 700, 1400, 0.08, 0.06 + i * 0.055, 1.4);
+        }
         break;
       case 'magnet':
-        this.tone(190, 330, 0.36, 'sine', 0.14, 0, -8);
-        this.tone(194, 340, 0.36, 'sine', 0.12, 0, 8);
-        this.tone(95, 160, 0.4, 'triangle', 0.1);
+        this.tone(190, 360, 0.36, 'sine', 0.15, 0, -10);
+        this.tone(196, 372, 0.36, 'sine', 0.13, 0, 10);
+        this.tone(95, 180, 0.4, 'triangle', 0.12);
+        this.noise(0.14, 'bandpass', 2400, 4200, 0.06, 0.08, 2);
         break;
       case 'spring':
-        this.tone(220, 760, 0.1, 'triangle', 0.16 + k * 0.05);
-        this.tone(760, 300, 0.12, 'triangle', 0.12, 0.1);
-        this.tone(300, 520, 0.1, 'triangle', 0.08, 0.2);
+        this.tone(210, 880, 0.11, 'triangle', 0.18 + k * 0.06);
+        this.tone(880, 290, 0.12, 'triangle', 0.14, 0.09);
+        this.tone(290, 640, 0.11, 'sawtooth', 0.08, 0.19);
+        this.tone(140, 46, 0.12, 'sine', 0.14);
         break;
       case 'slam':
-        this.tone(95, 38, 0.3, 'sine', 0.3 + k * 0.15);
-        this.noise(0.18, 'lowpass', 1200, 200, 0.2 + k * 0.1);
+        this.tone(96, 30, 0.34, 'sine', 0.34 + k * 0.16);
+        this.noise(0.22, 'lowpass', 1400, 180, 0.24 + k * 0.12);
+        this.tone(240, 55, 0.15, 'sawtooth', 0.09, 0.02);
         break;
       case 'bomb':
-        this.noise(0.8, 'lowpass', 2400, 90, 0.3 + k * 0.15);
-        this.tone(75, 28, 0.7, 'sine', 0.35 + k * 0.1);
-        this.tone(300, 60, 0.3, 'sawtooth', 0.08);
+        this.noise(0.88, 'lowpass', 2800, 80, 0.34 + k * 0.15);
+        this.tone(82, 24, 0.78, 'sine', 0.38 + k * 0.12);
+        this.tone(320, 52, 0.34, 'sawtooth', 0.11);
+        this.noise(0.18, 'highpass', 2800, 900, 0.12, 0.08);
         break;
       case 'quack':
         for (let i = 0; i < 2; i++) {
@@ -270,9 +283,12 @@ export class BrawlerSynth {
         this.tone(1010, 190, 0.7, 'sine', 0.08, 0.02);
         break;
       case 'destroyed':
-        this.noise(1.0, 'lowpass', 3000, 70, 0.34);
-        this.tone(220, 40, 0.9, 'sawtooth', 0.14);
-        this.tone(80, 30, 0.9, 'sine', 0.32);
+        this.noise(1.1, 'lowpass', 3400, 65, 0.38);
+        this.tone(240, 36, 0.95, 'sawtooth', 0.16);
+        this.tone(86, 24, 0.95, 'sine', 0.38);
+        for (let i = 0; i < 4; i++) {
+          this.noise(0.08, 'highpass', 2600 + i * 400, 900, 0.1, 0.12 + i * 0.09);
+        }
         break;
       case 'win':
         [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
@@ -284,9 +300,10 @@ export class BrawlerSynth {
         [392, 349.23, 311.13, 233.08].forEach((f, i) => this.tone(f, f * 0.97, 0.34, 'sawtooth', 0.08, i * 0.14));
         break;
       case 'saw':
-        this.tone(680, 760, 0.28, 'sawtooth', 0.1 + k * 0.05);
-        this.tone(1360, 1500, 0.28, 'square', 0.04);
-        this.noise(0.28, 'highpass', 3500, 5500, 0.1 + k * 0.05);
+        this.tone(680, 820, 0.3, 'sawtooth', 0.12 + k * 0.05, 0, -14);
+        this.tone(695, 840, 0.3, 'sawtooth', 0.1 + k * 0.04, 0, 14);
+        this.tone(1360, 1620, 0.28, 'square', 0.05);
+        this.noise(0.3, 'highpass', 3600, 5800, 0.12 + k * 0.06);
         break;
       case 'oil':
         for (let i = 0; i < 4; i++) {
@@ -296,18 +313,21 @@ export class BrawlerSynth {
         this.noise(0.3, 'lowpass', 700, 300, 0.05);
         break;
       case 'thief':
-        [392, 466.16, 554.37, 739.99].forEach((f, i) => this.tone(f, f * 1.01, 0.07, 'square', 0.06, i * 0.055));
-        this.tone(1100, 600, 0.12, 'triangle', 0.08, 0.24);
+        [392, 466.16, 554.37, 739.99].forEach((f, i) => this.tone(f, f * 1.01, 0.07, 'square', 0.07, i * 0.055));
+        this.tone(1180, 540, 0.15, 'triangle', 0.1, 0.22);
+        this.tone(140, 50, 0.12, 'sine', 0.12, 0.22);
         break;
       case 'mirror':
-        this.tone(2093, 2093, 0.5, 'sine', 0.1);
-        this.tone(3136, 3136, 0.4, 'sine', 0.06, 0.02);
-        this.tone(4186, 4186, 0.25, 'sine', 0.03, 0.04);
+        this.tone(2093, 2093, 0.5, 'sine', 0.12);
+        this.tone(3136, 3136, 0.4, 'sine', 0.08, 0.02);
+        this.tone(4186, 4186, 0.25, 'sine', 0.04, 0.04);
+        this.noise(0.09, 'highpass', 5000, 3500, 0.08);
         break;
       case 'watch':
-        this.tone(1200, 1200, 0.04, 'square', 0.08);
-        this.tone(900, 900, 0.05, 'square', 0.08, 0.12);
-        this.tone(1760, 1760, 0.4, 'sine', 0.09, 0.22);
+        this.tone(1200, 1200, 0.04, 'square', 0.09);
+        this.tone(900, 900, 0.05, 'square', 0.09, 0.11);
+        this.tone(1760, 1760, 0.42, 'sine', 0.11, 0.2);
+        this.tone(440, 220, 0.35, 'triangle', 0.07, 0.2);
         break;
       case 'toast':
         this.tone(200, 800, 0.1, 'triangle', 0.14);
@@ -319,24 +339,24 @@ export class BrawlerSynth {
         this.tone(110, 100, 0.3, 'sawtooth', 0.04);
         break;
       case 'hammer':
-        this.tone(700, 280, 0.12, 'square', 0.1);
-        this.tone(130, 60, 0.18, 'sine', 0.22, 0.04);
-        this.tone(900, 450, 0.08, 'triangle', 0.06, 0.12);
+        this.tone(760, 240, 0.13, 'square', 0.12);
+        this.tone(120, 36, 0.22, 'sine', 0.26, 0.03);
+        this.tone(960, 420, 0.1, 'triangle', 0.08, 0.11);
         break;
       case 'chicken':
-        for (let i = 0; i < 5; i++) {
-          const f = 760 + (i % 2) * 220;
-          this.tone(f, f * 1.25, 0.07, 'sawtooth', 0.07 + k * 0.03, i * 0.065);
+        for (let i = 0; i < 6; i++) {
+          const f = 740 + (i % 2) * 260 + (i % 3) * 60;
+          this.tone(f, f * 1.32, 0.075, 'sawtooth', 0.08 + k * 0.03, i * 0.06);
         }
-        this.tone(300, 900, 0.35, 'sine', 0.05);
+        this.tone(320, 980, 0.38, 'sine', 0.07);
         break;
       case 'shrapnel':
-        for (let i = 0; i < 6; i++) this.noise(0.05, 'bandpass', 2500 + Math.random() * 3000, 1200, 0.08 + k * 0.04, i * 0.035 + Math.random() * 0.02, 2);
-        this.tone(180, 70, 0.15, 'square', 0.06);
+        for (let i = 0; i < 6; i++) this.noise(0.055, 'bandpass', 2500 + Math.random() * 3000, 1200, 0.09 + k * 0.04, i * 0.035 + Math.random() * 0.02, 2);
+        this.tone(160, 55, 0.16, 'square', 0.08);
         break;
       case 'missile':
-        this.noise(0.55, 'bandpass', 400, 2600, 0.14 + k * 0.05, 0, 1.2);
-        this.tone(160, 520, 0.5, 'sawtooth', 0.07);
+        this.noise(0.55, 'bandpass', 400, 2800, 0.16 + k * 0.05, 0, 1.2);
+        this.tone(150, 560, 0.5, 'sawtooth', 0.09);
         break;
       case 'grapple':
         this.noise(0.12, 'bandpass', 800, 3200, 0.1, 0, 1.5);

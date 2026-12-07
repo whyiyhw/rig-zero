@@ -157,17 +157,24 @@ export function renderTopCard(state: HudState, locale: Locale): string {
   // The run's kind rides on the round badge ("2/6" + level or daily tag): no extra chip, so the top bar
   // never grows and the opponent button keeps its room on a 360px phone.
   const mode = (state as HudState & HudViewExtras).mode;
-  const round = `${Math.min(Math.max(state.round, 1), ROUND_COUNT)}/${ROUND_COUNT}`;
+  const roundRaw = Math.min(Math.max(state.round, 1), ROUND_COUNT);
+  const completedRounds = state.roundStatus.filter((r) => r === 'won' || r === 'avenged').length;
+  const isRoundClearEnd = state.phase === 'roundEnd' && state.banner?.kind === 'clear';
+  const displayRound = isRoundClearEnd ? Math.max(1, completedRounds || roundRaw - 1) : roundRaw;
+  const round = `${displayRound}/${ROUND_COUNT}`;
   const roundText =
     mode?.kind === 'daily'
       ? formatMessage(M.postgame.roundDaily, { round })
       : mode?.kind === 'overload' && mode.level > 0
         ? formatMessage(M.postgame.roundOverload, { round, n: mode.level })
         : round;
+  const roundTitle = isRoundClearEnd
+    ? formatMessage(M.info.roundDone, { n: displayRound, total: ROUND_COUNT })
+    : formatMessage(M.hud.roundOf, { n: roundRaw, total: ROUND_COUNT });
   const modeAttr = mode?.kind === 'daily' ? ' data-mode="daily"' : mode?.kind === 'overload' && mode.level > 0 ? ` data-mode="overload" data-level="${mode.level}"` : '';
   const modeClass = mode?.kind === 'daily' ? ' pb-badge--daily' : mode?.kind === 'overload' && mode.level > 0 ? ' pb-badge--mode' : '';
   return (
-    `<span class="pb-badge pb-badge--round${modeClass}"${modeAttr} title="${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}">${esc(roundText)}</span>` +
+    `<span class="pb-badge pb-badge--round${modeClass}"${modeAttr} title="${esc(roundTitle)}">${esc(roundText)}</span>` +
     `<span class="pb-dots" role="list">${dots}</span>` +
     (prep ? `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` : '') +
     (prep ? foe : '') +
@@ -504,7 +511,11 @@ export function renderResult(state: HudState, locale: Locale): string {
   const reason = v ? M.certificate.reasons[v.reason] : '';
   // the wall needs no name: "wall cleared" says it all
   const why = v ? `<div class="pb-result__why">${esc(v.who === '' ? reason : `${v.who === null ? M.info.you : v.who} · ${reason}`)}</div>` : '';
-  return `<div class="pb-result__text">${esc(b.text)}</div>` + why + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(M.info.backToPrep)}</button>` : '');
+  const nextLabel =
+    can && state.banner?.kind === 'clear' && typeof state.round === 'number' && state.round >= 2 && state.round <= ROUND_COUNT
+      ? formatMessage(M.info.prepNextRound, { n: state.round })
+      : M.info.backToPrep;
+  return `<div class="pb-result__text">${esc(b.text)}</div>` + why + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(nextLabel)}</button>` : '');
 }
 
 export function renderRepair(state: HudState, locale: Locale): string {
@@ -576,8 +587,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   combo.className = 'pb-ticker__combo';
   const joules = doc.createElement('span');
   joules.className = 'pb-ticker__joules';
+  const tickerLabel = doc.createElement('span');
+  tickerLabel.className = 'pb-ticker__label';
   ticker.appendChild(combo);
   ticker.appendChild(joules);
+  ticker.appendChild(tickerLabel);
   const pops = make('pb-pops');
   const banner = make('pb-banner');
   const overlayEl = make('pb-modal');
@@ -795,6 +809,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     codex.setLocale(next);
     garage.setLocale(next);
     certificate.setLocale(next);
+    if (ticker.style.display !== 'none') tickerLabel.textContent = MESSAGES[locale].info.totalImpact;
     paint();
   };
 
@@ -1025,6 +1040,23 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   paint();
 
   const popTimers = new Set<ReturnType<typeof setTimeout>>();
+  let prevHp = { player: 1, enemy: 1 };
+  let trailHp = { player: 1, enemy: 1 };
+  let trailTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastBattleNames = { playerName: '', enemyName: '' };
+
+  const drawBattleBars = (curP: number, curE: number): void => {
+    const M = MESSAGES[locale];
+    const pct = (v: number): number => Math.max(0, Math.min(100, Math.round(v * 100)));
+    put(
+      vs,
+      `<div class="pb-vs__side"><span class="pb-vs__name">${esc(M.info.you)} · ${esc(lastBattleNames.playerName)}</span>` +
+        `<span class="pb-vs__bar" role="img" aria-label="${esc(M.info.hp)} ${pct(curP)}%"><b class="pb-vs__trail" style="width:${pct(trailHp.player)}%"></b><i style="width:${pct(curP)}%"></i></span></div>` +
+        `<div class="pb-vs__side pb-vs__side--foe"><span class="pb-vs__name">${esc(lastBattleNames.enemyName)}</span>` +
+        `<span class="pb-vs__bar pb-vs__bar--foe" role="img" aria-label="${esc(M.info.hp)} ${pct(curE)}%"><b class="pb-vs__trail" style="width:${pct(trailHp.enemy)}%"></b><i style="width:${pct(curE)}%"></i></span></div>`,
+    );
+  };
+
   return {
     element: root,
     codex,
@@ -1055,9 +1087,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       const el = doc.createElement('div');
       el.className = `pb-pop pb-pop--${kind}`;
       el.textContent = text;
-      el.style.left = `${x}px`;
-      el.style.top = `${y}px`;
+      const w = (root as HTMLElement).clientWidth || 0;
+      const h = (root as HTMLElement).clientHeight || 0;
+      const px = w > 120 ? Math.min(w - 58, Math.max(58, x)) : x;
+      const py = h > 160 ? Math.min(h - 90, Math.max(106, y)) : y;
+      el.style.left = `${Math.round(px)}px`;
+      el.style.top = `${Math.round(py)}px`;
       pops.appendChild(el);
+      while (pops.children.length > 3) pops.children[0]?.remove();
       const t = setTimeout(() => {
         popTimers.delete(t);
         el.remove();
@@ -1065,6 +1102,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       popTimers.add(t);
     },
     setTicker(c, j) {
+      tickerLabel.textContent = MESSAGES[locale].info.totalImpact;
       combo.textContent = `×${c}`;
       joules.textContent = `${Math.round(j)} ${MESSAGES[locale].units.joules}`;
       ticker.style.display = 'flex';
@@ -1072,39 +1110,63 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     hideTicker(clearPops = true) {
       ticker.style.display = 'none';
       // The previous round's combo and joule count must never survive into the next workshop.
+      tickerLabel.textContent = '';
       combo.textContent = '';
       joules.textContent = '';
       if (clearPops) pops.innerHTML = '';
     },
     setBattle(status) {
       if (!status) {
+        prevHp = { player: 1, enemy: 1 };
+        trailHp = { player: 1, enemy: 1 };
+        if (trailTimer) {
+          clearTimeout(trailTimer);
+          popTimers.delete(trailTimer);
+          trailTimer = null;
+        }
         put(vs, '');
         return;
       }
-      const M = MESSAGES[locale];
-      const pct = (v: number): number => Math.max(0, Math.min(100, Math.round(v * 100)));
-      put(
-        vs,
-        `<div class="pb-vs__side"><span class="pb-vs__name">${esc(M.info.you)} · ${esc(status.playerName)}</span><span class="pb-vs__bar" role="img" aria-label="${esc(M.info.hp)} ${pct(status.player)}%"><i style="width:${pct(status.player)}%"></i></span></div>` +
-          `<div class="pb-vs__side pb-vs__side--foe"><span class="pb-vs__name">${esc(status.enemyName)}</span><span class="pb-vs__bar pb-vs__bar--foe" role="img" aria-label="${esc(M.info.hp)} ${pct(status.enemy)}%"><i style="width:${pct(status.enemy)}%"></i></span></div>`,
-      );
+      lastBattleNames = { playerName: status.playerName, enemyName: status.enemyName };
+      const clamp = (v: number): number => Math.max(0, Math.min(1, v));
+      const curP = clamp(status.player);
+      const curE = clamp(status.enemy);
+      if (curP > prevHp.player + 0.05) trailHp.player = curP;
+      if (curE > prevHp.enemy + 0.05) trailHp.enemy = curE;
+      const dropped = curP < prevHp.player - 0.005 || curE < prevHp.enemy - 0.005;
+      prevHp = { player: curP, enemy: curE };
+      if (dropped && !trailTimer) {
+        trailTimer = setTimeout(() => {
+          if (trailTimer) popTimers.delete(trailTimer);
+          trailTimer = null;
+          trailHp = { player: prevHp.player, enemy: prevHp.enemy };
+          if (state && view === 'battle') drawBattleBars(prevHp.player, prevHp.enemy);
+        }, 220);
+        popTimers.add(trailTimer);
+      } else if (!dropped && !trailTimer) {
+        trailHp = { player: curP, enemy: curE };
+      }
+      drawBattleBars(curP, curE);
     },
     pushEvent(text) {
       const el = doc.createElement('div');
-      el.className = 'pb-event';
+      const isFirst = text === MESSAGES[locale].info.evFirst;
+      el.className = `pb-event${isFirst ? ' pb-event--first' : ''}`;
       el.textContent = text;
       events.appendChild(el);
-      while (events.children.length > 3) events.children[0]?.remove();
+      while (events.children.length > 2) events.children[0]?.remove();
       const t = setTimeout(() => {
         popTimers.delete(t);
         el.remove();
-      }, 2200);
+      }, 1500);
       popTimers.add(t);
     },
     isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
       if (predTimer) clearTimeout(predTimer);
+      if (trailTimer) clearTimeout(trailTimer);
+      trailTimer = null;
       doc.removeEventListener?.('pointerdown', onDocDown, true);
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();

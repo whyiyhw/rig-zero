@@ -533,13 +533,18 @@ describe('brawlerHud', () => {
     const ticker = byClass(root, 'pb-ticker');
     expect(ticker.style.display).toBe('flex');
     expect(ticker.children[1].textContent).toBe('1235 J');
+    expect(ticker.children[2].textContent).toBe(MESSAGES.zh.info.totalImpact);
     hud.popup('x', 10, 20, 'crit');
     const pops = byClass(root, 'pb-pops');
     expect(pops.children).toHaveLength(1);
+    for (let i = 0; i < 4; i++) hud.popup(`y${i}`, 10, 20, 'joule');
+    expect(pops.children).toHaveLength(3);
     vi.advanceTimersByTime(901);
     expect(pops.children).toHaveLength(0);
     hud.hideTicker();
     expect(ticker.style.display).toBe('none');
+    hud.setBattle({ playerName: 'UNIT-0', enemyName: '@FOE', player: 0.65, enemy: 0.4 });
+    expect(byClass(root, 'pb-vs').innerHTML).toContain('pb-vs__trail');
     vi.useRealTimers();
   });
   it('banner wraps with max-width 94vw (no nowrap) and modals never clip the top', () => {
