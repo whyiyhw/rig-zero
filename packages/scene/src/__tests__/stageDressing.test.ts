@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TRACK_END } from '@core/clash';
-import { DESK_LEVEL, shadowLook, surfaceAt } from '../stageDressing';
+import { DESK_LEVEL, propImpulse, shadowLook, surfaceAt } from '../stageDressing';
 
 describe('contact shadow', () => {
   it('is darkest and widest with the wheels on the surface', () => {
@@ -24,5 +24,14 @@ describe('contact shadow', () => {
     expect(surfaceAt(TRACK_END - 0.1)).toBe(0);
     expect(surfaceAt(TRACK_END + 1)).toBe(DESK_LEVEL);
     expect(surfaceAt(-TRACK_END - 1)).toBe(DESK_LEVEL);
+  });
+});
+
+describe('reactive prop impulse', () => {
+  it('attenuates cleanly with distance and clamps to [0, 1]', () => {
+    expect(propImpulse(0, 0, 1)).toBe(1);
+    expect(propImpulse(4, 0, 1)).toBeLessThan(propImpulse(1, 0, 1));
+    expect(propImpulse(10, 0, 5)).toBeLessThanOrEqual(1);
+    expect(propImpulse(0, 0, -2)).toBe(0);
   });
 });

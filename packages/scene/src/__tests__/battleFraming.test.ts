@@ -109,6 +109,22 @@ describe('verdict framing: the knocked-about machine sits whole in the free area
       }
     }
   });
+
+  it('portrait places the rail around ~60% down the visible height and keeps airborne peak inside', () => {
+    const w = 390;
+    const h = 844;
+    const insets: StageInsets = { top: 100, right: 0, bottom: 0, left: 0 };
+    const pair: WorldBox = { x0: -2.4, x1: 2.5, y0: 0, y1: 3.4 };
+    const f = computeFraming(w, h, 'clash', 0.05, 2.2, 1, 0, 0, insets, pair);
+    const cam = new THREE.PerspectiveCamera(f.fov, w / h, 0.1, 200);
+    applyFraming(cam, f, w / h);
+    const railPx = projectToCanvasPx(cam, new THREE.Vector3(0, 0, 0), w, h).y;
+    const peakPx = projectToCanvasPx(cam, new THREE.Vector3(0, pair.y1, 0), w, h).y;
+    const visFrac = (railPx - insets.top) / (h - insets.top);
+    expect(visFrac).toBeGreaterThanOrEqual(0.55);
+    expect(visFrac).toBeLessThanOrEqual(0.74);
+    expect(peakPx).toBeGreaterThanOrEqual(insets.top);
+  });
 });
 
 describe('battle page: both machines whole in frame (>= 4% spare each side)', () => {
