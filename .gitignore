@@ -10,3 +10,6 @@ playwright-report/
 out/
 packages/assets/raw/
 .wrangler/
+
+# local review screenshots (kept on disk, never committed)
+docs/screenshots/
