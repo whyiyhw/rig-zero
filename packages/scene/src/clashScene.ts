@@ -657,7 +657,9 @@ export function createClashScene(
     player.face.reset();
     enemy.face.reset();
     run = { clash, doneFired: false };
-    applySnapshot(clash.getSnapshot());
+    const initial = clash.getSnapshot();
+    lastSnap = initial;
+    applySnapshot(initial);
     // The glide into the battle shot starts where the prep page left the player's machine: the
     // camera first looks at it at its spawn point (same size, centred), then widens to the pair.
     const sx = player.root.position.x;
@@ -748,7 +750,7 @@ export function createClashScene(
     callbacks.onAudio(cue, intensity, step);
   }
 
-  function handleEvent(ev: ClashEvent, snap: ClashSnapshot): void {
+  function handleEvent(ev: ClashEvent, snap: ClashSnapshot, prevSnap: ClashSnapshot | null): void {
     const pc = carOf('player');
     const ec = carOf('enemy');
     const pos = (side: Side): THREE.Vector3 => carAnchor(carOf(side))();
@@ -987,7 +989,7 @@ export function createClashScene(
       }
     }
     void ec;
-    calloutFor(ev, snap);
+    calloutFor(ev, snap, prevSnap);
     callbacks.onClashEvent(ev, side, at);
   }
 
@@ -1000,13 +1002,14 @@ export function createClashScene(
   const planner = new CalloutPlanner();
   const plans: CalloutPlan[] = [];
   /** Every event that fires a part's effect gets a short name tag over that part. */
-  function calloutFor(ev: ClashEvent, snap: ClashSnapshot): void {
+  function calloutFor(ev: ClashEvent, snap: ClashSnapshot, prevSnap: ClashSnapshot | null): void {
     if (ev.type === 'hit') callouts.setAvoid(ev.x, ev.y);
     plans.length = 0;
-    planner.plan(ev, snap, plans);
+    planner.plan(ev, snap, plans, prevSnap);
     for (const p of plans) {
       if (p.side === 'enemy' && !enemy.root.visible) continue;
-      callouts.show(p.part, p.side, slotOfPart(snap, p.side, p.part), nowSec(), p.priority);
+      const slot = slotOfPart(snap, p.side, p.part) ?? (prevSnap ? slotOfPart(prevSnap, p.side, p.part) : null);
+      callouts.show(p.part, p.side, slot, nowSec(), p.priority);
     }
   }
 
@@ -1016,10 +1019,12 @@ export function createClashScene(
     clock.advance(dt, CLASH_TICK_HZ);
     let guard = 14;
     while (clock.acc >= 1 && guard-- > 0 && !r.clash.isDone()) {
+      const prev = lastSnap;
       const evs = r.clash.step();
       clock.acc -= 1;
       const snap = r.clash.getSnapshot();
-      for (const ev of evs) handleEvent(ev, snap);
+      lastSnap = snap;
+      for (const ev of evs) handleEvent(ev, snap, prev);
     }
     if (clock.acc > 3) clock.acc = 3;
     const snap = r.clash.getSnapshot();

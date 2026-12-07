@@ -10,21 +10,19 @@
 import type { ClashEvent, ClashSnapshot, PartId, Side, SlotId } from '@core/clashTypes';
 import { SLOT_IDS } from '@core/clashTypes';
 
-/** The part behind each hit audio tag. */
+/**
+ * The parts that fire on a `hit` without a dedicated event of their own.
+ *
+ * Every other hit audio tag (`spring`, `bomb`, `saw`, `mirror`, `watch`, `toast`, `thief`) is
+ * either shared across parts (`wedge` emits `'spring'`) or fires before the part's real effect
+ * runs (so a torn-off bomb or non-saving watch still rides on `hit.tags`), and each already has
+ * its own dedicated event (`lift`, `bomb_blast`, `saw`, `reflect`, `chrono_save`, `toast_block`,
+ * `thief_steal`). Keeping them out of `TAG_PART` prevents phantom tags and wrong-side blame.
+ */
 export const TAG_PART: Readonly<Record<string, PartId>> = {
   quack: 'duck_head',
   anvil: 'anvil',
-  spring: 'spring',
-  bomb: 'bomb',
-  saw: 'buzzsaw',
-  oil: 'oil_sprayer',
-  thief: 'mag_thief',
-  mirror: 'reflect_mirror',
-  watch: 'chrono_watch',
-  toast: 'toaster_eject',
-  weld: 'mini_welder',
   hammer: 'inflatable_hammer',
-  chicken: 'scream_chicken',
 };
 
 /** A part's own event beats the tag riding on a `hit`; our machine beats theirs. */
@@ -54,8 +52,8 @@ export class CalloutPlanner {
     this.lifted = { player: null, enemy: null };
   }
 
-  /** Appends the tags `ev` earns to `out` (not cleared). */
-  plan(ev: ClashEvent, snap: ClashSnapshot, out: CalloutPlan[]): void {
+  /** Appends the tags `ev` earns to `out` (not cleared). `prevSnap` resolves parts broken on this tick. */
+  plan(ev: ClashEvent, snap: ClashSnapshot, out: CalloutPlan[], prevSnap: ClashSnapshot | null = null): void {
     const add = (side: Side, part: PartId, base: number): void => {
       out.push({ side, part, priority: base + (side === 'player' ? PRIORITY_OWN_BONUS : 0) });
     };
@@ -65,8 +63,13 @@ export class CalloutPlanner {
         for (const t of ev.tags) {
           const part = TAG_PART[t];
           if (!part) continue;
-          const p = slotOfPart(snap, 'player', part) !== null;
-          const e = slotOfPart(snap, 'enemy', part) !== null;
+          let p = slotOfPart(snap, 'player', part) !== null;
+          let e = slotOfPart(snap, 'enemy', part) !== null;
+          if (!p && !e && prevSnap) {
+            p = slotOfPart(prevSnap, 'player', part) !== null;
+            e = slotOfPart(prevSnap, 'enemy', part) !== null;
+          }
+          if (!p && !e) continue;
           const side: Side = p && e ? (ev.playerDealt >= ev.enemyDealt ? 'player' : 'enemy') : e ? 'enemy' : 'player';
           add(side, part, PRIORITY_RIDER);
         }
@@ -119,9 +122,15 @@ export class CalloutPlanner {
       case 'weld_plate':
         add(ev.car, 'mini_welder', D);
         break;
+      case 'oil_ignite':
+        add(otherSide(ev.car), 'oil_sprayer', D);
+        break;
       case 'second_slam': {
         const l = this.lifted[ev.car];
-        if (l) add(l.owner, l.part, D);
+        if (l) {
+          add(l.owner, l.part, D);
+          this.lifted[ev.car] = null;
+        }
         break;
       }
       case 'bomb_blast':
