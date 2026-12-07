@@ -145,8 +145,10 @@ export interface BuildView {
   /** True while the player is re-arranging after a lost round (parts may move, lever dark). */
   readonly repair: boolean;
   readonly locale: Locale;
-  /** While true a plain tap on a part asks for its info card instead of installing it. */
-  readonly inspectMode?: boolean;
+  /** Round-1 coaching: which single target the spotlight lights right now. */
+  readonly guide?: 'card' | 'slot' | 'lever' | null;
+  /** Card currently previewed (first tap); its pad glows and the others calm down. */
+  readonly previewUid?: string | null;
 }
 
 /** What a long-press (or an inspect-mode tap) landed on. */
@@ -195,6 +197,8 @@ export interface SceneCallbacks {
   onMovePart?(from: SlotId, to: SlotId): void;
   /** Optional: long-press, or a tap while `inspectMode` is on, on a conveyor part or an installed part. */
   onInspect?(target: InspectTarget): void;
+  /** Optional: the drag snapped to (or left) a socket; null = nothing to tag. `x`/`y` are canvas px of the socket. */
+  onDragHover?(hover: { readonly slot: SlotId; readonly x: number; readonly y: number; readonly uid: string | null; readonly from: SlotId | null } | null): void;
   onOverclockChange(next: number): void;
   onUserGesture(): void;
   onAudio(cue: ClashCue, intensity?: number, step?: number): void;
@@ -221,6 +225,8 @@ export interface ClashSceneHandle {
   playClash(clash: Clash): void;
   /** Brief amber blink on every socket: "no free slot, drag onto one to replace" */
   flashSlots(): void;
+  /** Tighten one socket ring (snap feedback after an install, drag or tap). */
+  pulseSlot(slot: SlotId): void;
   /** Camera kick (0..1) for the magnetic snap-in */
   kick(strength: number): void;
   getScreenPoints(): ClashScreenPoints;

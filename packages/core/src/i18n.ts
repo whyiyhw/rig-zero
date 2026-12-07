@@ -119,6 +119,35 @@ export interface ClashMessages {
     readonly resultWin: string;
     readonly resultLoss: string;
     readonly seeCertificate: string;
+    readonly you: string;
+    readonly evShake: string;
+    readonly evYank: string;
+    readonly evFirst: string;
+  };
+  /** First-tap preview card, drag snap tags and the round-1 / round-2 coaching. */
+  readonly preview: {
+    readonly target: string;
+    readonly stat: string;
+    readonly replace: string;
+    readonly star: string;
+    readonly delta: string;
+    readonly install: string;
+    readonly snapNew: string;
+    readonly snapReplace: string;
+    readonly snapStar: string;
+    readonly predicted: string;
+    readonly recommended: string;
+    readonly tapAgain: string;
+  };
+  readonly guide: {
+    readonly card: string;
+    readonly slot: string;
+    readonly lever: string;
+  };
+  readonly brief: {
+    readonly threat: Readonly<Record<'lift' | 'blast' | 'speed' | 'punch' | 'plain', string>>;
+    readonly recommend: string;
+    readonly reason: Readonly<Record<'mass' | 'hp' | 'power', string>>;
   };
   readonly hint: {
     readonly build: string;
@@ -197,6 +226,8 @@ export interface ClashMessages {
     readonly swapOnly: string;
     readonly retry: string;
     readonly reshufflesUsed: string;
+    /** One actionable adjustment per defeat reason. */
+    readonly advice: Readonly<Record<WinReason, string>>;
   };
   readonly codex: {
     readonly title: string;
@@ -352,6 +383,44 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       resultWin: '本轮通过',
       resultLoss: '本轮失利',
       seeCertificate: '查看证书',
+      you: '我方',
+      evShake: '{who}的{part}震脱了',
+      evYank: '{part}被磁铁吸走',
+      evFirst: '首次碰撞',
+    },
+    preview: {
+      target: '目标槽 {slot}',
+      stat: '重 {mass}kg · 耐久 {hp}',
+      replace: '替换 {name}',
+      star: '叠星 Lv.{from} → Lv.{to}',
+      delta: '重量 {mass}kg · 耐久 {hp}',
+      install: '安装',
+      snapNew: '{slot} · 安装',
+      snapReplace: '替换 {name}',
+      snapStar: '叠星 Lv.{to}',
+      predicted: '预测 {from} → {to} J',
+      recommended: '推荐',
+      tapAgain: '再点一次或按「安装」确认',
+    },
+    guide: {
+      card: '① 点亮着的火箭，先看它的属性',
+      slot: '② 装到发亮的尾槽（也可以直接拖过去）',
+      lever: '③ 拉红杆，或按「开始对战」',
+    },
+    brief: {
+      threat: {
+        lift: '对手带弹簧或铲刀，会把你挑飞',
+        blast: '对手带爆裂核心，近身会炸',
+        speed: '对手超频偏高，冲得更猛',
+        punch: '对手前置重件，撞击很重',
+        plain: '对手配置朴素，比拼推力和耐久',
+      },
+      recommend: '推荐「{name}」：{reason}',
+      reason: {
+        mass: '更重，不容易被挑飞',
+        hp: '更耐撞，扛得住冲击',
+        power: '撞击加成更高，先手压制',
+      },
     },
     hint: {
       build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 拉红杆发车',
@@ -611,6 +680,13 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       swapOnly: '重洗的零件只能替换已装零件',
       retry: '复仇重战',
       reshufflesUsed: '本次重洗已用',
+      advice: {
+        wall_cleared: '这轮已通关，无需调整',
+        out_of_bounds: '被撞出轨道：换一个更重的前件，或把超频降一档',
+        core_destroyed: '底盘被打穿：换更耐撞的零件，别把超频拧进黄区',
+        mutual_destruction: '同归于尽：多装一个耐久件，下一次就能多撑一下',
+        timeout: '推力不够：换更强的火箭，或把超频提高一档',
+      },
     },
     codex: {
       title: '零件图鉴',
@@ -791,6 +867,44 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       resultWin: 'Round cleared',
       resultLoss: 'Round lost',
       seeCertificate: 'View certificate',
+      you: 'You',
+      evShake: '{who}: {part} shook loose',
+      evYank: '{part} yanked by the magnet',
+      evFirst: 'First impact',
+    },
+    preview: {
+      target: 'Target slot {slot}',
+      stat: '{mass}kg · durability {hp}',
+      replace: 'Replaces {name}',
+      star: 'Star up Lv.{from} → Lv.{to}',
+      delta: 'Mass {mass}kg · durability {hp}',
+      install: 'Install',
+      snapNew: '{slot} · install',
+      snapReplace: 'Replace {name}',
+      snapStar: 'Star up Lv.{to}',
+      predicted: 'Predicted {from} → {to} J',
+      recommended: 'Pick',
+      tapAgain: 'Tap again or press Install to confirm',
+    },
+    guide: {
+      card: '1. Tap the glowing rocket to read its stats',
+      slot: '2. Fit it into the glowing tail slot (or just drag it over)',
+      lever: '3. Pull the red lever, or press Start battle',
+    },
+    brief: {
+      threat: {
+        lift: 'The foe has a spring or wedge: it will fling you up',
+        blast: 'The foe carries a bomb core: it blows up up close',
+        speed: 'The foe runs a high overclock: it hits harder',
+        punch: 'The foe has a heavy front part: a big hit',
+        plain: 'A plain build: it comes down to thrust and durability',
+      },
+      recommend: 'Try "{name}": {reason}',
+      reason: {
+        mass: 'heavier, harder to fling',
+        hp: 'tougher, takes the hit',
+        power: 'more impact, strike first',
+      },
     },
     hint: {
       build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',
@@ -1050,6 +1164,13 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       swapOnly: 'A reshuffled part can only swap out an installed one',
       retry: 'Rematch',
       reshufflesUsed: 'Reshuffle used',
+      advice: {
+        wall_cleared: 'Round cleared: nothing to fix',
+        out_of_bounds: 'Knocked off the rail: fit a heavier front part, or drop the overclock one notch',
+        core_destroyed: 'Chassis broken: fit a sturdier part and keep the knob out of the yellow zone',
+        mutual_destruction: 'Mutual wipe-out: add one more durable part to outlast them',
+        timeout: 'Not enough push: fit a stronger thruster, or raise the overclock one notch',
+      },
     },
     codex: {
       title: 'Unit codex',
@@ -1184,6 +1305,11 @@ export function isLocale(value: unknown): value is Locale {
  * Fill the `{name}` tokens of a dictionary string. Unknown tokens are left in
  * place so a missing value is visible instead of silently blank.
  */
+/** Banner copy with the real round number filled in (zh and en templates both carry `{n}`). */
+export function bannerText(locale: Locale, kind: 'clear' | 'scrap' | 'repair' | 'factory' | 'finalClear', round: number): string {
+  return formatMessage(MESSAGES[locale].banner[kind], { n: round });
+}
+
 export function formatMessage(template: string, values: Readonly<Record<string, string | number>> = {}): string {
   return template.replace(/\{(\w+)\}/g, (token, key: string) => (Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : token));
 }

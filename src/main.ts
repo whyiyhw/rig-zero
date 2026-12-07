@@ -28,6 +28,11 @@ import {
   activeSynergies,
   challengeLink,
   MESSAGES,
+  bannerText,
+  formatMessage,
+  previewInstall,
+  describeDrop,
+  adviseOffer,
   ROUND_COUNT,
   INTEGRITY_CELLS,
   roundPlan,
@@ -176,7 +181,10 @@ function bootstrap(): void {
   let uiPhase: Phase = 'build';
   let banner: HudState['banner'] = null;
   let muted = false;
-  let inspectMode = false;
+  /** Conveyor card in its first-tap preview (a second tap, or the card's Install button, confirms). */
+  let previewUid: string | null = null;
+  let slotTag: HudViewExtras['slotTag'] = null;
+  let sawFirstHit = false;
   let launchedThisRound = false;
   /** Verdict waiting for the player to leave the battle page. */
   let pendingReturn: { token: number; next: DraftState } | null = null;
@@ -253,6 +261,13 @@ function bootstrap(): void {
   // ---- build / hud views ----------------------------------------------------------
   const locked = (): boolean => leverLocked(draft);
 
+  /** Round-1 coaching: exactly one target lit at a time (card -> tail socket -> red lever). */
+  const guideStep = (d: DraftState): 'card' | 'slot' | 'lever' | null => {
+    if (d.round !== 1 || d.phase !== 'build' || launchedThisRound || uiPhase !== 'build') return null;
+    if (d.conveyors.length > 0) return previewUid ? 'slot' : 'card';
+    return locked() ? null : 'lever';
+  };
+
   const buildView = (): BuildView => {
     const d = withGhost(draft);
     const belt = d.conveyors[0] ?? [];
@@ -269,11 +284,13 @@ function bootstrap(): void {
       knobVisible: d.round >= KNOB_UNLOCK_ROUND,
       leverLocked: locked(),
       leverWiggle: !locked() && !launchedThisRound,
+      // (guide / previewUid below)
       labelsVisible: d.round > 1,
       spotlight: d.round === 1 && belt.length > 0,
       repair: d.phase === 'repair',
       locale: localeStore.get(),
-      inspectMode,
+      guide: guideStep(d),
+      previewUid,
     };
   };
 
@@ -286,6 +303,13 @@ function bootstrap(): void {
     if (draft.round === ROUND_COUNT) return M.hint.finalRound;
     if (roundPlan(draft.round).bountyChoice) return M.hint.bounty;
     return M.hint.build;
+  };
+
+  /** Round 2: name the opponent's one threat and recommend exactly one card, with the reason. */
+  const briefingOf = (d: DraftState): HudViewExtras['briefing'] => {
+    if (d.round !== 2 || d.phase !== 'build' || d.target.kind !== 'ghost' || d.conveyors.length === 0) return null;
+    const advice = adviseOffer(d.target.build, d.conveyors[0]);
+    return advice ? { threat: advice.threat, uid: advice.pick, part: advice.part, reason: advice.reason } : null;
   };
 
   const hudState = (): HudState & HudViewExtras & { loadout: DraftState['build']['loadout']; stars: DraftState['build']['stars']; chassis: ChassisId } => {
@@ -317,7 +341,11 @@ function bootstrap(): void {
       stars: d.build.stars,
       chassis: d.build.chassis,
       belt,
-      inspect: inspectMode,
+      preview: previewUid ? previewInstall(d, previewUid) : null,
+      slotTag,
+      guide: guideStep(d),
+      briefing: briefingOf(d),
+      defeatReason: d.phase === 'repair' ? d.defeatReason : null,
       leverLocked: locked(),
       canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
     };
@@ -446,7 +474,6 @@ function bootstrap(): void {
     const before = withGhost(draft);
     const fought = before.target;
     const resolved = resolveClash(before, result, seconds, clashSeed);
-    const M = MESSAGES[localeStore.get()];
     const won = result.winner === 'player';
     runClashes.push({
       round: before.round,
@@ -464,12 +491,12 @@ function bootstrap(): void {
       settleRun(resolved);
     }
     if (won) {
-      banner = { kind: 'clear', text: resolved.phase === 'done' ? M.banner.finalClear : M.banner.clear };
+      banner = { kind: 'clear', text: bannerText(localeStore.get(), resolved.phase === 'done' ? 'finalClear' : 'clear', before.round) };
       if (before.round >= 2 && before.round < ROUND_COUNT) {
         void submitGhost({ vsCode: encodeVsCode(before.build), name: handleName(), round: before.round, final: false }, { search: q.search });
       }
     } else {
-      banner = { kind: resolved.phase === 'done' ? 'scrap' : 'repair', text: resolved.phase === 'done' ? M.banner.scrap : M.banner.repair };
+      banner = { kind: resolved.phase === 'done' ? 'scrap' : 'repair', text: bannerText(localeStore.get(), resolved.phase === 'done' ? 'scrap' : 'repair', before.round) };
     }
     render();
     const next = resolved;
@@ -491,6 +518,10 @@ function bootstrap(): void {
     const pending = pendingReturn;
     if (!pending || pending.token !== clashToken || uiPhase !== 'roundEnd') return false;
     pendingReturn = null;
+    previewUid = null;
+    slotTag = null;
+    hud.hideTicker(true);
+    hud.setBattle(null);
     banner = null;
     uiPhase = pending.next.phase === 'repair' ? 'repair' : 'build';
     launchedThisRound = false;
@@ -511,6 +542,10 @@ function bootstrap(): void {
     clashSeed = q.testMode ? (draft.seed + draft.round * 131 + draft.attempts * 17) >>> 0 : randomSeed();
     liveToken = ++clashToken;
     uiPhase = 'clash';
+    previewUid = null;
+    slotTag = null;
+    sawFirstHit = false;
+    hud.hideTicker(true);
     pendingReturn = null;
     banner = null;
     clash = createClash({ player: d.build, target: d.target, seed: clashSeed });
@@ -533,6 +568,53 @@ function bootstrap(): void {
     return true;
   };
 
+  // ---- install with feedback: snap sound, ring tighten, "predicted a -> b J" -------------------
+  const predictedJoules = (): number => {
+    const d = withGhost(draft);
+    try {
+      return Math.round(predictImpactEnergy(d.build, d.target));
+    } catch {
+      return 0;
+    }
+  };
+
+  /** One install path for drag, preview-confirm and button; `viaTap` adds the click-in sound drags already make. */
+  const installWithFeedback = (uid: string, slot: SlotId | null, viaTap: boolean): void => {
+    const plan = slot === null ? previewInstall(draft, uid) : null;
+    const landed: SlotId | null = slot ?? plan?.slot ?? null;
+    const before = predictedJoules();
+    const next = installOffer(draft, uid, slot);
+    if (!next) {
+      scene.flashSlots();
+      return;
+    }
+    previewUid = null;
+    slotTag = null;
+    hud.hidePartInfo();
+    apply(next);
+    if (viaTap) synth.play('snap', 1);
+    if (landed) {
+      scene.pulseSlot(landed);
+      const after = predictedJoules();
+      const pt = scene.getScreenPoints().slots[landed];
+      const M = MESSAGES[localeStore.get()];
+      hud.popup(formatMessage(M.preview.predicted, { from: before, to: after }), pt.x, Math.max(60, pt.y - 44), 'word');
+    }
+    if (draft.conveyors.length === 0 && draft.phase === 'build') scene.kick(0.5);
+  };
+
+  /** Chip or card tap: first tap previews, a second tap on the same card confirms. */
+  const previewOrConfirm = (uid: string): void => {
+    if (!draft.conveyors[0]?.some((o) => o.uid === uid)) return;
+    if (previewUid === uid) {
+      installWithFeedback(uid, null, true);
+      return;
+    }
+    previewUid = uid;
+    hud.hidePartInfo();
+    refresh();
+  };
+
   // ---- audio unlock: never create an AudioContext before a user gesture -----------
   const unlockAudio = (): void => synth.unlock();
 
@@ -542,13 +624,7 @@ function bootstrap(): void {
     {
       getBuild: buildView,
       onInstall(uid, slot) {
-        const next = installOffer(draft, uid, slot);
-        if (!next) {
-          scene.flashSlots();
-          return;
-        }
-        apply(next);
-        if (draft.conveyors.length === 0 && draft.phase === 'build') scene.kick(0.5);
+        installWithFeedback(uid, slot, slot === null);
       },
       onMovePart(from, to) {
         // Re-arranging is a build/repair-bench act; never mid-clash or after the run ends.
@@ -559,12 +635,25 @@ function bootstrap(): void {
       onInspect(target) {
         if (uiPhase !== 'build' && uiPhase !== 'repair') return;
         if (target.kind === 'offer') {
-          const offer = draft.conveyors[0]?.find((o) => o.uid === target.uid);
-          if (offer) hud.showPartInfo(offer.part, 1);
+          previewOrConfirm(target.uid);
         } else {
           const id = draft.build.loadout[target.slot];
           if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1);
         }
+      },
+      onDragHover(h) {
+        if (!h) {
+          if (slotTag) {
+            slotTag = null;
+            render();
+          }
+          return;
+        }
+        const part = h.uid ? draft.conveyors[0]?.find((o) => o.uid === h.uid)?.part : h.from ? draft.build.loadout[h.from] : undefined;
+        if (!part) return;
+        const drop = describeDrop(draft.build, part, h.slot);
+        slotTag = { kind: drop.kind, slot: h.slot, replaced: drop.replaced, toStar: drop.toStar, x: h.x, y: h.y };
+        render();
       },
       onLeverPull() {
         requestLaunch();
@@ -581,6 +670,18 @@ function bootstrap(): void {
       },
       onClashEvent(ev, _side, screen) {
         if (ev.type === 'shakeoff' && ev.car === 'player') playerShakeoffs++;
+        {
+          const M = MESSAGES[localeStore.get()];
+          if (ev.type === 'hit' && !sawFirstHit) {
+            sawFirstHit = true;
+            hud.pushEvent(M.info.evFirst);
+          } else if (ev.type === 'shakeoff') {
+            const foe = draft.target.kind === 'ghost' ? draft.target.name : M.info.opponent;
+            hud.pushEvent(formatMessage(M.info.evShake, { who: ev.car === 'player' ? M.info.you : foe, part: M.parts[ev.part].name }));
+          } else if (ev.type === 'magnet_yank') {
+            hud.pushEvent(formatMessage(M.info.evYank, { part: M.parts[ev.part].name }));
+          }
+        }
         if (ev.type === 'hit' && ev.joules > 0) {
           const M = MESSAGES[localeStore.get()];
           hud.popup(`${Math.round(ev.joules)} ${M.units.joules}`, screen.x, screen.y, ev.crit ? 'crit' : 'joule');
@@ -588,6 +689,13 @@ function bootstrap(): void {
       },
       onClashFrame(snapshot) {
         if (snapshot.combo > 0) hud.setTicker(snapshot.combo, snapshot.totalEnergy);
+        const e = snapshot.enemy;
+        hud.setBattle({
+          playerName: snapshot.player.name,
+          enemyName: e ? e.name : '',
+          player: snapshot.player.maxHp > 0 ? snapshot.player.hp / snapshot.player.maxHp : 0,
+          enemy: e && e.maxHp > 0 ? e.hp / e.maxHp : 1,
+        });
       },
       onClashDone(result, snapshot) {
         finishClash(result, snapshot.time, liveToken);
@@ -602,6 +710,9 @@ function bootstrap(): void {
     liveToken = 0;
     clashToken++;
     pendingReturn = null;
+    previewUid = null;
+    slotTag = null;
+    hud.setBattle(null);
     certToken++;
     clash = null;
     synth.roar(0, 0);
@@ -690,9 +801,14 @@ function bootstrap(): void {
       onReturnToPrep() {
         returnToPrep();
       },
-      onToggleInspect() {
-        inspectMode = !inspectMode;
-        hud.hidePartInfo();
+      onPreviewOffer(uid) {
+        previewOrConfirm(uid);
+      },
+      onConfirmInstall(uid) {
+        installWithFeedback(uid, null, true);
+      },
+      onClosePreview() {
+        previewUid = null;
         refresh();
       },
       onToggleMute() {

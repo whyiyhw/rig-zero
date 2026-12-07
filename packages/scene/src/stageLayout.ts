@@ -82,6 +82,7 @@ export function computeFraming(
   mode: StageMode,
   focusX = 0,
   spread = 0,
+  tighten = 0,
 ): Framing {
   // The battle page owns the whole canvas: no deck, no bar.
   const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height);
@@ -95,7 +96,10 @@ export function computeFraming(
     const lookY = 1.35;
     return { lookX: 0, lookY, x: 0, y: lookY + 0.25, z, fov };
   }
-  const spanW = Math.max(portrait ? 7.4 : 9.2, spread + (portrait ? 3.4 : 4.2));
+  // Portrait battle: zoom in as far as the cars allow; the stage owns the whole screen now.
+  // Before first contact the whole span stays in frame; after it `tighten` (0..1) closes in on the clash.
+  const floor = (portrait ? 5.6 : 8.2) * (1 - 0.22 * tighten);
+  const spanW = Math.max(floor, spread + (portrait ? 3.0 : 3.8) - 0.9 * tighten);
   const z = distanceForSpan(spanW, 3.2, aspect, fov);
   const lookY = 0.75;
   return { lookX: focusX, lookY, x: focusX, y: lookY + 0.5, z, fov };

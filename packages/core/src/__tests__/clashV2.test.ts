@@ -2009,3 +2009,43 @@ describe('assets manifest v2 and optimize pipeline audit', () => {
     expect(script).toContain('256');
   });
 });
+
+describe('v0.2.2 guidance and banner copy', () => {
+  it('banner templates get the real round number in zh and en (no stray {n})', async () => {
+    const { bannerText } = await import('../i18n');
+    for (const locale of ['zh', 'en'] as const) {
+      for (const kind of ['clear', 'scrap', 'repair', 'factory', 'finalClear'] as const) {
+        const text = bannerText(locale, kind, 3);
+        expect(text, `${locale}.${kind}`).not.toMatch(/[{}]/);
+      }
+      expect(bannerText(locale, 'clear', 3)).toContain('3');
+    }
+  });
+  it('previewInstall mirrors a plain tap and reports deltas', async () => {
+    const { createDraft, installOffer, previewInstall } = await import('../index');
+    let st = createDraft(5);
+    const first = previewInstall(st, st.conveyors[0][0].uid)!;
+    expect(first.kind).toBe('new');
+    expect(first.part).toBe('rocket');
+    expect(first.slot).toBe('back');
+    expect(first.massDelta).toBeGreaterThan(0);
+    expect(first.hpDelta).toBeGreaterThan(0);
+    st = installOffer(st, st.conveyors[0][0].uid, null)!;
+    expect(st.build.loadout.back).toBe('rocket');
+    expect(previewInstall(st, 'nope')).toBeNull();
+  });
+  it('adviseOffer names one threat and recommends exactly one offered card', async () => {
+    const { adviseOffer, threatOf, makeBuild } = await import('../index');
+    const spring = makeBuild({ back: 'rocket', front: 'spring' });
+    expect(threatOf(spring)).toBe('lift');
+    const offers = [
+      { uid: 'a', part: 'duck_head' as const },
+      { uid: 'b', part: 'anvil' as const },
+      { uid: 'c', part: 'firework' as const },
+    ];
+    const advice = adviseOffer(spring, offers)!;
+    expect(advice.pick).toBe('b');
+    expect(advice.reason).toBe('mass');
+    expect(adviseOffer(null, offers)).toBeNull();
+  });
+});

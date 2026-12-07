@@ -11,12 +11,14 @@ import type { CertificateParams, HudController, HudState, PopupKind } from '@cor
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
 import { installedParts, ROUND_COUNT } from '@core/parts';
+import type { ThreatKey, AdviceReason } from '@core/guidance';
+import type { SlotId, WinReason } from '@core/clashTypes';
 import { createCertificateModal, type CertificateModal } from './certificateModal';
 import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
 import { getLocale, setLocale as setSharedLocale } from './locale';
-import { renderOpponentCard, renderPartCard } from './partInfo';
+import { renderOpponentCard, renderOfferPreview, renderPartCard, type PreviewCardData } from './partInfo';
 import { actionOf, ensureStyles, esc, isTextFieldFocused, localeButtonLabel, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
 
@@ -35,8 +37,12 @@ export interface BrawlerHudActions {
   onStartBattle?(): void;
   /** The "back to prep" button of the battle page's result panel. */
   onReturnToPrep?(): void;
-  /** Inspect toggle: while on, tapping a part shows its stats instead of installing it. */
-  onToggleInspect?(): void;
+  /** The confirming "Install" button of the first-tap preview card. */
+  onConfirmInstall?(uid: string): void;
+  /** A conveyor chip was tapped: preview that card (a second tap installs). */
+  onPreviewOffer?(uid: string): void;
+  /** The preview card's close button (or tapping outside it). */
+  onClosePreview?(): void;
 }
 
 export interface BrawlerHudOptions {
@@ -63,7 +69,16 @@ export interface HudBuildExtras {
 export interface HudViewExtras {
   /** Conveyor offers with the canvas-px point of their belt slot (for the stat chips). */
   readonly belt?: readonly { readonly uid: string; readonly part: PartId; readonly x: number; readonly y: number }[];
-  readonly inspect?: boolean;
+  /** First-tap preview of one conveyor card; null = none. */
+  readonly preview?: PreviewCardData | null;
+  /** Tag next to the socket a drag is snapping to (canvas px of the socket). */
+  readonly slotTag?: { readonly kind: 'new' | 'star' | 'replace'; readonly slot: SlotId; readonly replaced: PartId | null; readonly toStar: StarLevel; readonly x: number; readonly y: number } | null;
+  /** Round-1 coaching step. */
+  readonly guide?: 'card' | 'slot' | 'lever' | null;
+  /** Round-2 coaching: the opponent's one threat and the one recommended card. */
+  readonly briefing?: { readonly threat: ThreatKey; readonly uid: string; readonly part: PartId; readonly reason: AdviceReason } | null;
+  /** Why the last round was lost, for the repair page. */
+  readonly defeatReason?: WinReason | null;
   readonly leverLocked?: boolean;
   /** Result panel may show "back to prep" (false on the final verdict, which opens the certificate). */
   readonly canReturn?: boolean;
@@ -220,15 +235,53 @@ export function renderChassisPicker(state: HudState, locale: Locale): string {
 }
 
 export function renderShelf(state: HudState, locale: Locale): string {
-  const belt = (state as HudState & HudViewExtras).belt ?? [];
+  const x = state as HudState & HudViewExtras;
+  const belt = x.belt ?? [];
   const M = MESSAGES[locale];
   return belt
-    .map(
-      (o) =>
-        `<button type="button" class="pb-chip" data-act="info" data-part="${o.part}" data-hover="1" data-uid="${esc(o.uid)}" style="left:${Math.round(o.x)}px" aria-label="${esc(M.parts[o.part].name)}">` +
-        `<span class="pb-chip__name">${esc(M.parts[o.part].name)}</span><span class="pb-chip__i" aria-hidden="true">ⓘ</span></button>`,
-    )
+    .map((o) => {
+      const rec = x.briefing?.uid === o.uid;
+      const on = x.preview?.uid === o.uid;
+      return (
+        `<button type="button" class="pb-chip${rec ? ' pb-chip--rec' : ''}${on ? ' pb-chip--on' : ''}" data-act="preview" data-uid="${esc(o.uid)}" data-part="${o.part}" style="left:${Math.round(o.x)}px" aria-label="${esc(M.parts[o.part].name)}">` +
+        (rec ? `<span class="pb-chip__rec">★ ${esc(M.preview.recommended)}</span>` : '') +
+        `<span class="pb-chip__name">${esc(M.parts[o.part].name)}</span><span class="pb-chip__i" aria-hidden="true">ⓘ</span></button>`
+      );
+    })
     .join('');
+}
+
+/** The coaching strip: round-1 step caption, or the round-2 threat + single recommendation. */
+export function renderCoach(state: HudState, locale: Locale): string {
+  const x = state as HudState & HudViewExtras;
+  const M = MESSAGES[locale];
+  if (x.guide) return `<div class="pb-coach__card pb-coach__card--${x.guide}" data-guide="${x.guide}">${esc(M.guide[x.guide])}</div>`;
+  if (x.briefing) {
+    const rec = formatMessage(M.brief.recommend, { name: M.parts[x.briefing.part].name, reason: M.brief.reason[x.briefing.reason] });
+    return `<div class="pb-coach__card" data-brief="${x.briefing.threat}"><div>⚠ ${esc(M.brief.threat[x.briefing.threat])}</div><div class="pb-coach__rec">★ ${esc(rec)}</div></div>`;
+  }
+  return '';
+}
+
+export function renderSlotTag(state: HudState, locale: Locale): string {
+  const t = (state as HudState & HudViewExtras).slotTag;
+  if (!t) return '';
+  const M = MESSAGES[locale];
+  const text =
+    t.kind === 'replace' && t.replaced
+      ? formatMessage(M.preview.snapReplace, { name: M.parts[t.replaced].name })
+      : t.kind === 'star'
+        ? formatMessage(M.preview.snapStar, { to: t.toStar })
+        : formatMessage(M.preview.snapNew, { slot: M.slot[t.slot] });
+  return `<span class="pb-slottag" data-kind="${t.kind}">${esc(text)}</span>`;
+}
+
+/** Repair page: the actual defeat reason and one thing to change, right above the retry button. */
+export function renderAdvice(state: HudState, locale: Locale): string {
+  const reason = (state as HudState & HudViewExtras).defeatReason;
+  if (!reason) return '';
+  const M = MESSAGES[locale];
+  return `<div class="pb-advice__why">${esc(formatMessage(M.repair.why, { reason: M.certificate.reasons[reason] }))}</div><div class="pb-advice__fix">${esc(M.repair.advice[reason])}</div>`;
 }
 
 export function renderPrepBar(state: HudState, locale: Locale): string {
@@ -247,8 +300,8 @@ export function renderPrepBar(state: HudState, locale: Locale): string {
     : `<span class="pb-bar__side pb-bar__side--empty" aria-hidden="true"></span>`;
   return (
     foe +
-    `<button class="pb-bar__go${locked ? ' pb-bar__go--locked' : ''}" type="button" data-act="start" aria-disabled="${locked}">▶ ${esc(pickFirst ? M.info.pickFirst : locked ? M.info.startLocked : M.info.startBattle)}</button>` +
-    `<button class="pb-bar__side${x.inspect ? ' pb-bar__side--on' : ''}" type="button" data-act="inspect" aria-pressed="${x.inspect === true}"><span aria-hidden="true">ⓘ</span><span class="pb-bar__lbl">${esc(x.inspect ? M.info.inspectOn : M.info.inspect)}</span></button>`
+    `<button class="pb-bar__go${locked ? ' pb-bar__go--locked' : ''}${x.guide === 'lever' ? ' pb-bar__go--guide' : ''}" type="button" data-act="start" aria-disabled="${locked}">▶ ${esc(pickFirst ? M.info.pickFirst : locked ? M.info.startLocked : M.info.startBattle)}</button>` +
+    `<span class="pb-bar__side pb-bar__side--empty" aria-hidden="true"></span>`
   );
 }
 
@@ -285,6 +338,10 @@ export interface BrawlerHud extends HudController {
   getLocale(): Locale;
   getView(): HudView;
   showPartInfo(part: PartId, star?: StarLevel): void;
+  /** Both machines' durability fractions for the battle page; null clears it. */
+  setBattle(status: { playerName: string; enemyName: string; player: number; enemy: number } | null): void;
+  /** One short key-event line on the battle page. */
+  pushEvent(text: string): void;
   hidePartInfo(): void;
   dispose(): void;
 }
@@ -338,6 +395,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const repair = makeIn(stack, 'pb-repair');
   const overlayEl = make('pb-modal');
   const shelf = make('pb-shelf');
+  const coach = make('pb-coach');
+  const slotTag = make('pb-slottag-host');
+  const advice = make('pb-advice');
+  const vs = make('pb-vs');
+  const events = make('pb-events');
   const infoEl = make('pb-info');
   const result = make('pb-result');
   const bar = make('pb-bar');
@@ -369,6 +431,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     put(
       util,
       renderUtilRow(locale) +
+        `<button class="pb-btn pb-btn--icon pb-mutebtn" type="button" data-act="mute" aria-label="${esc(muted ? M0.hud.unmute : M0.hud.mute)}">${muted ? '🔇' : '🔊'}</button>` +
         `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M0.info.menu)}">☰</button>` +
         `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, muted)}</div></div>`,
     );
@@ -395,8 +458,30 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     put(shelf, prep && s.phase === 'build' ? renderShelf(s, locale) : '');
     shelf.style.bottom = `${Math.round(s.consoleHeight) + 6}px`;
     infoEl.style.bottom = `${Math.round(s.consoleHeight) + 58}px`;
-    put(infoEl, info && prep ? renderPartCard(info.part, info.star, locale) : '');
-    infoEl.style.display = info && prep ? 'block' : 'none';
+    const xs = s as HudState & HudViewExtras;
+    const previewOn = !!xs.preview && prep;
+    if (previewOn && xs.preview) {
+      info = null;
+      put(infoEl, renderOfferPreview(xs.preview, locale));
+      infoEl.style.display = 'block';
+    } else {
+      put(infoEl, info && prep ? renderPartCard(info.part, info.star, locale) : '');
+      infoEl.style.display = info && prep ? 'block' : 'none';
+    }
+    const coachMarkup = prep && !previewOn && !info && s.phase === 'build' ? renderCoach(s, locale) : '';
+    put(coach, coachMarkup);
+    coach.style.display = coachMarkup ? 'block' : 'none';
+    coach.style.bottom = `${Math.round(s.consoleHeight) + 58}px`;
+    put(slotTag, prep ? renderSlotTag(s, locale) : '');
+    if (xs.slotTag && prep) {
+      slotTag.style.left = `${Math.round(xs.slotTag.x)}px`;
+      slotTag.style.top = `${Math.round(xs.slotTag.y) - 52}px`;
+      slotTag.style.display = 'block';
+    } else slotTag.style.display = 'none';
+    const adviceMarkup = prep && s.phase === 'repair' ? renderAdvice(s, locale) : '';
+    put(advice, adviceMarkup);
+    advice.style.display = adviceMarkup ? 'block' : 'none';
+    vs.style.display = view === 'battle' && s.phase === 'clash' ? 'flex' : 'none';
     const showResult = s.phase === 'roundEnd' && !!s.banner;
     put(result, showResult ? renderResult(s, locale) : '');
     result.style.display = showResult ? 'flex' : 'none';
@@ -516,9 +601,6 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       case 'returnPrep':
         actions.onReturnToPrep?.();
         break;
-      case 'inspect':
-        actions.onToggleInspect?.();
-        break;
       case 'opponent':
         overlay = 'opponent';
         paint();
@@ -526,6 +608,15 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       case 'closeInfo':
         info = null;
         paint();
+        break;
+      case 'preview':
+        actions.onPreviewOffer?.(a.arg ? a.arg : ((ev.target as Element).closest('[data-uid]') as HTMLElement | null)?.dataset.uid ?? '');
+        break;
+      case 'confirmInstall':
+        actions.onConfirmInstall?.(a.arg || ((ev.target as Element).closest('[data-uid]') as HTMLElement | null)?.dataset.uid || '');
+        break;
+      case 'closePreview':
+        actions.onClosePreview?.();
         break;
       case 'info': {
         const el = (ev.target as Element).closest('[data-act="info"]') as HTMLElement | null;
@@ -645,7 +736,35 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     },
     hideTicker(clearPops = true) {
       ticker.style.display = 'none';
+      // The previous round's combo and joule count must never survive into the next workshop.
+      combo.textContent = '';
+      joules.textContent = '';
       if (clearPops) pops.innerHTML = '';
+    },
+    setBattle(status) {
+      if (!status) {
+        put(vs, '');
+        return;
+      }
+      const M = MESSAGES[locale];
+      const pct = (v: number): number => Math.max(0, Math.min(100, Math.round(v * 100)));
+      put(
+        vs,
+        `<div class="pb-vs__side"><span class="pb-vs__name">${esc(M.info.you)} · ${esc(status.playerName)}</span><span class="pb-vs__bar" role="img" aria-label="HP ${pct(status.player)}%"><i style="width:${pct(status.player)}%"></i></span></div>` +
+          `<div class="pb-vs__side pb-vs__side--foe"><span class="pb-vs__name">${esc(status.enemyName)}</span><span class="pb-vs__bar pb-vs__bar--foe" role="img" aria-label="HP ${pct(status.enemy)}%"><i style="width:${pct(status.enemy)}%"></i></span></div>`,
+      );
+    },
+    pushEvent(text) {
+      const el = doc.createElement('div');
+      el.className = 'pb-event';
+      el.textContent = text;
+      events.appendChild(el);
+      while (events.children.length > 3) events.children[0]?.remove();
+      const t = setTimeout(() => {
+        popTimers.delete(t);
+        el.remove();
+      }, 2200);
+      popTimers.add(t);
     },
     isModalOpen: () => codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,

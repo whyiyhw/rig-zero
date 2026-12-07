@@ -86,7 +86,8 @@ export function computeDeckLayout(canvasW: number, canvasH: number): DeckLayout 
   const panelX = (canvasW - panelW) / 2;
   const beltH = height * 0.4;
   const beltY = height - beltH / 2 - height * 0.05;
-  const itemScale = Math.min((0.28 * panelW) / 0.62, (beltH * 0.86) / 0.62, 150);
+  // The pad is a disc `itemScale` px wide: keep three of them from overlapping on a phone.
+  const itemScale = Math.min(0.28 * panelW, (beltH * 0.86) / 0.62, 150);
   const xs: [number, number, number] = [
     panelX + panelW * 0.2,
     panelX + panelW * 0.5,
@@ -393,6 +394,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
   let guidedUid: string | null = null;
   let labelsVisible = true;
   let spotlight = false;
+  let previewUid: string | null = null;
 
   function makeItem(offer: ConveyorOfferView, index: number): DeckItem {
     const group = new THREE.Group();
@@ -490,6 +492,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       guidedUid = b.guidedUid;
       labelsVisible = b.labelsVisible;
       spotlight = b.spotlight;
+      previewUid = b.previewUid ?? null;
       leverLocked = b.leverLocked;
       leverWiggle = b.leverWiggle;
       knobGroup.visible = b.knobVisible;
@@ -600,7 +603,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
         if (it.dragging) continue;
         const g = it.group;
         g.position.x += (it.targetX - g.position.x) * k;
-        const guided = it.offer.uid === guidedUid;
+        const guided = it.offer.uid === guidedUid || it.offer.uid === previewUid;
         const bob = guided ? Math.abs(Math.sin(time * 5)) * L.itemScale * 0.14 : Math.sin(time * 1.6 + g.id) * 1.5;
         g.position.y = L.beltY + bob;
         g.position.z = guided && spotlight ? 60 : 0;

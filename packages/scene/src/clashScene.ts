@@ -394,6 +394,10 @@ export function createClashScene(
   let kickAmt = 0;
   let slotFlash = 0;
   let hoverSlot: SlotId | null = null;
+  let slotPulse: { slot: SlotId; t: number } | null = null;
+  /** 0 until the first hit lands, then eases to 1: the camera closes in on the clash. */
+  let contacted = false;
+  let contactT = 0;
   let hitStop = 0;
   let shakeT = 0;
 
@@ -519,6 +523,8 @@ export function createClashScene(
     stopRun(false);
     clearBattlefield();
     mode = 'clash';
+    contacted = false;
+    contactT = 0;
     gantry.visible = false;
     dimTarget = 0;
     run = { clash, acc: 0, doneFired: false };
@@ -609,6 +615,7 @@ export function createClashScene(
     const point = (x: number, y: number): void => {
       at = toScreen(x, y);
     };
+    if (ev.type === 'hit') contacted = true;
     switch (ev.type) {
       case 'shakeoff': {
         side = ev.car;
@@ -883,6 +890,19 @@ export function createClashScene(
   let drag: Drag = null;
   /** A held press that has not moved becomes an info request (touch has no hover). */
   const LONG_PRESS_MS = 420;
+  /** Drag preview: 76px disc, lifted 70px above the fingertip. */
+  const GHOST_PX = 76;
+  const GHOST_LIFT_PX = 70;
+  function setHover(slot: SlotId | null, uid: string | null, from: SlotId | null): void {
+    if (slot === hoverSlot) return;
+    hoverSlot = slot;
+    if (!callbacks.onDragHover) return;
+    if (!slot) callbacks.onDragHover(null);
+    else {
+      const pt = slotScreenPoints()[slot];
+      callbacks.onDragHover({ slot, x: pt.x, y: pt.y, uid, from });
+    }
+  }
   const clearPress = (d: NonNullable<Drag>): void => {
     if ('press' in d && d.press) {
       window.clearTimeout(d.press);
@@ -995,8 +1015,9 @@ export function createClashScene(
     }
     const ghost = deck.beginDrag(hit.uid, overlay);
     if (!ghost) return;
-    ghost.scale.setScalar(1.22);
-    ghost.position.set(p.x, H - p.y, 160);
+    // A small preview floating above the finger: it must never hide the socket being aimed at.
+    ghost.scale.setScalar(GHOST_PX / Math.max(1, deck.layout.itemScale));
+    ghost.position.set(p.x, H - (p.y - GHOST_LIFT_PX), 160);
     const pd: Drag = { kind: 'part', uid: hit.uid, pointerId: e.pointerId, sx: p.x, sy: p.y, moved: false, ghost, press: 0 };
     pd.press = window.setTimeout(() => fireLongPress(pd), LONG_PRESS_MS);
     drag = pd;
@@ -1019,7 +1040,7 @@ export function createClashScene(
         moveMarker.visible = true;
         moveMarker.position.set(p.x, H - p.y, 150);
         const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
-        hoverSlot = slot && slot !== drag.from && build?.unlockedSlots.includes(slot) ? slot : null;
+        setHover(slot && slot !== drag.from && build?.unlockedSlots.includes(slot) ? slot : null, null, drag.from);
       }
       return;
     }
@@ -1027,9 +1048,9 @@ export function createClashScene(
       drag.moved = true;
       clearPress(drag);
     }
-    drag.ghost.position.set(p.x, H - p.y, 160);
+    drag.ghost.position.set(p.x, H - (p.y - GHOST_LIFT_PX), 160);
     const slot = nearestSlot(p, slotScreenPoints(), SNAP_RADIUS_PX);
-    hoverSlot = slot && build?.unlockedSlots.includes(slot) ? slot : null;
+    setHover(slot && build?.unlockedSlots.includes(slot) ? slot : null, drag.uid, null);
   };
 
   const endDrag = (e: PointerEvent, cancelled: boolean): void => {
@@ -1038,6 +1059,7 @@ export function createClashScene(
     clearPress(d);
     drag = null;
     hoverSlot = null;
+    callbacks.onDragHover?.(null);
     try {
       canvas.releasePointerCapture(e.pointerId);
     } catch {
@@ -1048,7 +1070,7 @@ export function createClashScene(
       moveMarker.visible = false;
       if (cancelled || !build) return;
       if (!d.moved) {
-        if (build.inspectMode) callbacks.onInspect?.({ kind: 'mounted', slot: d.from });
+        callbacks.onInspect?.({ kind: 'mounted', slot: d.from });
         return;
       }
       const drop = resolveMountedDrop(d.from, localPoint(e), slotScreenPoints(), build.unlockedSlots);
@@ -1067,7 +1089,8 @@ export function createClashScene(
     d.ghost.scale.setScalar(1);
     if (cancelled || !build) return;
     if (!d.moved) {
-      if (build.inspectMode && callbacks.onInspect) callbacks.onInspect({ kind: 'offer', uid: d.uid });
+      // First tap previews (the HUD shows the stat card); the host installs on the confirming tap.
+      if (callbacks.onInspect) callbacks.onInspect({ kind: 'offer', uid: d.uid });
       else callbacks.onInstall(d.uid, null);
       return;
     }
@@ -1149,8 +1172,9 @@ export function createClashScene(
     } else {
       const px = player.root.position.x;
       const ex = enemy.root.visible ? enemy.root.position.x : px + 3.2;
-      f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px));
+      f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT);
     }
+    contactT += ((contacted ? 1 : 0) - contactT) * (1 - Math.exp(-dt * 2.5));
     const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * 5);
     camNow.x += (f.x - camNow.x) * k;
     camNow.y += (f.y - camNow.y) * k;
@@ -1166,20 +1190,31 @@ export function createClashScene(
       W / stageHeight(),
     );
 
-    // sockets
+    // sockets: yellow only marks a target the player can act on right now; steel otherwise
     slotFlash = Math.max(0, slotFlash - dt);
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4);
     const open = new Set<SlotId>(build?.unlockedSlots ?? []);
+    const placing = !!drag || (build?.conveyor.length ?? 0) > 0;
+    const guide = build?.guide ?? null;
+    if (slotPulse) {
+      slotPulse.t += dt;
+      if (slotPulse.t > 0.42) slotPulse = null;
+    }
     for (const [slot, s] of sockets) {
-      s.group.visible = mode === 'build';
+      s.group.visible = mode === 'build' && (!guide || (guide === 'slot' && slot === 'back'));
       if (!open.has(slot)) continue;
-      const occupied = player.parts.has(slot);
-      let color = occupied ? 0xff8a2a : PALETTE.calibYellow;
-      let scale = 1 + pulse * 0.06;
+      let color = placing ? PALETTE.calibYellow : 0x7d8794;
+      let scale = 1 + pulse * (guide === 'slot' ? 0.2 : 0.06);
       if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
       if (hoverSlot === slot) {
         color = 0xffffff;
         scale = 1.35;
+      }
+      if (slotPulse && slotPulse.slot === slot) {
+        // ring snaps tight: wide -> 0.82 -> rest
+        const k = slotPulse.t / 0.42;
+        scale = k < 0.5 ? 1.5 - 1.36 * (k / 0.5) : 0.82 + 0.18 * ((k - 0.5) / 0.5);
+        color = 0xffffff;
       }
       s.ringMat.color.setHex(color);
       s.ring.scale.setScalar(scale);
@@ -1388,6 +1423,9 @@ export function createClashScene(
     },
     playClash,
     flashSlots,
+    pulseSlot(slot) {
+      slotPulse = { slot, t: 0 };
+    },
     kick,
     getScreenPoints,
     getConsoleHeight: () => (mode === 'clash' ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
