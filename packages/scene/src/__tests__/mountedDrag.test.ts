@@ -3,7 +3,7 @@ import { SLOT_IDS, type SlotId } from '@core/clashTypes';
 import { createDraft, installOffer, movePart } from '@core/draft';
 import { MESSAGES } from '@core/i18n';
 import type { ScreenPoint } from '@core/contracts';
-import { MOUNT_PICK_RADIUS_PX, SNAP_RADIUS_PX, pickMountedSlot, resolveMountedDrop } from '../stageLayout';
+import { MOUNT_PICK_RADIUS_PX, SLOT_HIT_TOLERANCE_PX, SNAP_RADIUS_PX, insideZone, machineZone, pickMountedSlot, resolveMountedDrop, slotUnderPoint } from '../stageLayout';
 
 // Six sockets laid out 100px apart on a row.
 const slots = Object.fromEntries(SLOT_IDS.map((id, i) => [id, { x: 50 + i * 100, y: 200 }])) as Record<SlotId, ScreenPoint>;
@@ -68,5 +68,25 @@ describe('re-arrange guidance copy', () => {
     expect(MESSAGES.en.hint.repair).toContain('drag an installed part');
     expect(MESSAGES.zh.hint.build).toContain('已装零件');
     expect(MESSAGES.en.hint.build).toContain('installed part');
+  });
+});
+
+describe('drop hit = the drawn ring (+12px), nothing else', () => {
+  const R = 30;
+  it('centre and inside the bottom edge hit; 30px outside the ring does not', () => {
+    expect(slotUnderPoint(at('top'), slots, R)).toBe('top');
+    expect(slotUnderPoint(at('top', 0, R - 3), slots, R)).toBe('top');
+    expect(slotUnderPoint(at('top', 0, R + SLOT_HIT_TOLERANCE_PX - 1), slots, R)).toBe('top');
+    expect(slotUnderPoint(at('top', 0, R + 30), slots, R)).toBeNull();
+  });
+  it('only the sockets that can take the part compete', () => {
+    // between top and core, nearer core: with core refused, top still wins if within its ring
+    const p = at('top', R - 2, 0);
+    expect(slotUnderPoint(p, slots, R, SLOT_HIT_TOLERANCE_PX, ['top'])).toBe('top');
+  });
+  it('a release outside the padded machine box counts as off the machine', () => {
+    const z = machineZone(slots, ['front', 'top'], 40);
+    expect(insideZone(at('front'), z)).toBe(true);
+    expect(insideZone({ x: slots.front.x, y: 200 - 41 }, z)).toBe(false);
   });
 });

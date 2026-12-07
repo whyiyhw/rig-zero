@@ -151,7 +151,18 @@ export interface BuildView {
   readonly previewUid?: string | null;
   /** The one card the round-2 briefing recommends (blue ring on its pad). */
   readonly recommendUid?: string | null;
+  /**
+   * Per conveyor card: what each socket would do with it (`new` / `star` / `replace`, null = cannot
+   * take it). Lights the sockets while that card is dragged or previewed.
+   */
+  readonly offerSlots?: Readonly<Record<string, Readonly<Record<SlotId, SlotDropKind | null>>>>;
+  /** Where the previewed card will go (the socket pulses in its kind colour). */
+  readonly previewSlot?: SlotId | null;
+  /** Sockets holding this round's picks, which may still be taken off (dragged off the machine). */
+  readonly undoSlots?: readonly SlotId[];
 }
+
+export type SlotDropKind = 'new' | 'star' | 'replace';
 
 /** What a long-press (or an inspect-mode tap) landed on. */
 export type InspectTarget = { readonly kind: 'offer'; readonly uid: string } | { readonly kind: 'mounted'; readonly slot: SlotId };
@@ -203,6 +214,12 @@ export interface SceneCallbacks {
   onHoverPart?(target: InspectTarget | null): void;
   /** Optional: the drag snapped to (or left) a socket; null = nothing to tag. `x`/`y` are canvas px of the socket. */
   onDragHover?(hover: { readonly slot: SlotId; readonly x: number; readonly y: number; readonly uid: string | null; readonly from: SlotId | null } | null): void;
+  /** A drag started (card from the belt, or an installed part) or ended (null): the HUD labels the sockets. */
+  onDragState?(drag: { readonly uid: string | null; readonly from: SlotId | null } | null): void;
+  /** This round's pick on `slot` was dragged off the machine: take it back to its belt. */
+  onUninstall?(slot: SlotId): void;
+  /** An earlier round's part was dragged off the machine: it can only be replaced. */
+  onRemoveDenied?(slot: SlotId): void;
   onOverclockChange(next: number): void;
   onUserGesture(): void;
   onAudio(cue: ClashCue, intensity?: number, step?: number): void;
@@ -218,8 +235,12 @@ export interface ClashScreenPoints {
   readonly knob: ScreenPoint | null;
   /** Conveyor items by uid */
   readonly parts: Record<string, ScreenPoint>;
-  /** Player chassis sockets, all six, keyed by slot id */
+  /** Player chassis sockets, all six, keyed by slot id (centre of the drawn ring) */
   readonly slots: Record<SlotId, ScreenPoint>;
+  /** Drawn ring radius in canvas px; a drop counts inside it plus `SLOT_HIT_TOLERANCE_PX`. */
+  readonly slotRadius?: number;
+  /** A dragged card floats this many px above the finger; its centre is what has to enter a ring. */
+  readonly dragLift?: number;
 }
 
 export interface ClashSceneHandle {

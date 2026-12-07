@@ -128,6 +128,7 @@ export function computeFraming(
   reserve = 0,
   lift = 0,
   insets: StageInsets = NO_INSETS,
+  pair: WorldBox | null = null,
 ): Framing {
   // The battle page owns the whole canvas: no deck, no bar.
   const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height) + reserve;
@@ -143,19 +144,43 @@ export function computeFraming(
   }
   // Before first contact the whole span stays in frame; after it `tighten` (0..1) closes in on the clash.
   // Portrait is width-bound (6.8 m between the spawn points), so the margin around the pair is kept tight.
-  // Landscape (phones are turned sideways for the battle) keeps a short margin too: the machines, the
-  // wall and the debris should fill the visible band, not a thin strip of it.
+  // Landscape keeps a short margin too: the machines, the wall and the debris should fill the visible
+  // band, not a thin strip of it.
   const floor = (portrait ? 3.0 : 4.6) * (1 - (portrait ? 0.12 : 0.2) * tighten);
-  const spanW = Math.max(floor, spread + (portrait ? 1.7 : 2.2) - (portrait ? 0 : 0.5) * tighten);
-  // Rail at the bottom of the band, room above for the 2.5 m wall and airborne parts.
-  const spanH = portrait ? 3.2 : 2.9 - 0.5 * tighten;
-  const centreY = (portrait ? 1.7 : 1.15) + lift;
-  const f = fitVisible(width, height, insets, focusX, centreY, spanW, spanH);
-  return { ...f, y: f.lookY + 0.5 };
+  // `pair`: the real bounding box of both machines (or machine + wall). It always fits whole with at
+  // least PAIR_MARGIN of the visible width spare on each side, so no machine is ever cut by an edge.
+  const pairW = pair ? (pair.x1 - pair.x0) / (1 - 2 * PAIR_MARGIN) : 0;
+  const pairH = pair ? (pair.y1 - pair.y0) / (1 - 2 * PAIR_MARGIN) : 0;
+  const spanW = Math.max(floor, pairW, spread + (portrait ? 1.7 : 2.2) - (portrait ? 0 : 0.5) * tighten);
+  if (pair) focusX = (pair.x0 + pair.x1) / 2;
+  // Rail low in the band, room above for the 2.5 m wall and airborne parts. A portrait phone is
+  // width-bound and has height to spare, so the clash sits near the middle of the screen (about where
+  // the machine stood on the prep page) instead of a thin strip at the bottom under empty sky.
+  const spanH = Math.max(pairH, portrait ? 3.2 : 2.9 - 0.5 * tighten);
+  const centreY = (portrait ? 1.0 : 1.15) + lift;
+  let f = fitVisible(width, height, insets, focusX, centreY, spanW, spanH);
+  if (pair) {
+    // The parts nearest the camera (half a machine's depth in front of the rail plane) project wider
+    // than the plane box: widen until those corners keep the margin too.
+    const half = Math.max(focusX - pair.x0, pair.x1 - focusX);
+    let w = spanW;
+    for (let i = 0; i < 3; i++) {
+      const need = (2 * half * (f.z / Math.max(0.5, f.z - MACHINE_HALF_DEPTH))) / (1 - 2 * PAIR_MARGIN);
+      if (need <= w + 1e-6) break;
+      w = need;
+      f = fitVisible(width, height, insets, focusX, centreY, w, spanH);
+    }
+  }
+  // Portrait looks down a little more: the rail floor fills the lower half instead of blank space.
+  return { ...f, y: f.lookY + (portrait ? 1.1 : 0.5) };
 }
 
 /** Smallest share of the visible height the verdict keeps for the knocked-about machine. */
-const SETTLE_MIN_SHARE = 0.27;
+const SETTLE_MIN_SHARE = 0.3;
+/** Share of the visible width kept free on each side of the pair of machines on the battle page. */
+export const PAIR_MARGIN = 0.05;
+/** How far a machine's parts reach toward the camera from the rail plane (m). */
+const MACHINE_HALF_DEPTH = 0.5;
 
 function settleBoxFraming(width: number, height: number, insets: StageInsets, box: WorldBox, carH: number): Framing {
   const bw = Math.max(0.5, box.x1 - box.x0);
@@ -174,7 +199,7 @@ function carShare(f: Framing, height: number, insets: StageInsets, carH: number)
 }
 
 /**
- * True when framing the whole context would shrink the machine below ~27% of the visible height
+ * True when framing the whole context would shrink the machine below ~30% of the visible height
  * (a tall wall, a long way down, a narrow window): the verdict then frames the machine alone.
  */
 export function settleUsesCarOnly(context: WorldBox, car: WorldBox, width = 844, height = 390, insets: StageInsets = NO_INSETS): boolean {
@@ -189,19 +214,29 @@ export function settleUsesCarOnly(context: WorldBox, car: WorldBox, width = 844,
 export function settleFramedBox(context: WorldBox, car: WorldBox, width: number, height: number, insets: StageInsets): WorldBox {
   if (!settleUsesCarOnly(context, car, width, height, insets)) return context;
   const carH = Math.max(0.8, car.y1 - car.y0);
-  let best: WorldBox = car;
-  // grow toward the context (the rail end, the rail below) in small steps while the machine keeps its share
+  const share = (box: WorldBox): number => carShare(settleBoxFraming(width, height, insets, box, carH), height, insets, carH);
+  // A narrow (portrait) window is width-bound: the machine alone may already sit under the floor, and
+  // adding sky or rail above / below then costs nothing. Keep whatever share the machine alone has.
+  const floor = Math.min(SETTLE_MIN_SHARE, share(car) * 0.97);
   const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
-  for (let k = 1; k <= 10; k++) {
-    const t = k / 10;
-    const box: WorldBox = {
-      x0: lerp(car.x0, Math.min(car.x0, context.x0), t),
-      x1: lerp(car.x1, Math.max(car.x1, context.x1), t),
-      y0: lerp(car.y0, Math.min(car.y0, context.y0), t),
-      y1: lerp(car.y1, Math.max(car.y1, context.y1), t),
-    };
-    if (carShare(settleBoxFraming(width, height, insets, box, carH), height, insets, carH) < SETTLE_MIN_SHARE) break;
-    best = box;
+  let best: WorldBox = car;
+  // grow toward the context in small steps while the machine keeps its share: up / down first, then
+  // sideways (the rail end it flew off is the reference that keeps it from floating in blank space;
+  // a width-bound frame may give up a fifth of the machine's size for it)
+  for (const axis of ['y', 'x'] as const) {
+    const from = best;
+    // only a width-bound frame (machine alone already under the floor) trades size for the rail end
+    const alone = share(car);
+    const limit = axis === 'y' || alone >= SETTLE_MIN_SHARE ? floor : alone * 0.8;
+    for (let k = 1; k <= 10; k++) {
+      const t = k / 10;
+      const box: WorldBox =
+        axis === 'y'
+          ? { ...from, y0: lerp(from.y0, Math.min(from.y0, context.y0), t), y1: lerp(from.y1, Math.max(from.y1, context.y1), t) }
+          : { ...from, x0: lerp(from.x0, Math.min(from.x0, context.x0), t), x1: lerp(from.x1, Math.max(from.x1, context.x1), t) };
+      if (share(box) < limit) break;
+      best = box;
+    }
   }
   return best;
 }
@@ -209,7 +244,7 @@ export function settleFramedBox(context: WorldBox, car: WorldBox, width: number,
 /**
  * Verdict framing. `car` is the machine that was knocked about; `context` is what should be seen
  * around it (the rail edge it flew off, what is left of the wall). The frame holds the whole context
- * unless that would shrink the machine below ~27% of the visible height, in which case it holds the
+ * unless that would shrink the machine below ~30% of the visible height, in which case it holds the
  * machine alone. Either way the framed box sits whole, centred, in the visible part of the canvas
  * (between the top bar and the result panel).
  */
@@ -271,6 +306,55 @@ export function nearestSlot(
   }
   return best !== null && bestD <= radius ? best : null;
 }
+
+/** Slack around a drawn socket ring that still counts as "inside the yellow ring". */
+export const SLOT_HIT_TOLERANCE_PX = 12;
+
+/**
+ * Which socket ring is `p` inside? A ring counts when `p` lies within its drawn radius plus the
+ * tolerance; when two overlap, the nearer centre wins. This is the one hit rule for drops, slot taps
+ * and the hover highlight, so what lights up is exactly what a release does.
+ */
+export function slotUnderPoint(
+  p: ScreenPoint,
+  slots: Readonly<Record<SlotId, ScreenPoint>>,
+  ringRadius: number,
+  tolerance = SLOT_HIT_TOLERANCE_PX,
+  among: readonly SlotId[] = SLOT_IDS,
+): SlotId | null {
+  let best: SlotId | null = null;
+  let bestD = Infinity;
+  for (const id of among) {
+    const q = slots[id];
+    const d = Math.hypot(p.x - q.x, p.y - q.y);
+    if (d < bestD) {
+      bestD = d;
+      best = id;
+    }
+  }
+  return best !== null && bestD <= ringRadius + tolerance ? best : null;
+}
+
+/**
+ * The machine's footprint on screen: the box around its open sockets, padded. A part dragged off the
+ * machine and released outside it is being taken off (or, for an earlier round's part, refused).
+ */
+export function machineZone(
+  slots: Readonly<Record<SlotId, ScreenPoint>>,
+  open: readonly SlotId[],
+  pad: number,
+): { l: number; t: number; r: number; b: number } {
+  const pts = (open.length > 0 ? open : SLOT_IDS).map((s) => slots[s]);
+  return {
+    l: Math.min(...pts.map((q) => q.x)) - pad,
+    t: Math.min(...pts.map((q) => q.y)) - pad,
+    r: Math.max(...pts.map((q) => q.x)) + pad,
+    b: Math.max(...pts.map((q) => q.y)) + pad,
+  };
+}
+
+export const insideZone = (p: ScreenPoint, z: { l: number; t: number; r: number; b: number }): boolean =>
+  p.x >= z.l && p.x <= z.r && p.y >= z.t && p.y <= z.b;
 
 /** Pixel radius around an installed part inside which a press grabs it for re-arranging. */
 export const MOUNT_PICK_RADIUS_PX = 30;

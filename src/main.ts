@@ -15,6 +15,10 @@ import {
   decodeVsCode,
   encodeVsCode,
   installOffer,
+  uninstallThisRound,
+  undoableSlots,
+  slotOptions,
+  SLOT_IDS,
   isLegalBuildForRound,
   isRedZone,
   movePart,
@@ -75,7 +79,8 @@ import { createBrawlerHud, type HudViewExtras } from '@ui/brawlerHud';
 import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
 import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
-import { createOrientation, type OrientationController } from '@ui/orientation';
+import { watchFrame } from '@ui/orientation';
+import { readMuted, writeMuted } from '@ui/soundPref';
 
 /** Strictly read-only bridge mounted only under `?test=1` (AGENTS.md hard line 3): no method may mutate state. */
 export interface Rig0TestBridge {
@@ -92,8 +97,6 @@ export interface Rig0TestBridge {
   getGarage(): readonly GarageEntry[];
   getAchievements(): readonly AchievementId[];
   getCodex(): CodexProgress;
-  /** CSS quarter-turn applied to the app (0, 90 or -90): phones show the battle page in landscape. */
-  getTurn(): number;
   /** Verdict framing read-out (canvas px), null before the verdict. */
   getSettleFocus(): ReturnType<NonNullable<ClashSceneHandle['getSettleFocus']>>;
 }
@@ -190,9 +193,27 @@ function bootstrap(): void {
   let draft: DraftState = createDraft(baseSeed(), { vs: vsMachine });
   let uiPhase: Phase = 'build';
   let banner: HudState['banner'] = null;
-  let muted = false;
+  let muted = readMuted();
+  synth.setMuted(muted);
   /** Conveyor card in its first-tap preview (a second tap, or the card's Install button, confirms). */
   let previewUid: string | null = null;
+  /** Where the previewed card goes: the suggested socket, or the one the player tapped. */
+  let previewSlot: SlotId | null = null;
+  /** A card or installed part is being dragged (the HUD labels the sockets). */
+  let dragging: { uid: string | null; from: SlotId | null } | null = null;
+  /** One short prep-page notice (strip), cleared after a moment. */
+  let notice: string | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  const showNotice = (text: string): void => {
+    notice = text;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
+      notice = null;
+      noticeTimer = null;
+      render();
+    }, 2200);
+    render();
+  };
   let slotTag: HudViewExtras['slotTag'] = null;
   /** Who the verdict camera shows (null = the player's machine, '' = the wall) and why. */
   let verdict: HudViewExtras['verdict'] = null;
@@ -321,7 +342,28 @@ function bootstrap(): void {
       guide: guideStep(d),
       previewUid,
       recommendUid: briefingOf(d)?.uid ?? null,
+      offerSlots: Object.fromEntries(belt.map((o) => [o.uid, slotOptions(d, o.part)])),
+      previewSlot: previewUid ? previewSlot : null,
+      undoSlots: uiPhase === 'build' && !launchedThisRound ? undoableSlots(d) : [],
     };
+  };
+
+  /** Socket labels while a card is dragged or previewed (what a drop there would do). */
+  const slotChipsOf = (d: DraftState): HudViewExtras['slotChips'] => {
+    if (uiPhase !== 'build' && uiPhase !== 'repair') return [];
+    const uid = dragging?.uid ?? previewUid;
+    const offer = uid ? d.conveyors[0]?.find((o) => o.uid === uid) : undefined;
+    if (!offer) return [];
+    const pts = scene.getScreenPoints();
+    const r = pts.slotRadius ?? 24;
+    const opts = slotOptions(d, offer.part);
+    const guide = guideStep(d);
+    return SLOT_IDS.flatMap((slot) => {
+      const kind = opts[slot];
+      if (!kind || (guide && slot !== 'back')) return [];
+      const pt = pts.slots[slot];
+      return [{ slot, x: pt.x, y: pt.y, r, kind, target: !dragging && slot === previewSlot, hover: !!dragging && slotTag?.slot === slot }];
+    });
   };
 
   const hintFor = (): string | null => {
@@ -371,8 +413,10 @@ function bootstrap(): void {
       stars: d.build.stars,
       chassis: d.build.chassis,
       belt,
-      preview: previewUid ? previewInstall(d, previewUid) : null,
+      preview: previewUid ? previewInstall(d, previewUid, previewSlot) : null,
       slotTag,
+      slotChips: slotChipsOf(d),
+      notice,
       guide: guideStep(d),
       briefing: briefingOf(d),
       defeatReason: d.phase === 'repair' ? d.defeatReason : null,
@@ -400,14 +444,13 @@ function bootstrap(): void {
     if (!el || getComputedStyle(el).display === 'none') return null;
     const box = el.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) return null;
-    const a = orientation.toLocal(box.left, box.top);
-    const c = orientation.toLocal(box.right, box.bottom);
-    return { l: Math.min(a.x, c.x), t: Math.min(a.y, c.y), r: Math.max(a.x, c.x), b: Math.max(a.y, c.y) };
+    const c = canvas.getBoundingClientRect();
+    return { l: box.left - c.left, t: box.top - c.top, r: box.right - c.left, b: box.bottom - c.top };
   };
   /** Tell the battle camera which part of the canvas the DOM leaves free. */
   const syncBattleInsets = (): void => {
     if (!scene.setBattleInsets) return;
-    const o = orientation.get();
+    const o = { width: canvas.clientWidth || window.innerWidth, height: canvas.clientHeight || window.innerHeight };
     const root = hud.element as HTMLElement;
     let top = 0;
     for (const sel of ['.pb-hud-stack', '.pb-vs']) {
@@ -425,19 +468,11 @@ function bootstrap(): void {
     scene.setBattleInsets({ top, right, bottom, left: 0 });
   };
 
-  const turnHintsShown = new Set<number>();
   let insetTick = 0;
   function render(): void {
     const s = hudState();
     const battle = s.phase === 'clash' || s.phase === 'roundEnd';
-    const changed = orientation.update(battle);
     hud.render(s);
-    const turnNow = orientation.get().turn;
-    if (changed && turnNow !== 0 && !turnHintsShown.has(turnNow)) {
-      // once per direction per visit: a short "turn your phone" cue, never again mid-run
-      turnHintsShown.add(turnNow);
-      hud.flashTurnHint(turnNow === 90 ? 'sideways' : 'upright');
-    }
     if (battle) syncBattleInsets();
   }
 
@@ -598,6 +633,7 @@ function bootstrap(): void {
     if (!pending || pending.token !== clashToken || uiPhase !== 'roundEnd') return false;
     pendingReturn = null;
     previewUid = null;
+    previewSlot = null;
     slotTag = null;
     hud.hideTicker(true);
     hud.setBattle(null);
@@ -622,6 +658,7 @@ function bootstrap(): void {
     liveToken = ++clashToken;
     uiPhase = 'clash';
     previewUid = null;
+    previewSlot = null;
     slotTag = null;
     sawFirstHit = false;
     hud.hideTicker(true);
@@ -659,14 +696,16 @@ function bootstrap(): void {
 
   /** One install path for drag, preview-confirm and button; `viaTap` adds the click-in sound drags already make. */
   const installWithFeedback = (uid: string, slot: SlotId | null, viaTap: boolean): void => {
-    const plan = slot === null ? previewInstall(draft, uid) : null;
-    const landed: SlotId | null = slot ?? plan?.slot ?? null;
-    const next = installOffer(draft, uid, slot);
+    // A confirm of the preview goes exactly where the preview showed; never a hidden auto-pick.
+    const at: SlotId | null = slot ?? (previewUid === uid ? previewSlot : null) ?? previewInstall(draft, uid)?.slot ?? null;
+    const landed: SlotId | null = at;
+    const next = installOffer(draft, uid, at);
     if (!next) {
       scene.flashSlots();
       return;
     }
     previewUid = null;
+    previewSlot = null;
     slotTag = null;
     hud.hidePartInfo();
     apply(next);
@@ -685,18 +724,33 @@ function bootstrap(): void {
       return;
     }
     previewUid = uid;
+    previewSlot = previewInstall(draft, uid)?.slot ?? null;
     hud.hidePartInfo();
     refresh();
+  };
+
+  const mountedUndoable = (slot: SlotId): boolean => uiPhase === 'build' && !launchedThisRound && undoableSlots(draft).includes(slot);
+
+  /** This round's pick comes off the machine and its belt is back on the rollers. */
+  const takeOffPick = (slot?: SlotId): void => {
+    if (uiPhase !== 'build' || launchedThisRound) return;
+    const next = uninstallThisRound(draft, slot);
+    if (!next) return;
+    previewUid = null;
+    previewSlot = null;
+    hud.hidePartInfo();
+    apply(next);
+    showNotice(MESSAGES[localeStore.get()].preview.uninstalled);
   };
 
   // ---- audio unlock: never create an AudioContext before a user gesture -----------
   const unlockAudio = (): void => synth.unlock();
 
-  // ---- orientation: prep page portrait, battle page landscape (phones only) -------
+  // ---- viewport frame: the game is played upright; a phone on its side only changes the HUD layout ----
   const appEl = (canvas.parentElement as HTMLElement | null) ?? document.body;
-  let orientationReady = false;
-  const orientation: OrientationController = createOrientation(appEl, window, () => {
-    if (orientationReady) render();
+  let frameReady = false;
+  watchFrame(appEl, window, () => {
+    if (frameReady) render();
   });
 
   // ---- scene -------------------------------------------------------------------
@@ -724,7 +778,7 @@ function bootstrap(): void {
           if (offer) hud.showPartInfo(offer.part, 1);
         } else {
           const id = draft.build.loadout[target.slot];
-          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1);
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot), slot: target.slot });
         }
       },
       onInspect(target) {
@@ -733,8 +787,26 @@ function bootstrap(): void {
           previewOrConfirm(target.uid);
         } else {
           const id = draft.build.loadout[target.slot];
-          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1);
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot), slot: target.slot });
         }
+      },
+      onDragState(d) {
+        dragging = d;
+        if (d) {
+          hud.hidePartInfo();
+          // a new drag means the last notice ("taken off") has been read
+          notice = null;
+          if (noticeTimer) clearTimeout(noticeTimer);
+          noticeTimer = null;
+        }
+        render();
+      },
+      onUninstall(slot) {
+        takeOffPick(slot);
+      },
+      onRemoveDenied() {
+        if (uiPhase !== 'build' && uiPhase !== 'repair') return;
+        showNotice(MESSAGES[localeStore.get()].preview.onlyReplace);
       },
       onDragHover(h) {
         if (!h) {
@@ -798,7 +870,7 @@ function bootstrap(): void {
         finishClash(result, snapshot.time, liveToken);
       },
     },
-    { locale: localeStore.get(), loader, clientToCanvas: (x, y) => orientation.toLocal(x, y) },
+    { locale: localeStore.get(), loader },
   );
 
   // ---- hud ---------------------------------------------------------------------
@@ -808,6 +880,7 @@ function bootstrap(): void {
     clashToken++;
     pendingReturn = null;
     previewUid = null;
+    previewSlot = null;
     slotTag = null;
     hud.setBattle(null);
     certToken++;
@@ -835,7 +908,6 @@ function bootstrap(): void {
 
   const hud = createBrawlerHud(hudRoot, {
     locale: localeStore.get(),
-    clientToLocal: (x, y) => orientation.toLocal(x, y),
     persistLocale: (l) => localeStore.set(l),
     getCodexProgress: () => codexProgress,
     garage: {
@@ -916,11 +988,21 @@ function bootstrap(): void {
       },
       onClosePreview() {
         previewUid = null;
+        previewSlot = null;
         refresh();
       },
+      onUninstall(slot) {
+        takeOffPick(slot ?? undefined);
+      },
       onToggleMute() {
+        // The tap itself is the user gesture, so unlocking here never breaks the first-gesture rule.
         muted = !muted;
         synth.setMuted(muted);
+        writeMuted(muted);
+        if (!muted) {
+          synth.unlock();
+          synth.play('snap', 0.35);
+        }
         render();
       },
       onRestart: restart,
@@ -991,16 +1073,16 @@ function bootstrap(): void {
       getStatus: stateOf,
       getState: stateOf,
       getScreenPoints: () => {
-        // Canvas px -> real client px (the app may be turned a quarter on a phone).
+        // Canvas px -> client px.
         const p = scene.getScreenPoints();
-        const m = (pt: ScreenPoint): ScreenPoint => orientation.toClient(pt);
+        const box = canvas.getBoundingClientRect();
+        const m = (pt: ScreenPoint): ScreenPoint => ({ x: pt.x + box.left, y: pt.y + box.top });
         const parts: Record<string, ScreenPoint> = {};
         for (const [k, v] of Object.entries(p.parts)) parts[k] = m(v);
         const slots = {} as Record<SlotId, ScreenPoint>;
         for (const [k, v] of Object.entries(p.slots)) slots[k as SlotId] = m(v);
         return { ...p, lever: m(p.lever), knob: p.knob ? m(p.knob) : null, parts, slots };
       },
-      getTurn: () => orientation.get().turn,
       getSettleFocus: () => scene.getSettleFocus?.() ?? null,
       getConsoleHeight: () => scene.getConsoleHeight(),
       isPortrait: () => scene.isPortrait(),
@@ -1013,7 +1095,7 @@ function bootstrap(): void {
     };
   }
 
-  orientationReady = true;
+  frameReady = true;
   void ensureGhost(draft.round);
   refresh();
 }

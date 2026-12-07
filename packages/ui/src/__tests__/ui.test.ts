@@ -469,12 +469,14 @@ describe('brawlerHud', () => {
     click(root, 'lang', 'en');
     expect(byClass(root, 'pb-lang__sheet').className).not.toContain('--open');
   });
-  it('top bar: prep page has language + menu (mute lives in the menu), battle page has language + mute', () => {
+  it('top bar: both pages have language + sound toggle right beside it; only the prep page has the menu', () => {
     const { hud, root } = makeHud();
     hud.render(hudState({ phase: 'build' }));
     let util = byClass(root, 'pb-util-row').innerHTML;
     expect(util).toContain('data-act="menu"');
-    expect(util).not.toContain('pb-mutebtn');
+    expect(util.match(/data-act="mute"/g)).toHaveLength(1);
+    expect(util.indexOf('data-act="langmenu"')).toBeLessThan(util.indexOf('data-act="mute"'));
+    expect(util.indexOf('data-act="mute"')).toBeLessThan(util.indexOf('data-act="menu"'));
     expect(util).toContain('data-act="badges"');
     hud.render(hudState({ phase: 'clash' }));
     util = byClass(root, 'pb-util-row').innerHTML;
@@ -562,11 +564,13 @@ describe('review fixes', () => {
     const { hud, root } = makeHud();
     const label = (): string => byClass(root, 'pb-util-row').innerHTML;
     hud.render(hudState({ muted: false }));
-    expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
+    expect(label()).toContain(`aria-label="${MESSAGES.zh.hud.mute}"`);
+    expect(label()).toContain('🔊');
     hud.render(hudState({ muted: true }));
-    expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.unmute}<`);
+    expect(label()).toContain(`aria-label="${MESSAGES.zh.hud.unmute}"`);
+    expect(label()).toContain('🔇');
     hud.render(hudState({ muted: false }));
-    expect(label()).toContain(`data-act="mute">${MESSAGES.zh.hud.mute}<`);
+    expect(label()).toContain(`aria-label="${MESSAGES.zh.hud.mute}"`);
   });
   it('util row holds the language switch and the menu; the actions live in the menu panel', () => {
     const { hud, root } = makeHud();
@@ -925,8 +929,8 @@ describe('garage in the hud and the codex', () => {
   };
   it('the garage button opens a modal that locks Space (isModalOpen)', () => {
     const { hud } = makeHud2();
-    expect(renderActions('zh', false)).toContain('data-act="garage"');
-    expect(renderActions('en', false)).toContain(MESSAGES.en.garage.button);
+    expect(renderActions('zh')).toContain('data-act="garage"');
+    expect(renderActions('en')).toContain(MESSAGES.en.garage.button);
     expect(hud.isModalOpen()).toBe(false);
     hud.garage.open();
     expect(hud.isModalOpen()).toBe(true);

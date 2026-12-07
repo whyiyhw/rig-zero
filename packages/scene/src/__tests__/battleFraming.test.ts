@@ -110,3 +110,42 @@ describe('verdict framing: the knocked-about machine sits whole in the free area
     }
   });
 });
+
+describe('battle page: both machines whole in frame (>= 4% spare each side)', () => {
+  // A long machine: chassis plus a rocket out the back and a ram out the front (2.8 m), 1.4 m tall,
+  // 0.9 m deep; corners are projected in 3D so perspective cannot sneak a nose past an edge.
+  const box = (cx: number): WorldBox => ({ x0: cx - 1.4, x1: cx + 1.4, y0: 0, y1: 1.4 });
+  const corners = (b: WorldBox): THREE.Vector3[] => {
+    const out: THREE.Vector3[] = [];
+    for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [-0.45, 0.45]) out.push(new THREE.Vector3(x, y, z));
+    return out;
+  };
+  const cases: { name: string; w: number; h: number; insets: StageInsets }[] = [
+    { name: 'portrait 390x844', w: 390, h: 844, insets: { top: 120, right: 0, bottom: 0, left: 0 } },
+    { name: 'portrait 360x740', w: 360, h: 740, insets: { top: 120, right: 0, bottom: 0, left: 0 } },
+    { name: 'desktop 1280x800', w: 1280, h: 800, insets: { top: 100, right: 0, bottom: 0, left: 0 } },
+  ];
+  for (const c of cases) {
+    for (const [label, px, ex, tighten] of [
+      ['at the spawn points', -SPAWN_X, SPAWN_X, 0],
+      ['closing in', -1.6, 1.6, 0.5],
+      ['at contact', -CAR_HALF, CAR_HALF + 0.1, 1],
+    ] as const) {
+      it(`${c.name}, ${label}`, () => {
+        const a = box(px);
+        const b = box(ex);
+        const pair: WorldBox = { x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: 0, y1: 1.4 };
+        const f = computeFraming(c.w, c.h, 'clash', (px + ex) / 2, Math.abs(ex - px), tighten, 0, 0, c.insets, pair);
+        const cam = new THREE.PerspectiveCamera(f.fov, c.w / c.h, 0.1, 200);
+        applyFraming(cam, f, c.w / c.h);
+        for (const v of [...corners(a), ...corners(b)]) {
+          const p = projectToCanvasPx(cam, v, c.w, c.h);
+          expect(p.x).toBeGreaterThanOrEqual(c.w * 0.04);
+          expect(p.x).toBeLessThanOrEqual(c.w * 0.96);
+          expect(p.y).toBeGreaterThanOrEqual(c.insets.top);
+          expect(p.y).toBeLessThanOrEqual(c.h);
+        }
+      });
+    }
+  }
+});

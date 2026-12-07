@@ -26,11 +26,35 @@ export interface InstallPreview {
 
 const r1 = (n: number): number => Math.round(n * 10) / 10;
 
-/** Mirrors `installOffer(state, uid, null)`; null when that call would be rejected. */
-export function previewInstall(state: DraftState, uid: string): InstallPreview | null {
+export type DropKind = 'new' | 'star' | 'replace';
+
+/**
+ * What dropping `part` on each socket would do right now (mirrors `installOffer` with an explicit
+ * slot); null = that socket cannot take it (locked, Lv.3 already, or empty during a repair).
+ */
+export function slotOptions(state: DraftState, part: PartId): Record<SlotId, DropKind | null> {
+  const out = {} as Record<SlotId, DropKind | null>;
+  const repair = state.phase === 'repair';
+  for (const slot of SLOT_IDS) {
+    const old = state.build.loadout[slot];
+    const star = state.build.stars[slot] ?? 1;
+    if (state.phase === 'done' || !state.unlockedSlots.includes(slot)) out[slot] = null;
+    else if (repair) out[slot] = old === undefined ? null : old === part ? 'new' : 'replace';
+    else if (old === part) out[slot] = star < 3 ? 'star' : null;
+    else out[slot] = old ? 'replace' : 'new';
+  }
+  return out;
+}
+
+/**
+ * Mirrors `installOffer(state, uid, slot)`: with `slot` null, where a plain tap would put it; with a
+ * slot, what installing there does. Null when that call would be rejected.
+ */
+export function previewInstall(state: DraftState, uid: string, at: SlotId | null = null): InstallPreview | null {
   if (state.phase === 'done' || state.conveyors.length === 0) return null;
   const offer = state.conveyors[0].find((o) => o.uid === uid);
   if (!offer) return null;
+  if (at !== null) return previewAt(state, uid, offer.part, at);
   const { loadout, stars } = state.build;
   const starAt = (s: SlotId): StarLevel => stars[s] ?? 1;
   const repair = state.phase === 'repair';
@@ -82,6 +106,31 @@ export function previewInstall(state: DraftState, uid: string): InstallPreview |
     hpDelta: Math.round(partMaxHp(part, newStar) - oldHp),
     thrustDelta: Math.round(partThrust(part, newStar) - (old ? partThrust(old, oldStar) : 0)),
     powerDelta: Math.round((partPower(part, newStar) - (old ? partPower(old, oldStar) : 0)) * 100) / 100,
+  };
+}
+
+function previewAt(state: DraftState, uid: string, part: PartId, slot: SlotId): InstallPreview | null {
+  const kind = slotOptions(state, part)[slot];
+  if (!kind) return null;
+  const old = state.build.loadout[slot];
+  const oldStar = old ? (state.build.stars[slot] ?? 1) : 1;
+  const repair = state.phase === 'repair';
+  const toStar: StarLevel = kind === 'star' ? ((oldStar + 1) as StarLevel) : repair && old === part ? oldStar : 1;
+  const oldMass = old ? partMass(old, oldStar) : 0;
+  const oldHp = old ? partMaxHp(old, oldStar) : 0;
+  const shownKind: DropKind = kind === 'star' ? 'star' : old && old !== part ? 'replace' : 'new';
+  return {
+    uid,
+    part,
+    slot,
+    kind: shownKind,
+    replaced: shownKind === 'replace' ? (old ?? null) : null,
+    fromStar: oldStar,
+    toStar,
+    massDelta: r1(partMass(part, toStar) - oldMass),
+    hpDelta: Math.round(partMaxHp(part, toStar) - oldHp),
+    thrustDelta: Math.round(partThrust(part, toStar) - (old ? partThrust(old, oldStar) : 0)),
+    powerDelta: Math.round((partPower(part, toStar) - (old ? partPower(old, oldStar) : 0)) * 100) / 100,
   };
 }
 
