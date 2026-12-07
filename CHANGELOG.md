@@ -57,6 +57,7 @@
 ## 已进 main、未部署
 
 （空）
+- c_x7rnen：rig-zero 的 package.json 版本号对齐 CHANGELOG：0.1.0 → 0.4.1
 
 ## 已上线 v0.2.1 · 2026-12-06（部署提交 adac854）
 
