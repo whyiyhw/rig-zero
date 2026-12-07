@@ -109,3 +109,26 @@ export function rateLimited(kind: string, ip: string, seconds: number, burst = 1
 export function overDailyCap(kind: string, ip: string, day: string, cap: number, secondsLeft: number): Promise<boolean> {
   return bump(new Request(`${CACHE_ORIGIN}/cap/${kind}/${day}/${ip}`), cap, Math.max(60, secondsLeft));
 }
+
+/**
+ * Per-network, per-day set of board identities (client ids) in the edge cache: true when
+ * `clientId` already holds a slot or one was free (and is now taken), false once `cap`
+ * identities hold one. Same approximation as the other counters (per colo, not atomic); kept
+ * out of D1 so nothing derived from an IP, not even a salted hash, is ever stored there.
+ */
+export async function claimIdentity(ip: string, day: string, clientId: string, cap: number, secondsLeft: number): Promise<boolean> {
+  const key = new Request(`${CACHE_ORIGIN}/ids/${day}/${ip}`);
+  try {
+    const hit = await caches.default.match(key);
+    const held = hit ? ((await hit.json()) as string[]) : [];
+    if (held.includes(clientId)) return true;
+    if (held.length >= cap) return false;
+    await caches.default.put(
+      key,
+      new Response(JSON.stringify([...held, clientId]), { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${Math.max(60, Math.ceil(secondsLeft))}` } }),
+    );
+  } catch {
+    // No cache available: never block the request.
+  }
+  return true;
+}

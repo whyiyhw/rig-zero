@@ -27,6 +27,7 @@ const MONEY_GAME_FRAGMENTS: readonly (readonly string[])[] = [
   ['wa', 'ger'],
   ['pay', 'out'],
   ['po', 'ker'],
+  ['lot', 'to'],
 ];
 const MONEY_GAME_CJK: readonly (readonly number[])[] = [
   // Simplified.
@@ -39,6 +40,8 @@ const MONEY_GAME_CJK: readonly (readonly number[])[] = [
   [0x535a, 0x5f69],
   [0x8001, 0x864e, 0x673a],
   [0x62bc, 0x6ce8],
+  [0x5f69, 0x7968],
+  [0x767e, 0x5bb6, 0x4e50],
   // Traditional.
   [0x8ced],
   [0x7c4c, 0x78bc],
@@ -46,13 +49,18 @@ const MONEY_GAME_CJK: readonly (readonly number[])[] = [
   [0x91d1, 0x5e63],
   [0x9214, 0x7968],
   [0x8001, 0x864e, 0x6a5f],
+  [0x767e, 0x5bb6, 0x6a02],
 ];
 const BLOCKED_RE = new RegExp(
   [...BLOCKED_FRAGMENTS, ...MONEY_GAME_FRAGMENTS].map((f) => f.join('')).concat(MONEY_GAME_CJK.map((c) => String.fromCharCode(...c))).join('|'),
   'i',
 );
-/** The short stem only as a whole word (with its -s / -ting forms), so names like ALPHABET stay fine. */
-const MONEY_GAME_WORD_RE = new RegExp(`(^|[^a-z])${['b', 'et'].join('')}(s|ting)?($|[^a-z])`, 'i');
+/**
+ * Short stems only as whole words (with their plural / -ting forms), so ALPHABET, BETTY and
+ * SLOTH stay fine while "slot king" or "b3t" do not.
+ */
+const MONEY_GAME_WORDS = [`${['b', 'et'].join('')}(s|ting)?`, `${['sl', 'ot'].join('')}s?`];
+const MONEY_GAME_WORD_RE = new RegExp(`(^|[^a-z])(${MONEY_GAME_WORDS.join('|')})($|[^a-z])`, 'i');
 
 /** Look-alike digits and symbols read as the letters they imitate. */
 const LOOKALIKES: Readonly<Record<string, string>> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', $: 's', '!': 'i', '|': 'i' };

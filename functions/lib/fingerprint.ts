@@ -1,30 +1,25 @@
 /**
  * Canonical fingerprint of a replay-accepted clash log (daily board de-duplication).
  *
- * Per clash: round, seed, opponent code, and the player's build as chassis + overclock +
- * the sorted multiset of part:star. Slot positions and code version are left out on purpose:
- * re-encoding the same parts into other slots (or as a legacy code) is the cheapest way to
- * make a copied log look new, and it must not work. The client's `won` claim is left out too
- * (the replay decides it).
+ * Per clash: round, seed, and both builds re-encoded with `encodeVsCode(decodeVsCode(code))`,
+ * which only unifies the encoding (code version, case, surrounding whitespace). Slots and the
+ * overclock knob are kept: both change the physics, so two logs with the same fingerprint
+ * always replay to the same score, and a log that scores differently is never a duplicate.
+ * The client's `won` claim is left out (the replay decides it).
  */
 
 import type { ClashLogEntry } from '../../packages/core/src/runReplay';
-import { decodeVsCode } from '../../packages/core/src/codec';
+import { decodeVsCode, encodeVsCode } from '../../packages/core/src/codec';
+import { WALL_TARGET } from '../../packages/core/src/daily';
 
-function canonicalBuild(code: string): string {
+function canonicalCode(code: string): string {
+  if (code.trim().toUpperCase() === WALL_TARGET) return WALL_TARGET;
   const decoded = decodeVsCode(code);
-  if (!decoded) return `raw:${code}`;
-  const { build } = decoded;
-  const kit = Object.entries(build.loadout)
-    .filter(([, part]) => !!part)
-    .map(([slot, part]) => `${part}:${build.stars[slot as keyof typeof build.stars] ?? 1}`)
-    .sort()
-    .join(',');
-  return `${build.chassis}/${build.overclock.toFixed(2)}/${kit}`;
+  return decoded ? encodeVsCode(decoded.build) : `raw:${code.trim().toUpperCase()}`;
 }
 
 export function canonicalLog(log: readonly ClashLogEntry[]): string {
-  return log.map((e) => `${e.round}|${e.seed >>> 0}|${e.target}|${canonicalBuild(e.player)}`).join(';');
+  return log.map((e) => `${e.round}|${e.seed >>> 0}|${canonicalCode(e.target)}|${canonicalCode(e.player)}`).join(';');
 }
 
 /** 128-bit hex prefix of SHA-256 over `canonicalLog`. */

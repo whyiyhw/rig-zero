@@ -26,9 +26,11 @@ CREATE TABLE IF NOT EXISTS runs (
 
 -- Daily board read model: one row per player per day, their best ranked daily run.
 -- Written by POST /api/runs (status end, replay-verified); the board reads only this table.
--- log_fp: SHA-256 of the canonical clash log. The first player to post a given log owns it;
--- later identical logs are stored with dup = 1: they count for "players" and the percentile
--- but never appear in the top list (copied winning logs cannot fill the board).
+-- log_fp: SHA-256 of the clash log with only its encoding unified (slots and knob kept, so
+-- equal fingerprints always mean equal scores). The first player to post a given log owns it.
+-- dup = 1: a later copy of someone's log, or a new identity past its network's daily cap
+-- (functions/api/runs.ts). Such rows count for "players" and the percentile but never appear
+-- in the top list.
 CREATE TABLE IF NOT EXISTS daily_best (
   day          TEXT    NOT NULL,
   client_id    TEXT    NOT NULL,
@@ -42,20 +44,59 @@ CREATE TABLE IF NOT EXISTS daily_best (
   PRIMARY KEY (day, client_id)
 ) WITHOUT ROWID;
 
--- Top list (ORDER BY score DESC, achieved_at ASC LIMIT n) and every COUNT(*) WHERE day = ? AND score >= ?
--- run on this index alone (covering: a WITHOUT ROWID index also carries day, client_id).
+-- Top list (ORDER BY score DESC, achieved_at ASC LIMIT n) and the small-day exact
+-- COUNT(*) WHERE day = ? AND score >= ? run on this index alone (covering: a WITHOUT ROWID
+-- index also carries day, client_id).
 CREATE INDEX IF NOT EXISTS daily_best_rank ON daily_best (day, score DESC, achieved_at);
--- "Who owns this log today?"
+-- "Who owns this log today?" The planner, without ANALYZE statistics, prefers the primary key
+-- prefix (day) over this index, which would read the whole day; FP_OWNER_SQL in
+-- functions/api/runs.ts therefore names it with INDEXED BY. Renaming or dropping this index
+-- makes that query fail loudly instead of silently scanning.
 CREATE INDEX IF NOT EXISTS daily_best_fp ON daily_best (day, log_fp);
 
--- Players per day, kept by trigger so the board never counts the whole day.
+-- Players per day.
 CREATE TABLE IF NOT EXISTS daily_count (
   day      TEXT    PRIMARY KEY,
   players  INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
-CREATE TRIGGER IF NOT EXISTS daily_best_counted AFTER INSERT ON daily_best
+-- Score histogram per day for "you beat X%": bucket = stage * 64 + min(63, J / 1000)
+-- (64 buckets of 1000 J per stage, the last one open-ended; at most 7 * 64 = 448 rows a day).
+-- Must match histBucket() in functions/lib/board.ts. Empty buckets are deleted.
+CREATE TABLE IF NOT EXISTS daily_hist (
+  day     TEXT    NOT NULL,
+  bucket  INTEGER NOT NULL,
+  n       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, bucket)
+) WITHOUT ROWID;
+
+-- daily_count and daily_hist follow every insert, update and delete of daily_best.
+-- No INSERT OR IGNORE in trigger bodies: when the outer statement is an UPSERT, SQLite applies
+-- the outer conflict handling to them and the trigger aborts. INSERT ... WHERE NOT EXISTS instead.
+CREATE TRIGGER IF NOT EXISTS daily_best_ins AFTER INSERT ON daily_best
 BEGIN
-  INSERT OR IGNORE INTO daily_count (day, players) VALUES (NEW.day, 0);
+  INSERT INTO daily_count (day, players) SELECT NEW.day, 0 WHERE NOT EXISTS (SELECT 1 FROM daily_count WHERE day = NEW.day);
   UPDATE daily_count SET players = players + 1 WHERE day = NEW.day;
+  INSERT INTO daily_hist (day, bucket, n) SELECT NEW.day, NEW.score / 10000000 * 64 + MIN(63, (NEW.score % 10000000) / 1000), 0
+    WHERE NOT EXISTS (SELECT 1 FROM daily_hist WHERE day = NEW.day AND bucket = NEW.score / 10000000 * 64 + MIN(63, (NEW.score % 10000000) / 1000));
+  UPDATE daily_hist SET n = n + 1 WHERE day = NEW.day AND bucket = NEW.score / 10000000 * 64 + MIN(63, (NEW.score % 10000000) / 1000);
+END;
+
+CREATE TRIGGER IF NOT EXISTS daily_best_upd AFTER UPDATE OF day, score ON daily_best
+BEGIN
+  UPDATE daily_hist SET n = n - 1 WHERE day = OLD.day AND bucket = OLD.score / 10000000 * 64 + MIN(63, (OLD.score % 10000000) / 1000);
+  DELETE FROM daily_hist WHERE day = OLD.day AND bucket = OLD.score / 10000000 * 64 + MIN(63, (OLD.score % 10000000) / 1000) AND n <= 0;
+  INSERT INTO daily_hist (day, bucket, n) SELECT NEW.day, NEW.score / 10000000 * 64 + MIN(63, (NEW.score % 10000000) / 1000), 0
+    WHERE NOT EXISTS (SELECT 1 FROM daily_hist WHERE day = NEW.day AND bucket = NEW.score / 10000000 * 64 + MIN(63, (NEW.score % 10000000) / 1000));
+  UPDATE daily_hist SET n = n + 1 WHERE day = NEW.day AND bucket = NEW.score / 10000000 * 64 + MIN(63, (NEW.score % 10000000) / 1000);
+  UPDATE daily_count SET players = players - 1 WHERE day = OLD.day AND OLD.day != NEW.day;
+  INSERT INTO daily_count (day, players) SELECT NEW.day, 0 WHERE NOT EXISTS (SELECT 1 FROM daily_count WHERE day = NEW.day);
+  UPDATE daily_count SET players = players + 1 WHERE day = NEW.day AND OLD.day != NEW.day;
+END;
+
+CREATE TRIGGER IF NOT EXISTS daily_best_del AFTER DELETE ON daily_best
+BEGIN
+  UPDATE daily_count SET players = players - 1 WHERE day = OLD.day;
+  UPDATE daily_hist SET n = n - 1 WHERE day = OLD.day AND bucket = OLD.score / 10000000 * 64 + MIN(63, (OLD.score % 10000000) / 1000);
+  DELETE FROM daily_hist WHERE day = OLD.day AND bucket = OLD.score / 10000000 * 64 + MIN(63, (OLD.score % 10000000) / 1000) AND n <= 0;
 END;

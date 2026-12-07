@@ -61,7 +61,7 @@ Jev 每次只答两个 `choice` 问题：从候选里挑对手（`opponent`）�
 
 ### 每日排行榜与匿名流失统计（D1 `DB`，`/api/runs`、`/api/leaderboard`）
 
-D1 库 `rig-zero-stats` 绑定为 `DB`（`wrangler.toml` 的 `[[d1_databases]]`），表结构在 `migrations/`：`runs`（一局一行，漏斗用）、`daily_best`（每人每天最好的一局，榜单只读它）与 `daily_count`（每天人数，触发器维护）。首次上线或改表后执行：
+D1 库 `rig-zero-stats` 绑定为 `DB`（`wrangler.toml` 的 `[[d1_databases]]`），表结构在 `migrations/`：`runs`（一局一行，漏斗用）、`daily_best`（每人每天最好的一局，榜单只读它），以及由触发器维护的 `daily_count`（每天人数）和 `daily_hist`（每天分数直方图：档位 × 每 1000 J 一桶）。首次上线或改表后执行：
 
 ```bash
 wrangler d1 migrations apply rig-zero-stats --remote   # 远端（上线前一次）
@@ -71,8 +71,8 @@ wrangler d1 migrations apply rig-zero-stats --local    # 本地 wrangler pages d
 - `POST /api/runs`：`start` 插入，`leave`（`pagehide`，用 `sendBeacon`）与 `end`（结算）只向前更新进度，`share` 只置分享标记；别人的 `runId` 一律 `403 not_owner`。
 - 计分全部由服务端重放对局记录（`packages/core/src/runReplay.ts`）得出：胜负、档位按重放结果；J 只算赢下的场次；失败次数按 `INTEGRITY_CELLS`（最多 2 次，第 2 次即结束，一局最多 7 场）。与玩家看到的胜负不一致的场次记 1 次 mismatch，并在该场截断；上榜最多容忍 1 次（求解器用到 `Math.sin` / `Math.hypot`，各 JS 引擎实现可差最低位）。
 - 日榜（`mode: 'daily'`）额外校验：对手必须是 `dailyTargetCode(day, round, bounty)`（第 1 轮墙、2–5 轮当天的种子对手或第 3–5 轮的预设悬赏、第 6 轮 Boss，不走幽灵池与 `?vs=`）；每场种子必须是 `dailyClashSeed(day, round, attempt)`；每一轮的车必须能由当天的传送带（`createDraft(dailySeed(day))` 的同一套 `rollConveyor`）选出，含升星、替换、修理重抽的一次替换。昨天的日赛只在 UTC+8 零点后 2 小时内收。
-- 重复日志：同一天别人先交过的同一份对局记录（指纹忽略槽位与胜负声明）照常记录、计入人数与百分位，但不进前 20，回 `ranked:false, reason:'duplicate_log'`。同分按先达成者在前。
-- `GET /api/leaderboard?day=YYYY-MM-DD[&stage=&j=]`：只有今天和昨天（UTC+8），其他日期 400 `bad_day`；前 20 名；带 `stage` + `j` 时附「击败 X%」（没人时不返回）。边缘缓存 45s，昨天的榜过了宽限缓存 1 小时；缓存未命中才查 D1，每个网络每分钟最多 20 次。全部查询走索引，读量估算见 `functions/lib/board.ts`。
+- 重复日志：同一天别人先交过的同一份对局记录（指纹只统一编码，槽位和旋钮都保留，指纹相同必然同分）照常记录、计入人数与百分位，但不进前 20，回 `ranked:false, reason:'duplicate_log'`。每个网络（IPv4 / IPv6 /64）每天最多带来 5 个新的上榜身份，之后的同样处理，回 `reason:'network_cap'`（运营商 NAT 后第 6 位起的诚实玩家只有百分位）。同分按先达成者在前。
+- `GET /api/leaderboard?day=YYYY-MM-DD[&stage=&j=]`：只有今天和昨天（UTC+8），其他日期 400 `bad_day`；前 20 名；带 `stage` + `j` 时附「击败 X%」（没人时不返回；200 人以内精确，以上按直方图估算，误差不超过本桶人数占比）。榜单缓存 45s、整天的直方图缓存 120s，换 `j` 不会再打到 D1；昨天的榜过了宽限缓存 1 小时；缓存未命中才查 D1，每个网络每分钟最多 20 次。全部查询走索引，读量估算见 `functions/lib/board.ts`。
 - 隐私与限流：只存 localStorage 里的随机 UUID，不存 IP、UA 或账号；限流按网络计（IPv4 地址或 IPv6 的 /64，加盐哈希只在边缘缓存里）：每种上报每 2 秒 3 次，每天 start / leave 300 次、end / share 500 次（按机房近似）；客户端的 end / share 遇 429 会在约 2.5s、5s 后重试。
 - 熔断：`wrangler pages secret put STATS_MODE --project-name rig-zero` 写 `off`，两个接口立即回 `disabled`，不用发版。
 - 前端客户端：`packages/ui/src/statsClient.ts`，`?test=1` 下不发请求、不碰存储。日期、种子与日赛对手：`packages/core/src/daily.ts`（UTC+8）。

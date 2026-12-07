@@ -1,9 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FP_OWNER_SQL, onRequestPost, RUN_BURST, RUN_DAILY_CAPS, UNVERIFIED_MISMATCHES, defaultName, parsePayload, type Env } from '../api/runs';
+import { BEST_UPSERT_SQL, FP_OWNER_SQL, NETWORK_IDENTITY_CAP, onRequestPost, RUN_BURST, RUN_DAILY_CAPS, UNVERIFIED_MISMATCHES, defaultName, parsePayload, type Env } from '../api/runs';
 import { GET_D1_BURST, onRequestGet } from '../api/leaderboard';
-import { ABOVE_SQL, BOARD_CACHE_SECONDS, PLAYERS_SQL, TOP_SQL, standingNow } from '../lib/board';
+import {
+  ABOVE_SQL,
+  BOARD_CACHE_SECONDS,
+  EXACT_MAX_PLAYERS,
+  HIST_ABOVE_SQL,
+  HIST_AT_SQL,
+  HIST_SQL,
+  PLAYERS_SQL,
+  SCORES_SQL,
+  TOP_SQL,
+  histBucket,
+  loadStats,
+  standingFromStats,
+  standingNow,
+  type DayStats,
+} from '../lib/board';
 import { networkOf } from '../lib/edge';
-import { canonicalLog } from '../lib/fingerprint';
+import { canonicalLog, logFingerprint } from '../lib/fingerprint';
 import { sanitizeName } from '../lib/names';
 import { replayRun, type ClashLogEntry } from '../../packages/core/src/runReplay';
 import { runScore } from '../../packages/core/src/daily';
@@ -299,15 +314,19 @@ describe('POST /api/runs: abuse limits and validation', () => {
       'ＣＡＳＩＮＯ', 'c.a.s.i.n.o', 'C@SIN0', 'P0K3R', 'b.e.t', 'B3T', 'g-a-m-b-l-e', 'sh1t', 'f_u_c_k',
       // Traditional script and more words.
       word(0x8ced) + '王', word(0x7c4c, 0x78bc), word(0x8001, 0x864e, 0x6a5f), word(0x62bc, 0x6ce8), word(0x8ce0, 0x7387), word(0x91d1, 0x5e63),
+      word(0x5f69, 0x7968), word(0x767e, 0x5bb6, 0x4e50), word(0x767e, 0x5bb6, 0x6a02), 'SLOT', 'slot king', '5L0T', 'LOTTO', 'l0tt0_win',
     ];
     for (const bad of blocked) expect(sanitizeName(bad), bad).toBeNull();
-    for (const fine of ['ALPHABET', 'BETTY', 'Robo_Duck', '鸭子王', '@DUCK_LORD', 'ACE', 'P1']) expect(sanitizeName(fine), fine).toBe(fine);
+    for (const fine of ['ALPHABET', 'BETTY', 'SLOTH', 'SL0TH', 'PILOT', 'LOTUS', 'Robo_Duck', '鸭子王', '@DUCK_LORD', 'ACE', 'P1']) expect(sanitizeName(fine), fine).toBe(fine);
     expect(sanitizeName('ＡＣＥ')).toBe('ACE');
   });
 });
 
-describe('daily board: duplicates, ties, indexes', () => {
-  it('B2: the same log from another client is stored and counted, but stays off the top list', async () => {
+const insBest = () =>
+  d1.sqlite.prepare('INSERT INTO daily_best (day, client_id, name, score, log_fp, dup, run_id, achieved_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)');
+
+describe('daily board: duplicates, network cap, ties, indexes', () => {
+  it('the same log from another client is stored and counted, but stays off the top list', async () => {
     const run = playLoggedRun(14, 'daily', DAY);
     const a = await read(post(report(70, { clashes: run.log, name: 'FIRST' })));
     expect(a.body).toMatchObject({ verified: true, ranked: true, players: 0 });
@@ -322,7 +341,7 @@ describe('daily board: duplicates, ties, indexes', () => {
     expect((await read(post({ ...report(70, { clashes: run.log }), runId: uuid(9070) }))).body).toMatchObject({ ranked: true });
   });
 
-  it('the fingerprint ignores slot positions and the won claim, not seeds or parts', () => {
+  it('B4: the fingerprint keeps slots and the knob; it only unifies the encoding and ignores the won claim', async () => {
     const log = playLoggedRun(15, 'daily', DAY).log;
     const at = log.findIndex((e) => Object.keys(decodeVsCode(e.player)!.build.loadout).length >= 2);
     expect(at).toBeGreaterThanOrEqual(0);
@@ -333,13 +352,131 @@ describe('daily board: duplicates, ties, indexes', () => {
       loadout: { ...b.loadout, [s1]: b.loadout[s2], [s2]: b.loadout[s1] },
       stars: { ...b.stars, [s1]: b.stars[s2] ?? 1, [s2]: b.stars[s1] ?? 1 },
     };
-    const moved = log.map((e, i) => (i === at ? { ...e, player: encodeVsCode(swapped), won: !e.won } : e));
-    expect(canonicalLog(moved)).toBe(canonicalLog(log));
+    const moved = log.map((e, i) => (i === at ? { ...e, player: encodeVsCode(swapped) } : e));
+    expect(await logFingerprint(moved)).not.toBe(await logFingerprint(log));
+    const knob = log.map((e, i) => (i === at ? { ...e, player: encodeVsCode({ ...b, overclock: b.overclock === 1 ? 1.05 : 1 }) } : e));
+    expect(canonicalLog(knob)).not.toBe(canonicalLog(log));
+    // Same log, re-cased, padded, and with the won claims flipped: same fingerprint.
+    const cosmetic = log.map((e) => ({ ...e, player: ` ${e.player.toLowerCase()} `, target: e.target.toLowerCase(), won: !e.won }));
+    expect(await logFingerprint(cosmetic)).toBe(await logFingerprint(log));
     expect(canonicalLog(log.map((e, i) => (i === at ? { ...e, seed: (e.seed + 1) >>> 0 } : e)))).not.toBe(canonicalLog(log));
   });
 
+  it(`B2: each network brings at most ${NETWORK_IDENTITY_CAP} new board identities a day; the rest are counted but off the top list`, async () => {
+    const logs = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36].map((s) => playLoggedRun(s, 'daily', DAY, { overclock: 1 + (s % 8) * 0.05 }).log);
+    const fps = new Set<string>();
+    const distinct: ClashLogEntry[][] = [];
+    for (const l of logs) {
+      const fp = await logFingerprint(l);
+      if (!fps.has(fp)) {
+        fps.add(fp);
+        distinct.push(l);
+      }
+    }
+    expect(distinct.length).toBeGreaterThanOrEqual(NETWORK_IDENTITY_CAP + 2);
+    const answers = [];
+    for (let i = 0; i < NETWORK_IDENTITY_CAP + 2; i++) {
+      vi.setSystemTime(NOW + i * 2000); // fresh burst window each time
+      answers.push((await read(post(report(500 + i, { clashes: distinct[i], name: `ALT${i}` }), IP))).body);
+    }
+    expect(answers.slice(0, NETWORK_IDENTITY_CAP).every((a) => a.ranked === true)).toBe(true);
+    for (const a of answers.slice(NETWORK_IDENTITY_CAP)) expect(a).toMatchObject({ verified: true, ranked: false, reason: 'network_cap' });
+    expect(answers[NETWORK_IDENTITY_CAP + 1].players).toBe(NETWORK_IDENTITY_CAP + 1);
+    // An identity that already holds a slot keeps posting; another network is unaffected.
+    vi.setSystemTime(NOW + 40_000);
+    expect((await read(post({ ...report(500, { clashes: distinct[NETWORK_IDENTITY_CAP + 1] }), runId: uuid(9500) }, IP))).body.reason).toBeUndefined();
+    expect((await read(post(report(600, { clashes: distinct[0] }), '203.0.113.200'))).body.reason).toBe('duplicate_log');
+    const board = (await read(get(`day=${DAY}`))).body;
+    expect(board.total).toBe(NETWORK_IDENTITY_CAP + 3);
+    expect(board.top.map((e: { name: string }) => e.name).sort()).toEqual(Array.from({ length: NETWORK_IDENTITY_CAP }, (_, i) => `ALT${i}`).sort());
+    // Nothing IP-derived in D1.
+    const dump = JSON.stringify(d1.sqlite.prepare('SELECT * FROM daily_best').all()) + JSON.stringify(d1.sqlite.prepare('SELECT * FROM runs').all());
+    expect(dump).not.toContain('203.0.113');
+  });
+
+  it('concurrent first reports of one client: the higher score survives in either order', () => {
+    const up = d1.sqlite.prepare(BEST_UPSERT_SQL.replace(/\?(\d+)/g, '?$1'));
+    up.run(DAY, 'c1', null, 'r-hi', 'UNIT_1', runScore(5, 100), 'fhi', 0, NOW);
+    up.run(DAY, 'c1', null, 'r-lo', 'UNIT_1', runScore(3, 100), 'flo', 0, NOW + 1);
+    up.run(DAY, 'c2', null, 'r-lo', 'UNIT_2', runScore(3, 100), 'flo2', 0, NOW);
+    up.run(DAY, 'c2', null, 'r-hi', 'UNIT_2', runScore(5, 100), 'fhi2', 0, NOW + 1);
+    const rows = d1.sqlite.prepare('SELECT client_id, score FROM daily_best ORDER BY client_id').all();
+    expect(rows).toEqual([
+      { client_id: 'c1', score: runScore(5, 100) },
+      { client_id: 'c2', score: runScore(5, 100) },
+    ]);
+  });
+
+  it('B3: daily_count and daily_hist stay consistent with daily_best through inserts, updates and deletes', () => {
+    let seed = 7;
+    const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32);
+    const days = [DAY, '2026-12-06'];
+    const score = () => runScore(1 + Math.floor(rnd() * 7), Math.floor(rnd() * 70_000));
+    const ins = insBest();
+    for (let i = 0; i < 400; i++) {
+      const op = rnd();
+      const day = days[Math.floor(rnd() * 2)];
+      const cid = `c${Math.floor(rnd() * 120)}`;
+      if (op < 0.5) {
+        try {
+          ins.run(day, cid, 'N', score(), `f${i}`, `r${i}`, i, i);
+        } catch {
+          // Primary key clash: skip.
+        }
+      } else if (op < 0.8) d1.sqlite.prepare('UPDATE daily_best SET score = ? WHERE day = ? AND client_id = ?').run(score(), day, cid);
+      else if (op < 0.9) d1.sqlite.prepare('DELETE FROM daily_best WHERE day = ? AND client_id = ?').run(day, cid);
+      else d1.sqlite.prepare('UPDATE daily_best SET day = ? WHERE day = ? AND client_id = ? AND NOT EXISTS (SELECT 1 FROM daily_best WHERE day = ? AND client_id = ?)').run(days[0] === day ? days[1] : days[0], day, cid, days[0] === day ? days[1] : days[0], cid);
+    }
+    for (const day of days) {
+      const rows = d1.sqlite.prepare('SELECT score FROM daily_best WHERE day = ?').all(day).map((r) => Number(r.score));
+      const want = new Map<number, number>();
+      for (const sc of rows) want.set(histBucket(sc), (want.get(histBucket(sc)) ?? 0) + 1);
+      const got = new Map(d1.sqlite.prepare('SELECT bucket, n FROM daily_hist WHERE day = ?').all(day).map((r) => [Number(r.bucket), Number(r.n)]));
+      expect(got, day).toEqual(want);
+      expect(Number(d1.sqlite.prepare('SELECT players FROM daily_count WHERE day = ?').get(day)?.players ?? 0), day).toBe(rows.length);
+    }
+  });
+
+  it('B3: histogram percentile on a large day: GET and POST agree, close to exact, few rows read', async () => {
+    const ins = insBest();
+    let seed = 11;
+    const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32);
+    const scores: number[] = [];
+    for (let i = 0; i < 6000; i++) {
+      const sc = runScore(1 + Math.floor(rnd() * 7), Math.floor(rnd() * 40_000));
+      scores.push(sc);
+      ins.run(DAY, `c${i}`, 'N', sc, `f${i}`, `r${i}`, i, i);
+    }
+    const buckets = Number(d1.sqlite.prepare('SELECT COUNT(*) AS n FROM daily_hist WHERE day = ?').get(DAY)!.n);
+    expect(buckets).toBeLessThanOrEqual(448);
+    const stats = (await loadStats(d1.db, DAY, 45)) as DayStats;
+    expect(stats.hist).toBeDefined();
+    for (const k of [10, 1500, 3000, 4500, 5990]) {
+      const me = `c${k}`;
+      const mine = scores[k];
+      const exactBelow = scores.filter((x, i) => i !== k && x < mine).length;
+      const exact = Math.floor((exactBelow * 100) / 5999);
+      const post = await standingNow(d1.db, DAY, mine, me, mine);
+      const fromCache = standingFromStats(stats, mine, mine);
+      expect(post).toEqual(fromCache);
+      expect(post.players).toBe(5999);
+      expect(Math.abs(post.percentile! - exact)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('small days are exact', async () => {
+    const ins = insBest();
+    [runScore(2, 10), runScore(3, 5), runScore(3, 7), runScore(5, 1)].forEach((sc, i) => ins.run(DAY, `s${i}`, 'N', sc, `f${i}`, `r${i}`, i, i));
+    expect(EXACT_MAX_PLAYERS).toBeGreaterThanOrEqual(4);
+    // s2 (3/7) among the other three: two below.
+    expect(await standingNow(d1.db, DAY, runScore(3, 7), 's2', runScore(3, 7))).toEqual({ players: 3, percentile: 66 });
+    const stats = (await loadStats(d1.db, DAY, 45)) as DayStats;
+    expect(stats.scores).toHaveLength(4);
+    expect(standingFromStats(stats, runScore(3, 7), null)).toEqual({ players: 4, percentile: 50 });
+  });
+
   it('equal scores: whoever got there first ranks first', async () => {
-    const ins = d1.sqlite.prepare('INSERT INTO daily_best (day, client_id, name, score, log_fp, dup, run_id, achieved_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)');
+    const ins = insBest();
     ins.run(DAY, 'c-late', 'LATE', runScore(5, 4000), 'f1', 'r1', NOW + 50, NOW + 50);
     ins.run(DAY, 'c-early', 'EARLY', runScore(5, 4000), 'f2', 'r2', NOW + 10, NOW + 10);
     ins.run(DAY, 'c-top', 'TOP', runScore(6, 10), 'f3', 'r3', NOW + 99, NOW + 99);
@@ -353,23 +490,16 @@ describe('daily board: duplicates, ties, indexes', () => {
       [ABOVE_SQL, [DAY, 5, 'x']],
       [PLAYERS_SQL, [DAY]],
       [FP_OWNER_SQL, [DAY, 'fp', 'x']],
+      [HIST_SQL, [DAY]],
+      [HIST_ABOVE_SQL, [DAY, 5]],
+      [HIST_AT_SQL, [DAY, 5]],
+      [SCORES_SQL, [DAY, 201]],
     ];
     for (const [sql, args] of plans) {
       const detail = d1.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql.replace(/\?\d+/g, '?')}`).all(...args).map((r) => String(r.detail)).join(' | ');
       expect(detail, sql).toMatch(/SEARCH/);
       expect(detail, sql).not.toMatch(/SCAN|TEMP B-TREE/);
     }
-    const above = d1.sqlite.prepare(`EXPLAIN QUERY PLAN ${ABOVE_SQL.replace(/\?\d+/g, '?')}`).all(DAY, 5, 'x').map((r) => String(r.detail)).join(' ');
-    expect(above).toContain('COVERING INDEX daily_best_rank');
-  });
-
-  it('standing is exact on a large day without reading the whole day', async () => {
-    const ins = d1.sqlite.prepare('INSERT INTO daily_best (day, client_id, name, score, log_fp, dup, run_id, achieved_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)');
-    for (let i = 0; i < 6000; i++) ins.run(DAY, `c${i}`, 'N', runScore(1 + (i % 7), i), `f${i}`, `r${i}`, i, i);
-    // 6000 others + me.
-    ins.run(DAY, 'me', 'ME', runScore(7, 5990), 'fme', 'rme', 1, 1);
-    const above = d1.sqlite.prepare('SELECT COUNT(*) AS n FROM daily_best WHERE day = ? AND score >= ? AND client_id != ?').get(DAY, runScore(7, 5990), 'me')!.n as number;
-    expect(await standingNow(d1.db, DAY, runScore(7, 5990), 'me', true)).toEqual({ players: 6000, percentile: Math.floor(((6000 - above) * 100) / 6000) });
   });
 });
 
@@ -431,22 +561,25 @@ describe('GET /api/leaderboard', () => {
     expect([...cache.entries()].find(([k]) => k.endsWith(`/board/${DAY}`))![1].headers.get('cache-control')).toBe(`public, max-age=${BOARD_CACHE_SECONDS}`);
   });
 
-  it('B3: cache hits are free; each network gets a small D1 budget for misses', async () => {
+  it('B3: cycling j costs no D1 at all: board and standings are one cache entry each', async () => {
     await seedBoard();
     const before = d1.prepared.length;
     for (let i = 0; i < 50; i++) await get(`day=${DAY}`, '198.18.0.1');
-    expect(d1.prepared.length - before).toBe(2); // top + players, once
-    // A scraper cycling j: every new score is a miss.
-    let limited = 0;
-    for (let j = 0; j < GET_D1_BURST + 10; j++) {
-      const r = await read(get(`day=${DAY}&stage=3&j=${j}`, '198.18.0.2'));
-      if (r.status === 429) limited++;
-      else expect(r.status).toBe(200);
+    for (let j = 0; j < 200; j++) expect((await read(get(`day=${DAY}&stage=${1 + (j % 7)}&j=${j * 37}`, '198.18.0.2'))).status).toBe(200);
+    // board: top + players; standings: players + scores. Once each.
+    expect(d1.prepared.length - before).toBe(4);
+  });
+
+  it('B3: when the cache keeps missing, each network gets a small D1 budget', async () => {
+    await seedBoard();
+    const gateHits: number[] = [];
+    for (let i = 0; i < GET_D1_BURST + 5; i++) {
+      // Force a miss every time, keeping only the rate-limit counters.
+      for (const k of [...cache.keys()]) if (!k.includes('/rl/')) cache.delete(k);
+      gateHits.push((await read(get(`day=${DAY}`, '198.18.0.10'))).status);
     }
-    expect(limited).toBe(10);
-    // Another network behind its own NAT is unaffected, and the cached board still serves the scraper.
-    expect((await read(get(`day=${DAY}&stage=3&j=1`, '198.18.0.3'))).status).toBe(200);
-    expect((await read(get(`day=${DAY}`, '198.18.0.2'))).status).toBe(200);
+    expect(gateHits.filter((s) => s === 429).length).toBe(5);
+    expect((await read(get(`day=${DAY}`, '198.18.0.11'))).status).toBe(200);
   });
 
   it('defaults to today, and is silent without a database', async () => {

@@ -8,14 +8,14 @@
  * `stage` + `j` are given, the share of players strictly below that result (omitted while
  * nobody has played).
  *
- * Edge cache first (45 s; 1 h for yesterday once frozen). Only a cache miss touches D1, and
- * each network gets `GET_D1_BURST` misses per `GET_D1_WINDOW_SECONDS`: players behind one
- * carrier NAT share the cached board for free, a scraper cycling `j` gets 429. Read budget:
- * see `functions/lib/board.ts`.
+ * Edge cache first: the board (top + players, 45 s) and the day's standings object
+ * (histogram or small-day score list, 120 s) are one cache entry each, whatever `j` is asked;
+ * 1 h for yesterday once frozen. Only a cache miss touches D1, and each network gets
+ * `GET_D1_BURST` misses per `GET_D1_WINDOW_SECONDS`. Read budget: `functions/lib/board.ts`.
  */
 
 import { STAGE_CLEARED, dateKeyUtc8, previousDateKey, runScore } from '../../packages/core/src/daily';
-import { LIMITED, boardMaxAge, loadBoard, standingOnBoard } from '../lib/board';
+import { LIMITED, STATS_CACHE_SECONDS, boardMaxAge, loadBoard, loadStats, standingFromStats } from '../lib/board';
 import { ipKey, json, rateLimited } from '../lib/edge';
 
 export interface Env {
@@ -61,8 +61,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     if (board === LIMITED) return json({ error: 'rate_limited' }, 429);
     const body: Record<string, unknown> = { source: 'd1', day, total: board.total, top: board.top };
     if (mine !== null) {
-      const standing = await standingOnBoard(db, board, mine, maxAge, gate);
-      if (standing === LIMITED) return json({ error: 'rate_limited' }, 429);
+      const stats = await loadStats(db, day, boardMaxAge(day, now, STATS_CACHE_SECONDS), gate);
+      if (stats === LIMITED) return json({ error: 'rate_limited' }, 429);
+      const standing = standingFromStats(stats, mine, null);
       if (standing.percentile !== undefined) body.percentile = standing.percentile;
     }
     return json(body, 200, `public, max-age=${Math.min(maxAge, 60)}`);
