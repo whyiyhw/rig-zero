@@ -7,6 +7,7 @@ import {
   BOUNTY_GHOSTS,
   REGULAR_GHOSTS,
   chooseBounty,
+  chooseChassis,
   createDraft,
   installOffer,
   resolveClash,
@@ -20,7 +21,8 @@ import {
   OVERLOAD_MAX,
   OVERLOAD_RULES,
   clampOverload,
-  overloadAllowsReshuffle,
+  OVERLOAD_LOCKED_SLOT,
+  overloadOpenSlots,
   overloadKeepsPick,
   overloadRuleOf,
   overloadRules,
@@ -101,7 +103,7 @@ describe('overload ladder', () => {
     }
   });
 
-  it('is applied by the draft itself: round targets, the bounty, the repair bench and round 5', () => {
+  it('is applied by the draft itself: round targets, the bounty, the shut socket and round 5', () => {
     const plain = createDraft(7);
     const hot = createDraft(7, { overload: 5 });
     expect(hot.overload).toBe(5);
@@ -126,13 +128,23 @@ describe('overload ladder', () => {
     const ab = chooseBounty(a, 'bounty')!;
     const bb = chooseBounty(b, 'bounty')!;
     expect(ocOf(bb.target)).toBeCloseTo(snapOverclock(ocOf(ab.target) + 2 * OVERLOAD_FOE_OC), 9);
-    // a defeat: the plain bench may re-roll, level 3+ may not
-    const ar = resolveClash(pickAll(a), lose, 3);
+    // level 3+: the top socket stays shut from the first round, through the refit and every later round
+    expect(OVERLOAD_LOCKED_SLOT).toBe('top');
+    expect(plain.unlockedSlots).toContain('top');
+    expect(createDraft(7, { overload: 2 }).unlockedSlots).toContain('top');
+    expect(hot.unlockedSlots).not.toContain('top');
+    expect(createDraft(7, { overload: 3 }).unlockedSlots).toEqual(['front', 'core', 'back']);
+    expect(b.unlockedSlots).not.toContain('top');
+    expect(chooseChassis(b, 'crawler')?.unlockedSlots).not.toContain('top');
+    expect(Object.keys(b.build.loadout)).not.toContain('top');
+    expect(overloadOpenSlots(['front', 'top', 'core'], 2)).toEqual(['front', 'top', 'core']);
+    expect(overloadOpenSlots(['front', 'top', 'core'], 3)).toEqual(['front', 'core']);
+    // a drag onto the shut socket is refused
+    const r3 = pickAll(createDraft(9, { overload: 3 }));
+    expect(installOffer({ ...r3, conveyors: [rollConveyor(2, 9, 'regular')] }, rollConveyor(2, 9, 'regular')[0].uid, 'top')).toBeNull();
+    // the repair bench keeps its re-roll at every level
     const br = resolveClash(pickAll(b), lose, 3);
-    expect(ar.reshufflesLeft).toBe(1);
-    expect(br.reshufflesLeft).toBe(0);
-    expect(overloadAllowsReshuffle(2)).toBe(true);
-    expect(overloadAllowsReshuffle(3)).toBe(false);
+    expect(br.reshufflesLeft).toBe(1);
     // round 5 hands out no part at level 5 only
     expect(overloadKeepsPick(5, 4)).toBe(true);
     expect(overloadKeepsPick(5, 5)).toBe(false);
@@ -242,13 +254,31 @@ describe('the daily challenge ignores overload and unlocks', () => {
     expect(daily.extraParts).toEqual([]);
   });
 
-  it('a daily played by a fully unlocked player still verifies on the server', () => {
+  it('a daily played by a fully unlocked player (the entry\'s own options) still verifies on the server', () => {
+    // Exactly what the entry does for a daily: draftOptionsFor('daily', <full progress>, <top level>).
+    const options = draftOptionsFor('daily', rich, OVERLOAD_MAX);
     for (const seed of [1, 2, 3, 4, 5]) {
-      const r = playLoggedRun(seed, 'daily', '2026-12-07', { repairSwap: true, overclock: 1.3, draft: draftOptionsFor('free', rich, 5) });
+      const r = playLoggedRun(seed, 'daily', '2026-12-07', { repairSwap: true, overclock: 1.3, draft: options });
+      expect(r.final.overload).toBe(0);
+      expect(r.final.extraParts).toEqual([]);
       const replay = replayRun(r.log, 'daily', '2026-12-07');
       expect(replay.ok, `seed ${seed}`).toBe(true);
       if (replay.ok) expect(replay.mismatches).toBe(0);
     }
+  });
+
+  it('control: a daily drafted with the free-play options (level + unlocks) is rejected by the replay', () => {
+    // Proves the check above is not vacuous: had the daily kept the unlocks or the shut socket, the
+    // server would refuse the log.
+    const leaky = draftOptionsFor('free', rich, OVERLOAD_MAX);
+    let rejected = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const r = playLoggedRun(seed, 'daily', '2026-12-07', { repairSwap: true, overclock: 1.3, draft: leaky });
+      expect(r.final.overload).toBe(OVERLOAD_MAX);
+      const replay = replayRun(r.log, 'daily', '2026-12-07');
+      if (!replay.ok) rejected++;
+    }
+    expect(rejected).toBeGreaterThan(0);
   });
 
   it('an overloaded free run with unlocked parts replays with no mismatch', () => {

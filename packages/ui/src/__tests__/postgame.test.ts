@@ -34,7 +34,7 @@ describe('after-the-run block on the certificate', () => {
   it('first clear: unlock lines, the next level on the main button, the level chips and today\'s challenge', () => {
     const pg: PostgameView = { ...base, unlocked: 1, pick: 1, newOverload: 1, newParts: ['bumper_pad'] };
     const html = renderCertificateHtml(cert(pg));
-    expect(html).toContain('解锁 过载 1！');
+    expect(html).toContain('解锁过载 1！');
     expect(html).toContain('新零件解锁：碰碰车保险杠');
     expect(html).toContain('data-act="again" data-arg="1">再来一局·过载 1<');
     expect(html).toContain('data-act="olpick" data-arg="0"');
@@ -47,11 +47,20 @@ describe('after-the-run block on the certificate', () => {
     expect(html.indexOf('data-role="postgame"')).toBeLessThan(html.indexOf('pb-cert__photo'));
   });
 
-  it('plain player after a scrap: just "play again" and the daily, no chips', () => {
+  it('first run fell short (nothing unlocked yet): "play again" and today\'s challenge are both main buttons', () => {
     const html = renderPostgame(base, 'zh');
-    expect(html).toContain('data-act="again" data-arg="0">再来一局<');
+    expect(html).toContain('class="pb-btn pb-btn--primary" type="button" data-act="again" data-arg="0">再来一局<');
+    expect(html).toContain('class="pb-btn pb-btn--primary pb-btn--daily" type="button" data-act="daily">今日挑战<');
     expect(html).not.toContain('olpick');
     expect(html).not.toContain('pb-pg__unlock');
+    // once a level is open, the level button leads and the daily steps back
+    expect(renderPostgame({ ...base, unlocked: 1, pick: 1 }, 'zh')).toContain('class="pb-btn" type="button" data-act="daily"');
+  });
+
+  it('level 3 names its shut socket', () => {
+    const html = renderPostgame({ ...base, unlocked: 3, pick: 3 }, 'zh');
+    expect(html).toContain('过载 3：顶舱锁住，少一个槽位');
+    expect(renderPostgame({ ...base, unlocked: 3, pick: 3 }, 'en')).toContain('Top socket stays shut');
   });
 
   it('daily result: first challenger, server J, share and board buttons, back to free play', () => {
@@ -62,6 +71,7 @@ describe('after-the-run block on the certificate', () => {
     };
     const html = renderPostgame(pg, 'zh');
     expect(html).toContain('今日挑战 · 2026-12-07');
+    expect(html).toContain('今天所有人用同一套传送带和对手');
     expect(html).toContain('今天第一位挑战者！');
     expect(html).toContain('过关 3/6');
     expect(html).toContain('4321 J');
@@ -70,6 +80,10 @@ describe('after-the-run block on the certificate', () => {
     expect(html).toContain('回到自由模式');
     const ranked = renderPostgame({ ...pg, daily: { ...pg.daily!, status: 'ranked', percentile: 62 } }, 'en');
     expect(ranked).toContain('Ahead of 62%');
+    // "ahead of 0%" is never shown: a nudge instead
+    const bottom = renderPostgame({ ...pg, daily: { ...pg.daily!, status: 'ranked', percentile: 0 } }, 'zh');
+    expect(bottom).not.toMatch(/超过了今天 0%/);
+    expect(bottom).toContain('成绩已记下，再挑战一次往前冲！');
     // unverified / offline never shows a rank and never an error code
     for (const status of ['offline', 'unverified'] as const) {
       const h = renderPostgame({ ...pg, daily: { ...pg.daily!, status } }, 'zh');
@@ -97,7 +111,14 @@ describe('after-the-run block on the certificate', () => {
     expect(html).toContain('通关');
     expect(html).toContain('第 6 轮');
     expect((html.match(/is-me/g) ?? []).length).toBe(1);
-    expect(html).toContain('我的位置：超过 50% 的挑战者');
+    // on the shown rows: my rank
+    expect(html).toContain('我的位置：第 2 名');
+    // off the rows: my share of the field, or a nudge when that share is 0
+    const offRows = { ...pg.board!, rows: pg.board!.rows.map((r) => ({ ...r, me: false })) };
+    expect(renderPostgame({ ...pg, board: offRows }, 'zh')).toContain('我的位置：超过 50% 的挑战者');
+    const zero = renderPostgame({ ...pg, board: { ...offRows, percentile: 0 } }, 'zh');
+    expect(zero).not.toMatch(/超过 0%/);
+    expect(zero).toContain('再挑战一次往前冲');
     expect(renderPostgame({ ...pg, board: { status: 'offline', total: 0, rows: [] } }, 'zh')).toContain('排行榜暂时打不开');
   });
 
@@ -136,10 +157,15 @@ describe('top bar and menu', () => {
     locale: 'zh',
   } as const;
 
-  it('shows the overload level or the daily badge next to the round', () => {
-    expect(renderTopCard({ ...hud, mode: { kind: 'overload', level: 2 } } as never, 'zh')).toContain('data-level="2">过载 2<');
-    expect(renderTopCard({ ...hud, mode: { kind: 'daily' } } as never, 'zh')).toContain('data-mode="daily">今日<');
-    expect(renderTopCard({ ...hud, mode: { kind: 'overload', level: 0 } } as never, 'zh')).not.toContain('data-mode');
+  it('puts the overload level or the daily on the round badge itself (no extra chip)', () => {
+    const ol = renderTopCard({ ...hud, mode: { kind: 'overload', level: 2 } } as never, 'zh');
+    expect(ol).toMatch(/data-mode="overload" data-level="2"[^>]*>2\/6·过2</);
+    expect((ol.match(/class="pb-badge/g) ?? []).length).toBe(1);
+    expect(renderTopCard({ ...hud, mode: { kind: 'daily' } } as never, 'zh')).toMatch(/data-mode="daily"[^>]*>2\/6·今日</);
+    expect(renderTopCard({ ...hud, mode: { kind: 'daily' } } as never, 'en')).toMatch(/>2\/6·Daily</);
+    const plain = renderTopCard({ ...hud, mode: { kind: 'overload', level: 0 } } as never, 'zh');
+    expect(plain).not.toContain('data-mode');
+    expect(plain).toContain('>2/6<');
   });
 
   it('the menu offers today\'s challenge', () => {
@@ -201,5 +227,21 @@ describe('daily end answer -> what the result card says', () => {
     for (const reason of ['duplicate_log', 'network_cap']) {
       expect(dailyStatusOf({ ok: true, verified: true, ranked: false, reason, stage: 3, j: 900, players: 4, percentile: 50 } as never)).toEqual({ status: 'ranked', j: 900, percentile: 50 });
     }
+  });
+});
+
+describe('codex: locked out-of-run parts say how to unlock them', () => {
+  it('locked cells carry the condition, unlocked ones do not', async () => {
+    const { renderCodexBody } = await import('../codexModal');
+    const html = renderCodexBody('zh', undefined, undefined, ['bumper_pad']);
+    const cell = (id: string): string => html.slice(html.indexOf(`data-part="${id}"`), html.indexOf('</div>', html.indexOf(`data-part="${id}"`)));
+    expect(cell('bumper_pad')).not.toContain('data-locked');
+    expect(cell('jet_skates')).toContain('data-locked="yes"');
+    expect(cell('jet_skates')).toContain('过载 2 通关解锁');
+    expect(cell('party_horn')).toContain('完成一次今日挑战解锁');
+    expect(cell('rocket')).not.toContain('data-locked');
+    expect(renderCodexBody('en', undefined, undefined, [])).toContain('Unlocked by your first clear');
+    // no unlock list given (older callers): no lock state at all
+    expect(renderCodexBody('zh')).not.toContain('data-locked');
   });
 });

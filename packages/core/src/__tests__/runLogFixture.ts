@@ -28,7 +28,7 @@ export interface FixtureOptions {
   readonly repairSwap?: boolean;
   /** Round-3 hull. */
   readonly chassis?: 'standard' | 'feather' | 'crawler';
-  /** Free runs only: overload level and unlocked parts (a daily always starts plain). */
+  /** Draft options of the run (overload level, unlocked parts), for either mode: a daily test passes what the entry would. */
   readonly draft?: DraftOptions;
 }
 
@@ -38,7 +38,7 @@ export interface FixtureOptions {
  */
 export function playLoggedRun(runSeed: number, mode: RunMode, day: string, options: FixtureOptions = {}, maxClashes = 12): FixtureRun {
   const rng = createClashRng((runSeed * 2654435761) | 0);
-  let st = mode === 'daily' ? createDraft(dailySeed(day)) : createDraft(runSeed, options.draft ?? {});
+  let st = createDraft(mode === 'daily' ? dailySeed(day) : runSeed, options.draft ?? {});
   const log: ClashLogEntry[] = [];
   let totalJ = 0;
   let wonJ = 0;

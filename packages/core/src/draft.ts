@@ -32,7 +32,7 @@ import { intelOf } from './synergy';
 import { CLASH_TICK_HZ, SETTLE_TICKS, createClashRng } from './clash';
 import { isLegalBuildForRound } from './codec';
 import { SEED_GHOSTS } from './seedGhosts';
-import { clampOverload, overloadAllowsReshuffle, overloadKeepsPick, overloadTarget } from './overload';
+import { clampOverload, overloadKeepsPick, overloadOpenSlots, overloadTarget } from './overload';
 
 export { SEED_GHOSTS };
 
@@ -382,7 +382,7 @@ export function createDraft(seed: number, options: DraftOptions = {}): DraftStat
     phase: 'build',
     integrity: INTEGRITY_CELLS,
     build: makeBuild({}),
-    unlockedSlots: [...BASE_SLOT_IDS],
+    unlockedSlots: overloadOpenSlots(BASE_SLOT_IDS, options.overload ?? 0),
     roundStatus: Array.from({ length: ROUND_COUNT }, () => 'pending' as RoundStatus),
     conveyors: [],
     bounty: 'regular',
@@ -610,7 +610,7 @@ export function setOverclock(state: DraftState, overclock: number): DraftState |
 export function chooseChassis(state: DraftState, chassis: ChassisId): DraftState | null {
   if (state.phase !== 'build' || state.round !== CHASSIS_ROUND) return null;
   if (!CHASSIS_SPECS[chassis]) return null;
-  const unlockedSlots = unlockedSlotsFor(state.round, chassis, state.bountiesWon);
+  const unlockedSlots = overloadOpenSlots(unlockedSlotsFor(state.round, chassis, state.bountiesWon), state.overload ?? 0);
   for (const slot of SLOT_IDS) {
     if (state.build.loadout[slot] && !unlockedSlots.includes(slot)) return null;
   }
@@ -648,7 +648,7 @@ export function resolveClash(input: DraftState, result: ClashResult, clashSecond
     const wonState: DraftState = { ...state, roundStatus, history, bountiesWon };
     if (round >= ROUND_COUNT) return { ...wonState, phase: 'done', outcome: 'factory', conveyors: [] };
     const next = enterRound(wonState, round + 1, bounty);
-    return { ...next, unlockedSlots: unlockedSlotsFor(next.round, next.build.chassis, bountiesWon) };
+    return { ...next, unlockedSlots: overloadOpenSlots(unlockedSlotsFor(next.round, next.build.chassis, bountiesWon), next.overload ?? 0) };
   }
 
   const integrity = state.integrity - 1;
@@ -664,7 +664,7 @@ export function resolveClash(input: DraftState, result: ClashResult, clashSecond
     phase: 'repair',
     defeatReason: result.reason,
     conveyors: [],
-    reshufflesLeft: overloadAllowsReshuffle(state.overload ?? 0) ? 1 : 0,
+    reshufflesLeft: 1,
     repairSwapsLeft: 1,
   };
 }

@@ -65,6 +65,8 @@ export interface BrawlerHudOptions {
   readonly garage?: GarageBindings;
   /** UNIT CODEX lighting; absent = no logged / unlogged state. */
   readonly getCodexProgress?: () => CodexProgress;
+  /** Out-of-run parts unlocked so far (v0.3): the codex shows the others as locked, with how to unlock. */
+  readonly getUnlockedParts?: () => readonly PartId[];
 }
 
 /** Build details the entry may pass along on `HudState` for the star pills; all optional. */
@@ -107,6 +109,8 @@ export interface HudViewExtras {
   readonly notice?: string | null;
   /** What kind of run this is (v0.3): today's challenge, or a free run at an overload level (0 = plain, no badge). */
   readonly mode?: { readonly kind: 'daily' } | { readonly kind: 'overload'; readonly level: number } | null;
+  /** Bumped by the entry on every new run: per-run HUD memory (the impact "a -> b" delta) starts over. */
+  readonly runId?: number;
 }
 
 export type HudView = 'prep' | 'battle';
@@ -150,16 +154,20 @@ export function renderTopCard(state: HudState, locale: Locale): string {
       ? `<button class="pb-foe" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-foe__name">${esc(shortName(state.opponent))}</span></button>`
       : `<span class="pb-foe pb-foe--static"><span class="pb-foe__name">${esc(state.opponent)}</span></span>`
     : '';
+  // The run's kind rides on the round badge ("2/6" + level or daily tag): no extra chip, so the top bar
+  // never grows and the opponent button keeps its room on a 360px phone.
   const mode = (state as HudState & HudViewExtras).mode;
-  const modeBadge =
+  const round = `${Math.min(Math.max(state.round, 1), ROUND_COUNT)}/${ROUND_COUNT}`;
+  const roundText =
     mode?.kind === 'daily'
-      ? `<span class="pb-badge pb-badge--daily" data-mode="daily">${esc(M.postgame.dailyBadge)}</span>`
+      ? formatMessage(M.postgame.roundDaily, { round })
       : mode?.kind === 'overload' && mode.level > 0
-        ? `<span class="pb-badge pb-badge--mode" data-mode="overload" data-level="${mode.level}">${esc(formatMessage(M.postgame.overloadBadge, { n: mode.level }))}</span>`
-        : '';
+        ? formatMessage(M.postgame.roundOverload, { round, n: mode.level })
+        : round;
+  const modeAttr = mode?.kind === 'daily' ? ' data-mode="daily"' : mode?.kind === 'overload' && mode.level > 0 ? ` data-mode="overload" data-level="${mode.level}"` : '';
+  const modeClass = mode?.kind === 'daily' ? ' pb-badge--daily' : mode?.kind === 'overload' && mode.level > 0 ? ' pb-badge--mode' : '';
   return (
-    `<span class="pb-badge" title="${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}">${Math.min(Math.max(state.round, 1), ROUND_COUNT)}/${ROUND_COUNT}</span>` +
-    modeBadge +
+    `<span class="pb-badge pb-badge--round${modeClass}"${modeAttr} title="${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}">${esc(roundText)}</span>` +
     `<span class="pb-dots" role="list">${dots}</span>` +
     (prep ? `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` : '') +
     (prep ? foe : '') +
@@ -606,6 +614,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   let predDelta: { from: number; to: number } | null = null;
   let lastPred: number | null = null;
   let predTimer: ReturnType<typeof setTimeout> | null = null;
+  let predRun: number | undefined;
 
   const html = new Map<HostElement, string>();
   const put = (el: HostElement, markup: string): void => {
@@ -614,7 +623,12 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     el.innerHTML = markup;
   };
 
-  const codex = createCodexModal(root, { locale, manifest: options.manifest, getProgress: options.getCodexProgress ?? (() => EMPTY_CODEX) });
+  const codex = createCodexModal(root, {
+    locale,
+    manifest: options.manifest,
+    getProgress: options.getCodexProgress ?? (() => EMPTY_CODEX),
+    getUnlockedParts: options.getUnlockedParts,
+  });
   const garage = createGarageModal(root, {
     locale,
     getEntries: () => [],
@@ -696,7 +710,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     chips.style.display = chipMarkup ? 'flex' : 'none';
     chips.style.bottom = `${deckBar + PREP_STRIP_PX + (knob ? PREP_OC_PX : 0)}px`;
 
-    // predicted impact chip + synergy tags
+    // predicted impact chip + synergy tags; a new run never shows the last run's "a -> b"
+    if (xs.runId !== undefined && xs.runId !== predRun) {
+      predRun = xs.runId;
+      lastPred = null;
+      predDelta = null;
+      if (predTimer) clearTimeout(predTimer);
+      predTimer = null;
+    }
     const j = Math.round(xs.predicted ?? 0);
     if (lastPred !== null && j !== lastPred && prep) {
       predDelta = { from: lastPred, to: j };
@@ -727,7 +748,13 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     result.className = `pb-result pb-result--${s.banner?.kind ?? 'clear'}`;
     put(upright, `<span class="pb-upright__icon" aria-hidden="true"></span><span>${esc(M0.info.holdUpright)}</span>`);
     put(topCard, renderTopCard(s, locale));
-    // The opponent button gives way first: if its name would be cut off (any language, any width), it
+    // Never let the top card spill under the language / sound / menu buttons: when its content is
+    // wider than its share of the bar (narrow phone, long round badge), the round dots go first (the
+    // badge already says "2/6").
+    const card = topCard as HTMLElement;
+    card.classList?.remove('pb-card--tight');
+    if (card.scrollWidth > card.clientWidth + 1) card.classList?.add('pb-card--tight');
+    // The opponent button gives way next: if its name would be cut off (any language, any width), it
     // shows the icon only and the full name stays one tap away in the opponent sheet.
     const foe = (topCard as HTMLElement).querySelector?.('.pb-foe') as HTMLElement | null;
     const foeName = foe?.querySelector('.pb-foe__name') as HTMLElement | null;

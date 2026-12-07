@@ -210,6 +210,7 @@ export const BRAWLER_CSS = `
 .pb-foe--icon { padding: 0; justify-content: center; width: 44px; }
 .pb-foe__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pb-badge--ai, .pb-badge--challenge { display: none; }
+.pb-card--tight .pb-dots { display: none; }
 .pb-util-row { position: static; z-index: 121; display: flex; flex-direction: row; align-items: center; gap: 8px; flex: none; }
 .pb-menu { position: relative; }
 .pb-menu__panel { position: absolute; right: 0; top: 50px; width: 168px; flex-direction: column; gap: 8px; padding: 8px; background: #ededeb; border: 3px solid #141416; border-radius: 10px; box-shadow: 4px 4px 0 #141416; z-index: 101; }
@@ -287,6 +288,9 @@ export const BRAWLER_CSS = `
 @container rig (max-width: 380px) { .pb-dots { gap: 2px; } .pb-dot { width: 7px; height: 7px; border-width: 1.5px; } }
 /* after-the-run block of the certificate (postgamePanel.ts) */
 .pb-badge--mode { background: #ff6a13; color: #fff; }
+.pb-btn--primary.pb-btn--daily { background: #0f7a35; color: #fff; }
+.pb-entry--locked { background: #e2e2de; border-style: dashed; }
+.pb-lock { font-size: 12px; font-weight: 900; color: #7a3c00; }
 .pb-badge--daily { background: #0f7a35; color: #fff; }
 .pb-pg { display: flex; flex-direction: column; gap: 8px; }
 .pb-pg__unlock { border: 2.5px solid #141416; border-radius: 8px; background: #ffd000; padding: 8px 10px; font-weight: 900; font-size: 14px; line-height: 1.4; display: flex; flex-direction: column; gap: 2px; }

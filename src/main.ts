@@ -215,6 +215,8 @@ interface RunTrack {
   readonly clashes: ClashLogEntry[];
   /** J of the won clashes (the board's J, before the server replays it). */
   wonJ: number;
+  started: boolean;
+  leaveSent: boolean;
   ended: boolean;
 }
 
@@ -270,9 +272,11 @@ function bootstrap(): void {
   let dailyDay = '';
   let postgame: PostgameView | null = null;
   const clientId = getClientId({ search: q.search });
-  // `?test=1` keeps the stats client silent; `?test=1&stats=1` lets an e2e see (and stub) the requests.
+  // `?test=1` keeps the stats client silent; `?test=1&stats=1` lets a local e2e see (and stub) the
+  // requests, on localhost only: the fixed test client id must never write to the real board.
   // Client id and run index still come from the test-mode path, so real storage is never touched.
-  const statsOn = !q.testMode || new URLSearchParams(q.search).get('stats') === '1';
+  const localHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const statsOn = !q.testMode || (localHost && new URLSearchParams(q.search).get('stats') === '1');
   const statsOpts = { search: statsOn ? '' : q.search };
 
   /** A daily is the plain run of the day for everyone; free play takes the level and the unlocked parts. */
@@ -286,6 +290,8 @@ function bootstrap(): void {
     index: nextRunIndex({ search: q.search }),
     clashes: [],
     wonJ: 0,
+    started: false,
+    leaveSent: false,
     ended: false,
   });
   const reportOf = (t: RunTrack, status: 'start' | 'leave' | 'end' | 'share') => ({
@@ -297,11 +303,24 @@ function bootstrap(): void {
     status,
     clashes: status === 'start' || status === 'share' ? undefined : t.clashes.slice(),
   });
+  /** `start` once per run: a free run at its first launch (a page load alone is not a run), a daily on entry. */
+  const ensureStarted = (t: RunTrack): void => {
+    if (t.started) return;
+    t.started = true;
+    void reportRun(reportOf(t, 'start'), statsOpts);
+  };
+  /** `leave` at most once per run, and only for a run that started and has not ended. */
+  const reportLeave = (t: RunTrack, beacon: boolean): void => {
+    if (!t.started || t.ended || t.leaveSent) return;
+    t.leaveSent = true;
+    void reportRun(reportOf(t, 'leave'), { ...statsOpts, beacon });
+  };
   let run: RunTrack = newRun();
-  void reportRun(reportOf(run, 'start'), statsOpts);
-  // Leaving mid-run: one beacon so the funnel knows how far it got.
-  window.addEventListener('pagehide', () => {
-    if (!run.ended) void reportRun(reportOf(run, 'leave'), { ...statsOpts, beacon: true });
+  // Leaving mid-run (tab hidden, page closed or frozen into the back/forward cache): one beacon so the
+  // funnel knows how far it got. Coming back from the cache does not send it again.
+  window.addEventListener('pagehide', () => reportLeave(run, true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') reportLeave(run, true);
   });
 
   let draft: DraftState = draftFor();
@@ -547,6 +566,7 @@ function bootstrap(): void {
       canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
       verdict: uiPhase === 'roundEnd' ? verdict : null,
       mode: mode === 'daily' ? { kind: 'daily' } : { kind: 'overload', level: d.overload ?? 0 },
+      runId,
       certificate: certificate ? (postgame ? { ...certificate, postgame } : certificate) : archivedCert,
     };
   };
@@ -875,6 +895,7 @@ function bootstrap(): void {
     const d = withGhost(draft);
     draft = d;
     launchedThisRound = true;
+    ensureStarted(run);
     playerShakeoffs = 0;
     codexProgress = recordBuildInCodex(codexProgress, d.build);
     store.saveCodex(codexProgress);
@@ -1107,10 +1128,8 @@ function bootstrap(): void {
   // ---- hud ---------------------------------------------------------------------
   /** New run: same mode and level unless told otherwise. An unfinished run is reported as left. */
   const restart = (next: { mode?: PlayMode; level?: number } = {}): void => {
-    if (!run.ended) {
-      run.ended = true;
-      void reportRun(reportOf(run, 'leave'), statsOpts);
-    }
+    reportLeave(run, false);
+    run.ended = true;
     if (next.mode) mode = next.mode;
     if (next.level !== undefined) level = Math.min(clampOverload(next.level), meta.overload);
     if (mode === 'daily') dailyDay = q.testDay ?? dateKeyUtc8(Date.now());
@@ -1131,7 +1150,7 @@ function bootstrap(): void {
     pendingGhost.clear();
     draft = draftFor();
     run = newRun();
-    void reportRun(reportOf(run, 'start'), statsOpts);
+    if (mode === 'daily') ensureStarted(run);
     archivedCert = null;
     runClashes = [];
     reachedLv3 = false;
@@ -1152,7 +1171,7 @@ function bootstrap(): void {
   /** One line on the prep page naming what this run adds (the daily, or the level's own rule). */
   const announceRun = (): void => {
     const P = MESSAGES[localeStore.get()].postgame;
-    if (mode === 'daily') return showNotice(P.dailyStarted);
+    if (mode === 'daily') return showNotice(P.dailyNote);
     const rule = overloadRuleOf(draft.overload ?? 0);
     if (rule) showNotice(formatMessage(P.ruleLine, { n: draft.overload ?? 0, rule: P.rules[rule] }));
   };
@@ -1161,6 +1180,7 @@ function bootstrap(): void {
     locale: localeStore.get(),
     persistLocale: (l) => localeStore.set(l),
     getCodexProgress: () => codexProgress,
+    getUnlockedParts: () => meta.parts,
     garage: {
       getEntries: () => garage,
       getOwned: () => owned,

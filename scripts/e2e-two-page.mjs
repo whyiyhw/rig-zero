@@ -47,6 +47,44 @@ const check = (name, ok, extra = '') => {
 };
 
 const ONLY = (process.env.E2E_ONLY || '').split(',').filter(Boolean);
+
+/**
+ * Every screenshot state: the pieces of the top bar (badges, dots, shield, opponent, language,
+ * sound, menu) never overlap, and - unless a sheet or modal is open over the page - a tap at the
+ * centre of each button lands on that button (elementFromPoint), not on a neighbour drawn on top.
+ */
+async function topbarCheck(page, name) {
+  const r = await page.evaluate(() => {
+    const bar = document.querySelector('.pb-hud-stack');
+    if (!bar || getComputedStyle(bar).display === 'none') return null;
+    const shown = (el) => {
+      const b = el.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+    };
+    const all = [...bar.querySelectorAll('button, [data-act], .pb-badge, .pb-dots, .pb-shield')].filter((el) => shown(el) && !el.closest('.pb-menu__panel'));
+    const pieces = all.filter((el) => !all.some((o) => o !== el && o.contains(el)));
+    const label = (el) => `${String(el.className).split(' ')[0]}${el.dataset.act ? ':' + el.dataset.act : ''}`;
+    const boxes = pieces.map((el) => ({ el, name: label(el), ...(({ left: l, top: t, right: r, bottom: b }) => ({ l, t, r, b }))(el.getBoundingClientRect()) }));
+    const overlaps = [];
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) overlaps.push(`${a.name}x${b.name} [${Math.round(a.l)}-${Math.round(a.r)} | ${Math.round(b.l)}-${Math.round(b.r)}]`);
+      }
+    const covered = !!document.querySelector('.pb-modal--open, .pb-lang__sheet--open') || [...document.querySelectorAll('.pb-upright')].some((el) => getComputedStyle(el).display !== 'none');
+    const missed = [];
+    if (!covered) {
+      for (const b of boxes) {
+        if (!(b.el.tagName === 'BUTTON' || b.el.dataset.act)) continue;
+        const hit = document.elementFromPoint((b.l + b.r) / 2, (b.t + b.b) / 2);
+        if (!hit || !(hit === b.el || b.el.contains(hit))) missed.push(`${b.name}->${hit ? String(hit.className).split(' ')[0] : 'none'}`);
+      }
+    }
+    return { pieces: boxes.length, overlaps, missed, covered };
+  });
+  check(`${name}: top bar pieces never overlap, every button takes its own tap`, r === null || (r.overlaps.length === 0 && r.missed.length === 0), JSON.stringify(r));
+}
 async function run(label, viewport, touch) {
   if (ONLY.length && !ONLY.includes(label)) return;
   const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -67,7 +105,10 @@ async function run(label, viewport, touch) {
       const r = el.getBoundingClientRect();
       return { x: r.left, y: r.top, width: r.width, height: r.height, top: r.top, bottom: r.bottom, left: r.left, right: r.right };
     }, sel);
-  const shot = (n) => page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  const shot = async (n) => {
+    await topbarCheck(page, `${label} ${n}`);
+    await page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  };
   const waitFor = async (fn, ms = 20000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
@@ -515,6 +556,7 @@ async function runSideways() {
   check(`${label}: still nothing rotated`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
   check(`${label}: battle ends -> result panel`, await waitForFn(async () => (await st()).phase === 'roundEnd', 20000));
   await sleep(1300);
+  await topbarCheck(page, `${label} 03-result-r1`);
   await page.screenshot({ path: `${OUT}/${label}-03-result-r1.png` });
   const f = await page.evaluate(() => window.__RIG0_TEST__.getSettleFocus());
   const res = await page.evaluate(() => { const r = document.querySelector('.pb-result').getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; });
@@ -526,6 +568,7 @@ async function runSideways() {
   await tapSel('[data-act="returnPrep"]');
   await sleep(600);
   check(`${label}: prep page on a sideways phone asks for upright`, await page.evaluate(() => getComputedStyle(document.querySelector('.pb-upright')).display === 'flex'));
+  await topbarCheck(page, `${label} 04-prep-upright-cover`);
   await page.screenshot({ path: `${OUT}/${label}-04-prep-upright-cover.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await sleep(600);
@@ -569,7 +612,10 @@ async function runLoop(label, viewport, viaShareSheet) {
   page.on('pageerror', (e) => errors.push(String(e)));
   const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
   const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
-  const shot = (n) => page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  const shot = async (n) => {
+    await topbarCheck(page, `${tag} ${n}`);
+    await page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  };
   const visible = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; }), sel);
   const tapAt = async (x, y) => {
     await page.touchscreen.tap(x, y);
@@ -621,6 +667,69 @@ async function runLoop(label, viewport, viaShareSheet) {
     return false;
   }
 
+  /** Plays round 1 (and any retry) until round 2's prep page is up. */
+  async function playToRound(round) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 90000) {
+      const s = await st();
+      if (s.round >= round && s.phase === 'build') {
+        await sleep(900);
+        return true;
+      }
+      if (s.certificate) return false;
+      if (s.phase === 'clash') await waitForFn(async () => (await st()).phase !== 'clash', 30000);
+      else if (s.phase === 'roundEnd') {
+        if (await visible('[data-act="returnPrep"]')) await tapSel('[data-act="returnPrep"]');
+        else await sleep(300);
+      } else if (s.phase === 'repair') await tapSel('.pb-bar__go');
+      else if (s.phase === 'build') {
+        await sleep(900);
+        const s2 = await st();
+        if (s2.conveyor.length > 0) {
+          const p = await pts();
+          const card = p.parts[s2.conveyor[0].uid];
+          if (card) await tapAt(card.x, card.y);
+        }
+        await tapSel('.pb-bar__go');
+        await waitForFn(async () => (await st()).phase !== 'build', 4000);
+      } else await sleep(250);
+    }
+    return false;
+  }
+  /** The opponent button keeps its own room next to the language button, and takes its own tap. */
+  async function foeClear(what) {
+    const r = await page.evaluate(() => {
+      const box = (q) => {
+        const el = document.querySelector(q);
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return { l: b.left, t: b.top, r: b.right, b: b.bottom };
+      };
+      const foe = box('.pb-foe');
+      const lang = box('.pb-lang');
+      const hit = foe ? document.elementFromPoint((foe.l + foe.r) / 2, (foe.t + foe.b) / 2) : null;
+      return { foe, lang, hitsFoe: !!hit && !!hit.closest('.pb-foe') };
+    });
+    const apart = !!r.foe && !!r.lang && (r.foe.r <= r.lang.l || r.lang.r <= r.foe.l);
+    check(`${tag}: ${what} R2: opponent button and language button do not touch`, apart, JSON.stringify(r).replace(/(\.\d)\d+/g, '$1'));
+    check(`${tag}: ${what} R2: a tap on the opponent button lands on it`, r.hitsFoe);
+  }
+
+  // ---- 0. a first run that falls short: two main buttons ------------------------------------------
+  await page.goto(`${BASE}/?test=1&seed=3&lang=zh&day=${LOOP_DAY}`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  await playToCertificate(null);
+  let s0 = await st();
+  check(`${tag}: first run (seed 3) falls short`, s0.certificate && s0.outcome === 'scrap', `outcome ${s0.outcome}`);
+  await sleep(500);
+  check(
+    `${tag}: first fall-short: "play again" and today's challenge are both main buttons`,
+    (await page.locator('.pb-pg [data-act="again"].pb-btn--primary').count()) === 1 && (await page.locator('.pb-pg [data-act="daily"].pb-btn--primary').count()) === 1,
+  );
+  check(`${tag}: first fall-short: no level chips yet`, (await page.locator('[data-act="olpick"]').count()) === 0);
+  await shot('pg-00-first-fail');
+
   // ---- 1. free run, stats network cut -----------------------------------------------------------
   let attempted = 0;
   await page.route('**/api/runs', (r) => { attempted++; return r.abort(); });
@@ -636,7 +745,7 @@ async function runLoop(label, viewport, viaShareSheet) {
   check(`${tag}: free run cleared (seed ${LOOP_SEED})`, s.outcome === 'factory', `outcome ${s.outcome}`);
   await sleep(500);
   const unlock = await text('.pb-pg__unlock');
-  check(`${tag}: first clear unlocks overload 1 and a new part, said in one line each`, /解锁 过载 1/.test(unlock) && /新零件解锁：碰碰车保险杠/.test(unlock), unlock.replace(/\n/g, ' | '));
+  check(`${tag}: first clear unlocks overload 1 and a new part, said in one line each`, /解锁过载 1！/.test(unlock) && /新零件解锁：碰碰车保险杠/.test(unlock), unlock.replace(/\n/g, ' | '));
   check(`${tag}: certificate main button is "play again · overload 1"`, (await text('[data-act="again"]')) === '再来一局·过载 1');
   check(`${tag}: unlock saved in the progress`, s.meta.overload === 1 && s.meta.parts.includes('bumper_pad'));
   await shot('pg-01-free-clear');
@@ -649,9 +758,14 @@ async function runLoop(label, viewport, viaShareSheet) {
   await sleep(800);
   s = await st();
   check(`${tag}: "play again · overload 1" starts a level-1 free run`, s.mode === 'free' && s.overload === 1 && !s.certificate && s.round === 1);
-  check(`${tag}: the top bar names the level`, (await text('.pb-badge--mode')) === '过载 1');
+  check(`${tag}: the round badge names the level`, (await text('.pb-badge--round')) === '1/6·过1');
   check(`${tag}: the prep page says what the level adds`, /对手超频 \+0\.15/.test(await text('.pb-strip')));
+  check(`${tag}: a new run shows no impact delta left over from the last one`, (await page.locator('.pb-pred__delta').count()) === 0);
   await shot('pg-02-overload1-prep');
+  check(`${tag}: overload run reaches round 2`, await playToRound(2));
+  check(`${tag}: overload R2 round badge`, (await text('.pb-badge--round')) === '2/6·过1');
+  await foeClear('overload');
+  await shot('pg-02b-overload1-r2-topbar');
 
   // ---- 2. today's challenge from the menu, board answers stubbed -----------------------------------
   await page.unroute('**/api/runs');
@@ -674,8 +788,16 @@ async function runLoop(label, viewport, viaShareSheet) {
   await sleep(800);
   s = await st();
   check(`${tag}: daily run: plain draft of the day, no level even with one unlocked`, s.mode === 'daily' && s.overload === 0 && s.day === LOOP_DAY && s.meta.overload === 1);
-  check(`${tag}: the top bar says today's challenge`, (await text('.pb-badge--daily')) === '今日');
+  check(`${tag}: the round badge says today's challenge`, (await text('.pb-badge--round')) === '1/6·今日');
+  check(`${tag}: the daily opens with "same run for everyone"`, /今天所有人用同一套传送带和对手/.test(await text('.pb-strip')));
   const beltParts = [];
+  check(`${tag}: daily reaches round 2`, await playToRound(2));
+  {
+    const s2 = await st();
+    for (const c of s2.conveyor) beltParts.push(c.part);
+  }
+  await foeClear('daily');
+  await shot('pg-03b-daily-r2-topbar');
   const dailyDone = await playToCertificate(beltParts);
   s = await st();
   check(`${tag}: daily played to the certificate`, dailyDone);

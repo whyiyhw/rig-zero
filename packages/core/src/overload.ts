@@ -4,25 +4,31 @@
  *
  *   1  opponents overclock +0.15
  *   2  the round-6 opponent overclocks another +0.35
- *   3  the repair bench can no longer re-roll the belt
+ *   3  the top socket stays shut all run (one socket fewer)
  *   4  opponents overclock another +0.15
  *   5  round 5 hands out no part
  *
- * Every rule only touches the opponent's overclock or the draft's own belts, so an overloaded
+ * Every rule only touches the opponent's overclock or the draft's own belts and sockets, so an overloaded
  * opponent is still a legal machine for its round (`isLegalBuildForRound` never looks at the
  * overclock past round 1) and a free run's clash log stays replayable on the server.
  *
  * The daily challenge never uses a level (everyone plays the same run).
  */
 
-import type { ClashTarget } from './clashTypes';
+import type { ClashTarget, SlotId } from './clashTypes';
 import { OVERCLOCK_MAX, ROUND_COUNT, snapOverclock } from './parts';
 
 export const OVERLOAD_MAX = 5;
 
 /** Index + 1 = the level that adds the rule. */
-export const OVERLOAD_RULES = ['foeOc', 'finalOc', 'noReshuffle', 'foeOc2', 'noR5Pick'] as const;
+export const OVERLOAD_RULES = ['foeOc', 'finalOc', 'lockSlot', 'foeOc2', 'noR5Pick'] as const;
 export type OverloadRule = (typeof OVERLOAD_RULES)[number];
+/**
+ * The socket `lockSlot` keeps shut for the whole run: the top socket (toys, crowns, welders).
+ * Measured against the other base sockets it is the one a first-time player feels most at level 3
+ * (core barely moves the novice curve, front makes the skilled curve go up).
+ */
+export const OVERLOAD_LOCKED_SLOT: SlotId = 'top';
 
 /** Opponent overclock added by `foeOc` (and again by `foeOc2`). */
 export const OVERLOAD_FOE_OC = 0.15;
@@ -53,6 +59,11 @@ export function overloadHas(level: number, rule: OverloadRule): boolean {
   return OVERLOAD_RULES.indexOf(rule) < clampOverload(level);
 }
 
+/** Sockets the player may use at `level`: `lockSlot` keeps one base socket shut. */
+export function overloadOpenSlots(slots: readonly SlotId[], level: number): SlotId[] {
+  return overloadHas(level, 'lockSlot') ? slots.filter((s) => s !== OVERLOAD_LOCKED_SLOT) : slots.slice();
+}
+
 /** Overclock added to the opponent of `round` at `level`. */
 export function overloadFoeOcBonus(round: number, level: number): number {
   let bonus = 0;
@@ -69,11 +80,6 @@ export function overloadTarget(target: ClashTarget, round: number, level: number
   if (bonus <= 0) return target;
   const overclock = snapOverclock(Math.min(OVERCLOCK_MAX, target.build.overclock + bonus));
   return { ...target, build: { ...target.build, overclock } };
-}
-
-/** False under `noReshuffle`: a defeat opens the repair bench without the belt re-roll. */
-export function overloadAllowsReshuffle(level: number): boolean {
-  return !overloadHas(level, 'noReshuffle');
 }
 
 /** True when `round` hands out its regular pick at `level` (`noR5Pick` skips round 5's). */

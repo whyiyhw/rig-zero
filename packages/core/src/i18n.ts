@@ -334,8 +334,9 @@ export interface ClashMessages {
   };
   /** After-the-run loop (v0.3): overload ladder, unlocked parts, the daily challenge and its board. */
   readonly postgame: {
-    readonly overloadBadge: string;
-    readonly dailyBadge: string;
+    /** The round badge of an overloaded run / a daily: `{round}` is the usual "2/6". */
+    readonly roundOverload: string;
+    readonly roundDaily: string;
     readonly levelLabel: string;
     readonly levelPlain: string;
     readonly again: string;
@@ -350,7 +351,6 @@ export interface ClashMessages {
     readonly daily: string;
     readonly dailyTitle: string;
     readonly dailyNote: string;
-    readonly dailyStarted: string;
     readonly dailyStage: string;
     readonly dailyCleared: string;
     readonly sending: string;
@@ -358,6 +358,7 @@ export interface ClashMessages {
     readonly unverified: string;
     readonly first: string;
     readonly beat: string;
+    readonly keepGoing: string;
     readonly share: string;
     readonly shareCopied: string;
     readonly shareFailed: string;
@@ -369,6 +370,8 @@ export interface ClashMessages {
     readonly boardEmpty: string;
     readonly boardYou: string;
     readonly boardMine: string;
+    readonly boardMineRank: string;
+    readonly lockedTag: string;
     readonly boardTotal: string;
     readonly stageCleared: string;
     readonly stageReached: string;
@@ -888,8 +891,8 @@ const ZH_MESSAGES: ClashMessages = {
       },
     },
     postgame: {
-      overloadBadge: '过载 {n}',
-      dailyBadge: '今日',
+      roundOverload: '{round}·过{n}',
+      roundDaily: '{round}·今日',
       levelLabel: '过载等级',
       levelPlain: '普通',
       again: '再来一局',
@@ -898,12 +901,12 @@ const ZH_MESSAGES: ClashMessages = {
       rulesUpTo: '还叠加了下面每一级的规则',
       rules: {
         foeOc: '对手超频 +0.15',
-        noReshuffle: '维修时不能重抽传送带',
+        lockSlot: '顶舱锁住，少一个槽位',
         finalOc: '第 6 轮对手再超频 +0.35',
         noR5Pick: '第 5 轮不发零件',
         foeOc2: '对手再超频 +0.15',
       },
-      newOverload: '解锁 过载 {n}！',
+      newOverload: '解锁过载 {n}！',
       newPart: '新零件解锁：{part}',
       newPartNote: '下一局起会出现在传送带上（今日挑战除外）',
       unlockHow: {
@@ -914,7 +917,6 @@ const ZH_MESSAGES: ClashMessages = {
       daily: '今日挑战',
       dailyTitle: '今日挑战 · {day}',
       dailyNote: '今天所有人用同一套传送带和对手',
-      dailyStarted: '今日挑战开始：所有人同一局面',
       dailyStage: '过关 {n}/6',
       dailyCleared: '6/6 全部通关',
       sending: '正在上传成绩…',
@@ -922,6 +924,7 @@ const ZH_MESSAGES: ClashMessages = {
       unverified: '这局没有计入排行榜',
       first: '今天第一位挑战者！',
       beat: '超过了今天 {p}% 的挑战者',
+      keepGoing: '成绩已记下，再挑战一次往前冲！',
       share: '分享战报',
       shareCopied: '战报已复制',
       shareFailed: '复制失败，请手动复制',
@@ -933,6 +936,8 @@ const ZH_MESSAGES: ClashMessages = {
       boardEmpty: '今天还没有人上榜',
       boardYou: '我',
       boardMine: '我的位置：超过 {p}% 的挑战者',
+      boardMineRank: '我的位置：第 {n} 名',
+      lockedTag: '未解锁',
       boardTotal: '今天 {n} 人上榜',
       stageCleared: '通关',
       stageReached: '第 {n} 轮',
@@ -1456,8 +1461,8 @@ const EN_MESSAGES: ClashMessages = {
       },
     },
     postgame: {
-      overloadBadge: 'OL {n}',
-      dailyBadge: 'Daily',
+      roundOverload: '{round}·OL{n}',
+      roundDaily: '{round}·Daily',
       levelLabel: 'Overload level',
       levelPlain: 'Plain',
       again: 'Play again',
@@ -1466,7 +1471,7 @@ const EN_MESSAGES: ClashMessages = {
       rulesUpTo: 'Every lower level still applies',
       rules: {
         foeOc: 'Opponents overclock +0.15',
-        noReshuffle: 'No belt re-roll at the repair bench',
+        lockSlot: 'Top socket stays shut (one socket fewer)',
         finalOc: 'Round-6 opponent overclocks another +0.35',
         noR5Pick: 'Round 5 hands out no part',
         foeOc2: 'Opponents overclock another +0.15',
@@ -1482,7 +1487,6 @@ const EN_MESSAGES: ClashMessages = {
       daily: 'Daily challenge',
       dailyTitle: 'Daily challenge · {day}',
       dailyNote: 'Everyone gets the same belts and opponents today',
-      dailyStarted: 'Daily challenge on: same run for everyone',
       dailyStage: 'Rounds {n}/6',
       dailyCleared: 'All 6 rounds cleared',
       sending: 'Sending your result…',
@@ -1490,6 +1494,7 @@ const EN_MESSAGES: ClashMessages = {
       unverified: 'This run did not count for the board',
       first: 'First challenger of the day!',
       beat: 'Ahead of {p}% of today\'s challengers',
+      keepGoing: 'Result saved, try again and climb!',
       share: 'Share result',
       shareCopied: 'Result copied',
       shareFailed: 'Copy failed, copy it by hand',
@@ -1501,6 +1506,8 @@ const EN_MESSAGES: ClashMessages = {
       boardEmpty: 'Nobody on the board yet today',
       boardYou: 'Me',
       boardMine: 'You: ahead of {p}% of challengers',
+      boardMineRank: 'You: #{n}',
+      lockedTag: 'Locked',
       boardTotal: '{n} on the board today',
       stageCleared: 'Cleared',
       stageReached: 'Round {n}',

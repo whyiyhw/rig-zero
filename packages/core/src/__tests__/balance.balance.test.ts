@@ -285,9 +285,11 @@ describe('overload ladder and out-of-run parts (v0.3)', () => {
   // 1,000 runs per level:
   //
   //   level      0     1     2     3     4     5
-  //   factory    0.71  0.63  0.54  0.51  0.44  0.26
+  //   skilled    0.71  0.63  0.54  0.44  0.41  0.28
+  //   first-time 0.45  0.34  0.29  0.20  0.16  0.12   (random taps, knob untouched)
   //
-  // and the first-time player (random taps, knob untouched): 0.45 0.34 0.29 0.29 0.24 0.16.
+  // Level 3 shuts the top socket: the rule a first-time player feels most (it was "no repair
+  // re-roll" before, which only a re-rolling player notices: first-time 0.29 -> 0.29).
   it('every level up is harder for a skilled player, but levels 1-3 stay well within reach', { timeout: 120000 }, () => {
     const factory = [0, 1, 2, 3].map((overload) => sweepNovice('skilled', 1000, 1.4, 1, { overload }).factory);
     for (let l = 1; l <= 3; l++) {
@@ -296,6 +298,12 @@ describe('overload ladder and out-of-run parts (v0.3)', () => {
     }
     expect(factory[1], 'L1').toBeGreaterThanOrEqual(0.5);
     expect(factory[3], 'L3').toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('a first-time player feels every level up to 3, level 3 clearly', { timeout: 120000 }, () => {
+    const factory = [0, 1, 2, 3].map((overload) => sweepNovice('random', 1000, 1, 1, { overload }).factory);
+    for (let l = 1; l <= 3; l++) expect(factory[l], `novice L${l} < L${l - 1}`).toBeLessThan(factory[l - 1]);
+    expect(factory[2] - factory[3], 'novice L2 -> L3').toBeGreaterThanOrEqual(0.05);
   });
 
   it('the top level is a real wall yet not a closed door', { timeout: 60000 }, () => {

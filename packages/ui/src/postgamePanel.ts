@@ -49,9 +49,10 @@ function statusLine(pg: PostgameView, locale: Locale): string {
     d.status === 'first'
       ? P.first
       : d.status === 'ranked'
-        ? d.percentile !== undefined
+        ? // "ahead of 0%" reads as a put-down: below 1% the card cheers instead
+          d.percentile !== undefined && d.percentile > 0
           ? formatMessage(P.beat, { p: d.percentile })
-          : ''
+          : P.keepGoing
         : d.status === 'sending'
           ? P.sending
           : d.status === 'offline'
@@ -69,6 +70,7 @@ export function renderDailyResult(pg: PostgameView, locale: Locale): string {
   return (
     `<div class="pb-pg__daily" data-role="daily-result">` +
     `<div class="pb-pg__dtitle">${esc(formatMessage(P.dailyTitle, { day: d.day }))}</div>` +
+    `<div class="pb-pg__rule">${esc(P.dailyNote)}</div>` +
     `<div class="pb-pg__grid" aria-hidden="true">${esc(d.grid)}</div>` +
     `<div class="pb-pg__score">${esc(stage)} · <span data-j="${d.j}">${d.j} J</span></div>` +
     statusLine(pg, locale) +
@@ -90,7 +92,15 @@ function renderBoard(pg: PostgameView, locale: Locale): string {
     )
     .join('');
   const head = `<div class="pb-section">${esc(P.board)} · ${esc(formatMessage(P.boardTotal, { n: b.total }))}</div>`;
-  const mine = b.percentile !== undefined ? `<div class="pb-pg__status" data-role="board-mine">${esc(formatMessage(P.boardMine, { p: b.percentile }))}</div>` : '';
+  // My place: the rank when I am on the shown rows, the share of the field when it says something,
+  // otherwise a nudge (never "ahead of 0%").
+  const myRow = b.rows.find((r) => r.me);
+  const mineText = myRow
+    ? formatMessage(P.boardMineRank, { n: myRow.rank })
+    : b.percentile !== undefined && b.percentile > 0
+      ? formatMessage(P.boardMine, { p: b.percentile })
+      : P.keepGoing;
+  const mine = `<div class="pb-pg__status" data-role="board-mine">${esc(mineText)}</div>`;
   return `<div class="pb-pg__board" data-role="board" data-status="ready">${head}${rows || `<div class="pb-note">${esc(P.boardEmpty)}</div>`}${mine}</div>`;
 }
 
@@ -122,10 +132,13 @@ export function renderPostgameActions(pg: PostgameView, locale: Locale): string 
       `<button class="pb-btn" type="button" data-act="again" data-arg="${pg.pick}">${esc(P.backFree)}</button></div>`
     );
   }
+  // Before the first level is open (a first run that fell short), today's challenge stands next to
+  // "play again" as a second main button: it is the other thing to do right now.
+  const dailyClass = pg.unlocked === 0 ? 'pb-btn pb-btn--primary pb-btn--daily' : 'pb-btn';
   return (
     renderLevelPicker(pg, locale) +
     `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="again" data-arg="${pg.pick}">${esc(againLabel)}</button>` +
-    `<button class="pb-btn" type="button" data-act="daily">${esc(P.daily)}</button></div>`
+    `<button class="${dailyClass}" type="button" data-act="daily">${esc(P.daily)}</button></div>`
   );
 }
 
