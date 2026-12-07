@@ -4,7 +4,8 @@
  * knob, ignore the bounty toggle, and re-launch after a defeat without re-arranging.
  *
  * The regular-shift opponent is chosen exactly like `src/main.ts` does offline:
- * `pickFromPool` over `SEED_GHOSTS` of the round (lighter half after an earlier loss).
+ * `pickFromPool` over `SEED_GHOSTS` of the round (lighter half after an earlier loss), or, with
+ * `options.targeted`, the simulated best counter to the player's last launched build (v0.4).
  */
 import {
   SEED_GHOSTS,
@@ -25,6 +26,8 @@ import {
   pickFromPool,
   overloadTarget,
   repairReshuffle,
+  simCounterPick,
+  type MachineBuild,
 } from '../index';
 
 /** `skilled` is the yardstick on the other end: a wish-list drafter who also picks the hull. */
@@ -113,10 +116,27 @@ function takeOffer(st: DraftState, kind: NoviceKind, rng: ReturnType<typeof crea
   return { ...st, conveyors: st.conveyors.slice(1) };
 }
 
-/** Free-play options of the run: overload level and unlocked parts (v0.3). */
+/**
+ * Targeted difficulty (v0.4), the deterministic half exactly as `src/main.ts` fields it: the round's
+ * pool ranked against the build the player last launched with (`simCounterPick`), the run's overload
+ * included. Nothing fair in the pool (or no launch yet) keeps the normal pick.
+ */
+function targetedTarget(st: DraftState, last: MachineBuild): ClashTarget {
+  const pool = SEED_GHOSTS.filter((g) => g.round === st.round) as GhostRecord[];
+  const losses = lossesBefore(st.history, st.round);
+  const pick = simCounterPick(pool, last, st.round, losses, st.overload ?? 0);
+  const g: GhostRecord | undefined = pick?.ghost ?? (pickFromPool(pool, st.seed, st.round, losses) as GhostRecord | null) ?? undefined;
+  if (!g) return st.target;
+  // Same as the entry: a re-picked opponent gets the run's overload too (the draft's own target already has it).
+  return overloadTarget({ kind: 'ghost', name: g.name, build: { chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock } }, st.round, st.overload ?? 0);
+}
+
+/** Free-play options of the run: overload level, unlocked parts (v0.3) and targeted opponents (v0.4). */
 export interface NoviceRunOptions {
   readonly overload?: number;
   readonly extraParts?: readonly PartId[];
+  /** "Targeted" opponents: every regular round fields the simulated best counter to the player's last launched build. */
+  readonly targeted?: boolean;
 }
 
 export function playNovice(seed: number, kind: NoviceKind, overclock = 1, options: NoviceRunOptions = {}): NoviceRun {
@@ -126,6 +146,10 @@ export function playNovice(seed: number, kind: NoviceKind, overclock = 1, option
   const cleared: boolean[] = Array(6).fill(false);
   let reached = 1;
   let guard = 0;
+  /** The build the player last launched with (what a targeted pick is ranked against). */
+  let last: MachineBuild | null = null;
+  /** The opponent of a round is picked once, on its first launch: a retry keeps it (as in the entry). */
+  const targetOfRound = new Map<number, ClashTarget>();
   while (st.phase !== 'done' && guard++ < 80) {
     if (st.phase === 'repair') {
       if (kind === 'skilled') st = skilledRepair(st);
@@ -146,7 +170,13 @@ export function playNovice(seed: number, kind: NoviceKind, overclock = 1, option
     }
     reached = Math.max(reached, st.round);
     const build = overclock > 1 && st.round >= 2 ? { ...st.build, overclock } : st.build;
-    const target = seedGhostTarget(st);
+    let target = targetOfRound.get(st.round);
+    if (!target) {
+      const regular = st.round >= 2 && st.round < 6 && st.bounty === 'regular';
+      target = options.targeted && regular && last ? targetedTarget(st, last) : seedGhostTarget(st);
+      if (st.round >= 2 && st.round < 6) targetOfRound.set(st.round, target);
+    }
+    last = build;
     const run = runClashLean({ player: build, target, seed: seed * 31 + st.round * 7 + st.attempts });
     const won = run.result.winner === 'player';
     if (won) {

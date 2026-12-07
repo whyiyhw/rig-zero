@@ -6,12 +6,14 @@
  * while the player builds), the server (which validates what Jev may choose from), and the
  * balance probe (which plays "targeted" with this exact pick):
  *
- * 1. `counterCandidates`: the round's pool, capped (`isFairCounterBuild`: the on-ramp caps of
- *    R2/R3 plus an overclock / star ceiling for R4/R5), de-duplicated, the lighter half after an
- *    earlier loss (same mercy as normal play), spread over at most `COUNTER_POOL_MAX` by heft.
+ * 1. `counterCandidates`: the round's own opponents, legal for the round and capped
+ *    (`isFairCounterBuild`: the on-ramp caps of R2/R3 plus an overclock / star ceiling for R4/R5),
+ *    de-duplicated, the lighter half after an earlier loss (same mercy as normal play), spread over
+ *    at most `COUNTER_POOL_MAX` by heft.
  * 2. `scoreCounter` / `rankCounters`: the player's last settled build against each candidate over
- *    `COUNTER_SEEDS` fixed seeds; lowest player win rate first (lighter breaks ties, so a toss-up
- *    never escalates to the heaviest machine).
+ *    `COUNTER_SEEDS` fixed seeds; lowest player win rate first, then the closest fight (how much
+ *    hull each side had left), lighter breaks ties, so a toss-up never escalates to the heaviest
+ *    machine.
  * 3. `counterIntent` / `counterIntentOptions`: the closed intent label shown on the opponent card,
  *    derived from the player's own build, never free text.
  *
@@ -19,6 +21,7 @@
  */
 
 import { AI_INTENT_KEYS, SLOT_IDS, type AiIntentKey, type ClashTarget, type MachineBuild, type SynergyId } from './clashTypes';
+import { decodeVsCode, isLegalBuildForRound } from './codec';
 import { runClashLean } from './clash';
 import type { GhostRecord } from './contracts';
 import { adaptivePool, ghostHeft } from './matchmaker';
@@ -62,15 +65,17 @@ export function isFairCounterBuild(build: Pick<MachineBuild, 'chassis' | 'stars'
 const buildOf = (g: GhostRecord): MachineBuild => ({ chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock });
 
 /**
- * The pool a targeted pick is made from: fair builds only, one per code, the lighter half after an
- * earlier loss, then at most `COUNTER_POOL_MAX` spread from the lightest to the heaviest.
+ * The pool a targeted pick is made from: only opponents filed under `round`, whose code is legal for
+ * the round (read from the code, the endpoint's own hard check) and fair, one per code, the lighter
+ * half after an earlier loss, then at most `COUNTER_POOL_MAX` spread from the lightest to the heaviest.
  */
 export function counterCandidates(pool: readonly GhostRecord[], round: number, losses: number): GhostRecord[] {
   const seen = new Set<string>();
   const fair = pool.filter((g) => {
-    if (seen.has(g.vsCode) || !isFairCounterBuild(g, round)) return false;
+    if (g.round !== round || seen.has(g.vsCode)) return false;
     seen.add(g.vsCode);
-    return true;
+    const decoded = decodeVsCode(g.vsCode);
+    return !!decoded && isLegalBuildForRound(decoded, round) && isFairCounterBuild(decoded.build, round);
   });
   const ranked = adaptivePool(fair, losses);
   if (ranked.length <= COUNTER_POOL_MAX) return ranked;
@@ -88,23 +93,49 @@ export interface CounterScore {
   readonly ghost: GhostRecord;
   /** Player win rate over the fixed seeds, 0..1. */
   readonly winRate: number;
+  /**
+   * How close the fights were: the opponent's hull share left minus the player's at the end of each
+   * seed, averaged (-1..1). Higher = the opponent did better; it tells two beaten candidates apart
+   * (one that left the player nearly whole, one that nearly took the round).
+   */
+  readonly margin: number;
+  /** The player's hull share left at the end of each seed, averaged (0..1). */
+  readonly hullLeft: number;
   readonly heft: number;
+}
+
+/** Hull each side had left at the end of a clash: the opponent's share and the player's. */
+export function clashHull(out: ReturnType<typeof runClashLean>): { readonly foe: number; readonly player: number } {
+  const share = (car: { readonly hp: number; readonly maxHp: number } | null): number => (car && car.maxHp > 0 ? Math.max(0, car.hp) / car.maxHp : 0);
+  return { foe: share(out.snapshot.enemy), player: share(out.snapshot.player) };
+}
+
+/** The opponent's hull share left minus the player's at the end of a clash (positive = it did better). */
+export function clashMargin(out: ReturnType<typeof runClashLean>): number {
+  const h = clashHull(out);
+  return h.foe - h.player;
 }
 
 /** One candidate: the player's build against it (with the run's overload) over the fixed seeds. */
 export function scoreCounter(ghost: GhostRecord, player: MachineBuild, round: number, overload = 0): CounterScore {
   const target: ClashTarget = overloadTarget({ kind: 'ghost', name: ghost.name, build: buildOf(ghost) }, round, overload);
   let wins = 0;
+  let margin = 0;
+  let hullLeft = 0;
   const seeds = counterSeeds(round);
   for (const seed of seeds) {
-    if (runClashLean({ player, target, seed }).result.winner === 'player') wins++;
+    const out = runClashLean({ player, target, seed });
+    if (out.result.winner === 'player') wins++;
+    const hull = clashHull(out);
+    margin += hull.foe - hull.player;
+    hullLeft += hull.player;
   }
-  return { ghost, winRate: wins / seeds.length, heft: ghostHeft(ghost) };
+  return { ghost, winRate: wins / seeds.length, margin: margin / seeds.length, hullLeft: hullLeft / seeds.length, heft: ghostHeft(ghost) };
 }
 
-/** Lowest player win rate first; lighter, then name, breaks ties. */
+/** Lowest player win rate first, then the closest fights; lighter, then name, breaks ties. */
 export function sortCounterScores(scores: readonly CounterScore[]): CounterScore[] {
-  return [...scores].sort((a, b) => a.winRate - b.winRate || a.heft - b.heft || a.ghost.name.localeCompare(b.ghost.name));
+  return [...scores].sort((a, b) => a.winRate - b.winRate || b.margin - a.margin || a.heft - b.heft || a.ghost.name.localeCompare(b.ghost.name));
 }
 
 export function rankCounters(candidates: readonly GhostRecord[], player: MachineBuild, round: number, overload = 0): CounterScore[] {
@@ -162,10 +193,12 @@ export function counterIntentOptions(build: MachineBuild): AiIntentKey[] {
   return out.filter((k, i) => (AI_INTENT_KEYS as readonly string[]).includes(k) && out.indexOf(k) === i);
 }
 
-/** The sim fallback's label: a hot knob first, then the main family, else "studied your build". */
+/**
+ * The sim fallback's label: a hot knob first, then the main family of the build, else
+ * "studied your build" (only a machine without parts gets there).
+ */
 export function counterIntent(build: MachineBuild): AiIntentKey {
   if (overclockHabit(build.overclock) === 'high') return 'anti_overclock';
   const syn = leaningSynergy(build);
-  if (syn) return SYNERGY_COUNTER[syn];
-  return overclockHabit(build.overclock) === 'low' ? 'anti_overclock' : 'balanced_rival';
+  return syn ? SYNERGY_COUNTER[syn] : 'balanced_rival';
 }

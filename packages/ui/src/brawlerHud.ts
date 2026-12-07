@@ -149,7 +149,8 @@ export function renderTopCard(state: HudState, locale: Locale): string {
     .join('');
   const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
   const ai = readAiTag(state.intel) ?? readAiTag(state);
-  const aiBadge = ai?.provider
+  // A targeted opponent (v0.4) is marked on its own button below: it never adds a badge here.
+  const aiBadge = ai?.provider && ai.mode !== 'counter'
     ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(aiBadgeText(locale, ai))}</span>`
     : '';
   const prep = viewOfPhase(state.phase) === 'prep';
@@ -256,9 +257,10 @@ export function renderUtilRow(
 export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' | null = null): string {
   const M = MESSAGES[locale];
   const D = M.difficulty;
+  const on = difficulty === 'targeted';
   const diff = difficulty
-    ? `<button class="pb-btn pb-btn--difficulty" type="button" data-act="difficulty" data-difficulty="${difficulty}" aria-pressed="${difficulty === 'targeted'}">` +
-      `${esc(formatMessage(D.menuItem, { mode: difficulty === 'targeted' ? D.targeted : D.normal }))}</button>`
+    ? `<button class="pb-btn pb-btn--difficulty" type="button" data-act="difficulty" data-difficulty="${difficulty}" aria-pressed="${on}" title="${esc(`${D.label} · ${on ? D.targetedNote : D.normalNote}`)}">` +
+      `${esc(formatMessage(D.menuItem, { mode: on ? D.targeted : D.normal }))}</button>`
     : '';
   return (
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +

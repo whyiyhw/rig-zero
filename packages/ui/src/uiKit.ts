@@ -289,6 +289,11 @@ export const BRAWLER_CSS = `
 /* after-the-run block of the certificate (postgamePanel.ts) */
 .pb-badge--mode { background: #ff6a13; color: #fff; }
 .pb-btn--primary.pb-btn--daily { background: #0f7a35; color: #fff; }
+/* opponent difficulty (v0.4): a targeted opponent is marked on its own button, never by a second chip */
+.pb-foe--counter { background: #1e1f22; border-color: #ff5a1f; }
+.pb-btn--difficulty[aria-pressed="true"] { background: #ff6a13; color: #fff; }
+.pb-menu__panel .pb-btn--difficulty { padding: 6px 12px; line-height: 1.3; white-space: normal; text-align: left; }
+.pb-foe-intent { padding: 4px 8px; background: #fff1a8; border: 2px solid #141416; border-radius: 8px; color: #141416; }
 .pb-entry--locked { background: #e2e2de; border-style: dashed; }
 .pb-lock { font-size: 12px; font-weight: 900; color: #7a3c00; }
 .pb-badge--daily { background: #0f7a35; color: #fff; }

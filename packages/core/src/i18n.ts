@@ -989,7 +989,7 @@ const ZH_MESSAGES: ClashMessages = {
         anti_thermo: '针对你的火箭爆破',
         anti_overclock: '针对你的高超频',
         anti_toybox: '针对你的玩具',
-        balanced_rival: '研究过你的配装',
+        balanced_rival: '和你的配装势均力敌',
       },
     },
 };
@@ -1580,7 +1580,7 @@ const EN_MESSAGES: ClashMessages = {
         anti_thermo: 'Counters your rockets and blasts',
         anti_overclock: 'Punishes your high overclock',
         anti_toybox: 'Counters your toys',
-        balanced_rival: 'Studied your build',
+        balanced_rival: 'An even match for your build',
       },
     },
 };

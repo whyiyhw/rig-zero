@@ -2,8 +2,8 @@
  * Targeted difficulty (v0.4): POST /api/counter
  *
  *   { v: 1, round: 2..5,
- *     history:    [{ round, won, vsCode }]   settled rounds, the build the player launched with (1..5)
- *     candidates: [{ name, vsCode, winRate? }] the client's simulated shortlist, best counter first (1..4) }
+ *     history:    [{ round, won, vsCode }]   settled rounds oldest first, the build the player launched with (1..5)
+ *     candidates: [{ name, vsCode, winRate?, hullLeft? }] the client's simulated shortlist, best counter first (1..4) }
  *
  *   200 { source: 'jev', index, ghost: { name, vsCode }, intent, confidence }
  *   200 { source: 'sim', reason }   use your own simulation pick (Jev off, limited, failed, unsure)
@@ -22,7 +22,7 @@ import { decodeVsCode, isLegalBuildForRound } from '../../packages/core/src/code
 import type { GhostRecord } from '../../packages/core/src/contracts';
 import { COUNTER_K, counterIntentOptions, isCounterRound, isFairCounterBuild } from '../../packages/core/src/counterPick';
 import { ipKey, json, rateLimited, readCapped } from '../lib/edge';
-import { jevModeFor, logFallback, pickCounterWithJev, type CounterCandidate, type CounterPlayer, type JevEnv, type JevFallbackReason } from '../lib/jevClient';
+import { JEV_COUNTER_TIMEOUT_MS, jevModeFor, logFallback, pickCounterWithJev, type CounterCandidate, type CounterPlayer, type JevEnv, type JevFallbackReason } from '../lib/jevClient';
 import { sanitizeName } from '../lib/names';
 
 export type Env = JevEnv;
@@ -55,6 +55,9 @@ export function parseCounterBody(text: string): Parsed {
     const h = raw as { round?: unknown; won?: unknown; vsCode?: unknown } | null;
     if (!h || typeof h.round !== 'number' || !Number.isInteger(h.round) || h.round < 1 || h.round >= round) return { ok: false, error: 'bad_history' };
     if (typeof h.won !== 'boolean' || typeof h.vsCode !== 'string' || !CODE_RE.test(h.vsCode)) return { ok: false, error: 'bad_history' };
+    // Oldest first, one entry per settled round: the last entry is the build Jev counters.
+    const prev = rounds[rounds.length - 1];
+    if (prev && h.round <= prev.round) return { ok: false, error: 'bad_history' };
     const decoded = decodeVsCode(h.vsCode);
     if (!decoded || !isLegalBuildForRound(decoded, h.round)) return { ok: false, error: 'bad_history' };
     rounds.push({ round: h.round, won: h.won, build: decoded.build });
@@ -65,13 +68,14 @@ export function parseCounterBody(text: string): Parsed {
   const seen = new Set<string>();
   const candidates: CounterCandidate[] = [];
   for (const raw of list) {
-    const c = raw as { name?: unknown; vsCode?: unknown; winRate?: unknown } | null;
+    const c = raw as { name?: unknown; vsCode?: unknown; winRate?: unknown; hullLeft?: unknown } | null;
     if (!c || typeof c.vsCode !== 'string' || !CODE_RE.test(c.vsCode) || seen.has(c.vsCode)) return { ok: false, error: 'bad_candidates' };
     const name = sanitizeName(c.name);
     const decoded = decodeVsCode(c.vsCode);
     if (!name || !decoded || !isLegalBuildForRound(decoded, round) || !isFairCounterBuild(decoded.build, round)) return { ok: false, error: 'bad_candidates' };
-    if (c.winRate !== undefined && (typeof c.winRate !== 'number' || !Number.isFinite(c.winRate) || c.winRate < 0 || c.winRate > 1)) {
-      return { ok: false, error: 'bad_candidates' };
+    // Both simulation figures are optional shares; anything else is a lie about the client's own shortlist.
+    for (const share of [c.winRate, c.hullLeft]) {
+      if (share !== undefined && (typeof share !== 'number' || !Number.isFinite(share) || share < 0 || share > 1)) return { ok: false, error: 'bad_candidates' };
     }
     seen.add(c.vsCode);
     const ghost: GhostRecord = {
@@ -83,7 +87,11 @@ export function parseCounterBody(text: string): Parsed {
       stars: decoded.build.stars,
       overclock: decoded.build.overclock,
     };
-    candidates.push(typeof c.winRate === 'number' ? { ghost, winRate: c.winRate } : { ghost });
+    candidates.push({
+      ghost,
+      ...(typeof c.winRate === 'number' ? { winRate: c.winRate } : {}),
+      ...(typeof c.hullLeft === 'number' ? { hullLeft: c.hullLeft } : {}),
+    });
   }
   return { ok: true, round, player: { rounds }, candidates };
 }
@@ -91,6 +99,8 @@ export function parseCounterBody(text: string): Parsed {
 export interface CounterDeps {
   readonly fetchImpl?: typeof fetch;
   readonly onFallback?: (reason: JevFallbackReason) => void;
+  /** Overrides `JEV_COUNTER_TIMEOUT_MS` (tests only). */
+  readonly timeoutMs?: number;
 }
 
 export async function handleCounter(request: Request, env: Env, deps: CounterDeps = {}): Promise<Response> {
@@ -118,6 +128,7 @@ export async function handleCounter(request: Request, env: Env, deps: CounterDep
       onFallback(r);
     },
     deps.fetchImpl ?? fetch,
+    deps.timeoutMs ?? JEV_COUNTER_TIMEOUT_MS,
   );
   if (!pick) return sim(reason);
   const ghost = parsed.candidates[pick.index].ghost;

@@ -15,7 +15,7 @@ export const COUNTER_TIMEOUT_MS = 3500;
 export interface CounterRequest {
   readonly round: number;
   readonly history: readonly { readonly round: number; readonly won: boolean; readonly vsCode: string }[];
-  readonly candidates: readonly { readonly name: string; readonly vsCode: string; readonly winRate: number }[];
+  readonly candidates: readonly { readonly name: string; readonly vsCode: string; readonly winRate: number; readonly hullLeft?: number }[];
 }
 
 export interface CounterAnswer {

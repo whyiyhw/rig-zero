@@ -98,6 +98,7 @@ import {
   COUNTER_K,
   counterCandidates,
   counterIntent,
+  counterIntentOptions,
   isCounterRound,
   scoreCounter,
   sortCounterScores,
@@ -165,6 +166,9 @@ export interface Rig0TestState {
   readonly mode: PlayMode;
   readonly overload: number;
   readonly day: string | null;
+  /** v0.4: opponent difficulty of this run (null on a daily) and the tag of a targeted opponent, if any. */
+  readonly difficulty: Difficulty | null;
+  readonly counter: AiTag | null;
   /** Out-of-run progress (copy). */
   readonly meta: MetaProgress;
   /** The certificate's after-the-run block (copy), null before the run ends. */
@@ -402,10 +406,11 @@ function bootstrap(): void {
    * Targeted pick (v0.4): rank the round's pool against the player's last launched build (yielding
    * between clashes so a phone never drops a frame), field the best counter at once (the sim pick),
    * then let Jev choose among the top `COUNTER_K` and swap only while the round is untouched.
-   * False when there is nothing to counter yet (no launch) or no fair candidate: the caller keeps the
-   * normal pick.
+   * True when this flow owns the round (a counter is on show, or the player moved on meanwhile) and
+   * the caller must not place the normal pick; false when there is nothing to counter yet (no
+   * launch, no fair candidate) or the difficulty was flipped meanwhile: the normal pick stands.
    */
-  const pickTargeted = async (round: number, pool: readonly GhostRecord[], untouched: () => boolean): Promise<boolean> => {
+  const pickTargeted = async (round: number, pool: readonly GhostRecord[], here: () => boolean, untouched: () => boolean): Promise<boolean> => {
     const history = settledLaunches(round);
     const last = history.length > 0 ? decodeVsCode(history[history.length - 1].vsCode) : null;
     if (!last) return false;
@@ -415,9 +420,12 @@ function bootstrap(): void {
     for (const g of candidates) {
       scores.push(scoreCounter(g, last.build, round, draft.overload ?? 0));
       await timeout(0);
-      if (!untouched()) return true;
+      if (!here()) return true;
+      if (!untouched()) return false;
     }
     const ranked = sortCounterScores(scores);
+    // The same closed set the endpoint offers Jev: a label that does not describe this build is not shown.
+    const allowed = counterIntentOptions(last.build);
     const field = (g: GhostRecord, aiTag: AiTag): void => {
       ghostByRound.set(round, { record: { ...g, aiTag } });
       if (uiPhase === 'build' || uiPhase === 'repair') refresh();
@@ -429,10 +437,10 @@ function bootstrap(): void {
     field(ranked[0].ghost, { provider: 'sim', mode: 'counter', intentKey: counterIntent(last.build) });
     const top = ranked.slice(0, COUNTER_K);
     const answer = await requestCounter(
-      { round, history, candidates: top.map((c) => ({ name: c.ghost.name, vsCode: c.ghost.vsCode, winRate: c.winRate })) },
+      { round, history, candidates: top.map((c) => ({ name: c.ghost.name, vsCode: c.ghost.vsCode, winRate: c.winRate, hullLeft: c.hullLeft })) },
       { live: counterLive },
     );
-    if (!answer || !untouched()) return true;
+    if (!answer || !allowed.includes(answer.intent) || !untouched()) return true;
     const chosen = top[answer.index];
     if (!chosen || chosen.ghost.vsCode !== answer.vsCode) return true;
     field(chosen.ghost, { provider: 'jev', mode: 'counter', intentKey: answer.intent });
@@ -451,10 +459,23 @@ function bootstrap(): void {
       const feed = await fetchGhostFeed(round, options);
       if (myRun !== runId) return;
       const tokenAtFetch = clashToken;
-      const untouched = (): boolean => myRun === runId && draft.round === round && !launchedThisRound && clashToken === tokenAtFetch;
+      const difficultyAtFetch = difficulty;
+      // Still on this round's prep page with nothing launched since the feed answered.
+      const here = (): boolean => myRun === runId && draft.round === round && !launchedThisRound && clashToken === tokenAtFetch;
+      // `here`, and the opponent difficulty was not flipped meanwhile: a flip applies from the next
+      // round, so an answer that arrives after it must not touch the opponent already on show.
+      const untouched = (): boolean => here() && difficulty === difficultyAtFetch;
       // Targeted difficulty: the counter replaces the normal pick (and the background Jev re-read).
-      if (targetedRound(round) && (await pickTargeted(round, feed.ghosts, untouched))) return;
-      if (myRun !== runId) return;
+      if (targetedRound(round)) {
+        let countered = false;
+        try {
+          countered = await pickTargeted(round, feed.ghosts, here, untouched);
+        } catch {
+          countered = false; // the ranking broke off: whatever is on show stands, else the normal pick below
+        }
+        if (countered) return;
+        if (!here()) return;
+      }
       const record = pickGhost(feed.ghosts, round);
       if (record) ghostByRound.set(round, { record });
       if (uiPhase === 'build' || uiPhase === 'repair') refresh();
@@ -502,6 +523,12 @@ function bootstrap(): void {
   const aiTagOf = (d: DraftState): AiTag | null => {
     if (mode === 'daily' || d.bounty !== 'regular') return null;
     return ghostByRound.get(d.round)?.record.aiTag ?? null;
+  };
+
+  /** The tag of the targeted opponent on show (v0.4); null for a plain opponent. */
+  const counterNow = (): AiTag | null => {
+    const ai = aiTagOf(draft);
+    return ai?.mode === 'counter' ? ai : null;
   };
 
   const intelNow = (): HudState['intel'] => {
@@ -630,6 +657,8 @@ function bootstrap(): void {
       canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
       verdict: uiPhase === 'roundEnd' ? verdict : null,
       mode: mode === 'daily' ? { kind: 'daily' } : { kind: 'overload', level: d.overload ?? 0 },
+      // The daily is the same run for everyone: no opponent difficulty there, and no menu toggle.
+      difficulty: mode === 'daily' ? null : difficulty,
       runId,
       certificate: certificate ? (postgame ? { ...certificate, postgame } : certificate) : archivedCert,
     };
@@ -1345,6 +1374,14 @@ function bootstrap(): void {
         restart({ mode: 'daily' });
         announceRun();
       },
+      onToggleDifficulty() {
+        // Free play only (the menu hides the item on a daily). The opponent of the round on show
+        // was picked under the old setting and stays; the new one applies from the next round.
+        if (mode === 'daily') return;
+        difficulty = difficulty === 'targeted' ? 'normal' : 'targeted';
+        writeDifficulty(difficulty);
+        showNotice(MESSAGES[localeStore.get()].difficulty.fromNextRound);
+      },
       onPostgame(act, arg) {
         if (act === 'again') {
           restart({ mode: 'free', level: Number(arg) || 0 });
@@ -1422,6 +1459,8 @@ function bootstrap(): void {
     mode,
     overload: draft.overload ?? 0,
     day: mode === 'daily' ? dailyDay : null,
+    difficulty: mode === 'daily' ? null : difficulty,
+    counter: counterNow(),
     meta: { ...meta, parts: meta.parts.slice() },
     postgame: postgame ? JSON.parse(JSON.stringify(postgame)) : null,
   });

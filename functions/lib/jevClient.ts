@@ -16,7 +16,7 @@
  *   logs or returns the key, the Authorization header, env, or the upstream body.
  */
 
-import { AI_INTENT_KEYS, type AiIntentKey, type MachineBuild } from '../../packages/core/src/clashTypes';
+import { AI_INTENT_KEYS, SLOT_IDS, type AiIntentKey, type MachineBuild } from '../../packages/core/src/clashTypes';
 import { PART_SPECS } from '../../packages/core/src/parts';
 import { decodeVsCode, isLegalBuildForRound } from '../../packages/core/src/codec';
 import type { GhostRecord } from '../../packages/core/src/contracts';
@@ -290,6 +290,8 @@ export interface CounterCandidate {
   readonly ghost: GhostRecord;
   /** Player win rate against it in the client's simulation (0..1), when given. */
   readonly winRate?: number;
+  /** Player's hull share left in that simulation (0..1), when given. */
+  readonly hullLeft?: number;
 }
 
 export interface CounterPlayer {
@@ -303,15 +305,14 @@ export interface CounterPick {
   readonly confidence: number;
 }
 
-/** Plain words for one of the player's settled builds. */
+/** Plain words for one of the player's settled builds (sockets in their fixed order, so a decoded build reads like a fresh one). */
 export function describeBuild(build: MachineBuild): string {
-  const parts = Object.entries(build.loadout)
-    .filter(([, part]) => !!part)
-    .map(([slot, part]) => {
-      const star = build.stars[slot as keyof typeof build.stars] ?? 1;
-      const syn = PART_SPECS[part as keyof typeof PART_SPECS]?.synergy;
-      return `${words(part as string)}${star > 1 ? ` Lv.${star}` : ''}${syn ? ` (${syn})` : ''}`;
-    });
+  const parts = SLOT_IDS.filter((slot) => !!build.loadout[slot]).map((slot) => {
+    const part = build.loadout[slot] as string;
+    const star = build.stars[slot] ?? 1;
+    const syn = PART_SPECS[part as keyof typeof PART_SPECS]?.synergy;
+    return `${words(part)}${star > 1 ? ` Lv.${star}` : ''}${syn ? ` (${syn})` : ''}`;
+  });
   return `${words(build.chassis)} hull; ${parts.length > 0 ? parts.join(', ') : 'no parts'}; overclock ${build.overclock.toFixed(2)}x.`;
 }
 
@@ -322,10 +323,16 @@ export function buildCounterRequest(
   player: CounterPlayer,
   intents: readonly AiIntentKey[],
 ): { body: Record<string, unknown>; ids: string[]; intents: AiIntentKey[] } {
-  const ids = candidates.map((_, i) => `c${i + 1}`);
+  const pool = candidates.slice(0, JEV_MAX_CANDIDATES);
+  const ids = pool.map((_, i) => `c${i + 1}`);
   const opponent: Record<string, string> = {};
-  candidates.forEach((c, i) => {
-    const sim = typeof c.winRate === 'number' ? ` In simulation the player's last build wins ${Math.round(c.winRate * 100)}% against it.` : '';
+  pool.forEach((c, i) => {
+    const sim =
+      typeof c.winRate === 'number'
+        ? ` In simulation the player's last build wins ${Math.round(c.winRate * 100)}% against it` +
+          (typeof c.hullLeft === 'number' ? ` and keeps about ${Math.round(c.hullLeft * 100)}% of its hull` : '') +
+          '.'
+        : '';
     const g = c.ghost;
     opponent[ids[i]] = `${describeBuild({ chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock })}${sim}`;
   });

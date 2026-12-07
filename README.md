@@ -10,6 +10,7 @@
 - 通关颁发《出厂证》，失败颁发《报废证》，均带 4:3 机台照片与 18 位挑战码。
 - **`?vs=CODE`**：打开他人的挑战链接，对方的机台会在第 6 轮等你（非法或伪造的码会被忽略）。
 - 异步幽灵：第 2 轮起从 `/api/ghosts` 拉取其他玩家的机台，超时或离线时自动退回本地 20 台种子对手。
+- 对手难度（仅自由模式）：☰ 菜单里的「对手：普通 / 🎯 针对」。普通＝照常随机挑对手；针对＝第 2–5 轮的常规班次用你**上一轮发车的配装**推演出最克制你的那台（顶栏对手按钮变 🎯，对手卡写明针对什么、由谁选定），再交给 Jev 在前四名里挑。今日挑战不提供此项。
 - `UNIT CODEX`（零件图鉴）展示每个模型的来源与 Tripo 生成记录。
 
 ## 快速开始
@@ -50,14 +51,29 @@ KV 绑定 `RIG0_GHOSTS` 与非密钥变量写在仓库根 `wrangler.toml`；`wra
 | --- | --- | --- |
 | `GHOSTS_MODE` | `on`（默认）/ `readonly` / `off` | 异步幽灵池熔断：`readonly` 只读不收新记录，`off` 直接回 `disabled` |
 | `JEV_API_KEY` | Secret | OpenRouter Key。未配置时 Jev 完全关闭，零报错退回 KV / 本地种子 |
-| `JEV_MODE` | `on` / `matchmaker_only` / `off`（默认 `off`） | `on` = 匹配导演 + 宿敌（R4/R6）；`matchmaker_only` 只做匹配 |
+| `JEV_MODE` | `on` / `matchmaker_only` / `off`（默认 `off`） | `on` = 匹配导演 + 宿敌（R4/R6）+ 针对难度（`/api/counter`）；`matchmaker_only` = 匹配 + 针对难度 |
 | `JEV_API_URL` | 默认 `https://openrouter.ai/api/alpha/decisions` | Jev decisions 接口（不是 chat/completions：请求体是 `state` + `questions`，回答是每个问题的 `choice` / `probabilities` / `confidence`） |
 | `JEV_MODEL` | 默认 `typesafe/jev-1.14-20261014` | Jev 决策模型（TypeSafe）。只能走 decisions 接口，chat/completions 会回 400 |
 | `JEV_BG_TIMEOUT_MS` | 默认 `5000`，夹在 `[1000, 8000]` | 后台（`waitUntil`）调用超时。GET 不再同步等 Jev：未命中先返回 KV/空，后台结果按 `jev:{round}:{mode}:{summaryBucket}` 缓存约 600s，下一次同分桶请求命中后返回 `source=jev`；同分桶有在途调用时不重复发 |
 
 日志只记脱敏枚举 `timeout | http_error | illegal_build | low_confidence | disabled`。`?test=1` 与 R6 `?vs=CODE` 不走此接口。
 
-Jev 每次只答两个 `choice` 问题：从候选里挑对手（`opponent`），再给这个对手贴意图标签（`intent`，五个 `AI_INTENT_KEYS`）。候选由 `packages/core/src/matchmaker.ts` 先筛：按「重量级」（船体 + 零件耐久、质量、超频推力）排序，打输过一轮后只留较轻的一半，再从轻到重均匀取至多 4 个；Jev 对对手选择的 `confidence < 0.3` 时丢弃，回到确定性挑选。离线（无 Key、超时、`?test=1`）走同一个 `pickFromPool` 规则，balance 套件也用它模拟 Jev。
+Jev 每次只答两个 `choice` 问题：从候选里挑对手（`opponent`），再给这个对手贴意图标签（`intent`，六个 `AI_INTENT_KEYS`，`anti_thermo` 为针对难度新增）。候选由 `packages/core/src/matchmaker.ts` 先筛：按「重量级」（船体 + 零件耐久、质量、超频推力）排序，打输过一轮后只留较轻的一半，再从轻到重均匀取至多 4 个；Jev 对对手选择的 `confidence < 0.3` 时丢弃，回到确定性挑选。离线（无 Key、超时、`?test=1`）走同一个 `pickFromPool` 规则，balance 套件也用它模拟 Jev。
+
+### 对手难度：普通 / 针对（v0.4，`/api/counter`）
+
+自由模式的 ☰ 菜单多一项「对手：普通 / 🎯 针对」（偏好存 `localStorage` 的 `rig0.difficulty.v1`，只对自由模式生效；局中切换从下一轮起算）。针对模式下第 2–5 轮的常规班次这样挑对手（`packages/core/src/counterPick.ts`，客户端、服务端、balance 三处同一规则）：
+
+1. **候选**：当轮对手池（云端 + 种子）里**归档在本轮、编码合法、且公平**的机台——沿用 R2/R3 的新手上限（超频上限、不上履带、不升星），R4/R5 另加超频上限 1.5 / 1.6 与星级上限 2；打输过一轮后只留较轻的一半；按重量级均匀取至多 8 台。
+2. **推演**：用玩家**上一轮发车的配装**对每台候选打固定 2 个种子（`counterSeeds`，与局种子无关），玩家胜率越低越靠前，并列时看哪台打得更胶着（双方剩余耐久差），再并列取较轻的。排名第一的当场出场（对手卡标「推演选定」）。
+3. **Jev**：把已结算轮次的配装（纯文字描述）和前四名候选（含推演胜率 / 剩余耐久）`POST /api/counter`，Jev 四选一并从**只描述该玩家配装的标签**（`counterIntentOptions`：主导羁绊、超频习惯、势均力敌）里挑一个意图；服务端复核每个候选合法且公平、意图在允许集合内，答案 `source=jev` 时才替换对手（标「JEV 选定」）。本轮已发车或中途切换难度，则迟到的答案作废。
+
+任何一步不成立都静默退回上一步：Jev 未开启、超时（服务端 2.5s / 客户端 3.5s）、HTTP 错误、`confidence < 0.3`、选出短名单之外的机台或贴切的标签 → 保留推演挑选（`{ source: 'sim', reason }`）；没有可推演的配装（尚未发车）或没有公平候选 → 照常随机挑选。服务端不跑物理、不缓存、不写 KV，每个网络每 10 秒最多一次上游调用，请求体上限 2KB，密钥不出服务端。
+
+balance 套件（`run-gate.sh balance`）实测 1,000 局：针对模式比普通难——随机选通关 0.45 → 0.35，高手 0.71 → 0.64；护栏：新手 R2 ≥ 0.7、R3 ≥ 0.6、任何一轮 ≥ 0.25、相邻轮跌幅 ≤ 0.25、高手通关 ≥ 0.5。
+
+- `?test=1` 下不请求 `/api/counter`；本机 e2e 用 `?test=1&counter=1` 打开并由 Playwright 打桩（`scripts/e2e-two-page.mjs` 的 `runDifficulty`）。
+- 线上验收：`node scripts/counter-probe.mjs https://rig-zero.pages.dev`（四个真实配装场景，要求全部 `source=jev` 且意图贴切；加 `--dry-run` 只打印请求）。
 
 ### 每日排行榜与匿名流失统计（D1 `DB`，`/api/runs`、`/api/leaderboard`）
 
