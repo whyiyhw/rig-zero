@@ -408,6 +408,32 @@ export function renderSlotTag(state: HudState, locale: Locale): string {
   return `<span class="pb-slottag" data-kind="${t.kind}">${esc(text)}</span>`;
 }
 
+/**
+ * Socket labels sit under their rings; neighbouring rings are close on a narrow phone, so after
+ * layout the labels are nudged down (top to bottom, left to right) until no two of them touch.
+ */
+export function spreadChips(host: HTMLElement): void {
+  const els = Array.from(host.querySelectorAll?.('.pb-slotchip') ?? []) as HTMLElement[];
+  if (els.length < 2 || typeof els[0].getBoundingClientRect !== 'function') return;
+  const GAP = 3;
+  const boxes = els
+    .map((el) => ({ el, r: el.getBoundingClientRect(), dy: 0 }))
+    .sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+  const placed: { l: number; r: number; t: number; b: number }[] = [];
+  for (const it of boxes) {
+    let t = it.r.top;
+    const h = it.r.height;
+    for (let guard = 0; guard < 8; guard++) {
+      const hit = placed.find((p) => it.r.left < p.r + GAP && it.r.right > p.l - GAP && t < p.b + GAP && t + h > p.t - GAP);
+      if (!hit) break;
+      t = hit.b + GAP;
+    }
+    it.dy = t - it.r.top;
+    placed.push({ l: it.r.left, r: it.r.right, t, b: t + h });
+    if (it.dy > 0) it.el.style.top = `${parseFloat(it.el.style.top || '0') + it.dy}px`;
+  }
+}
+
 /** Small labels on every socket that can take the dragged / previewed card. */
 export function renderSlotChips(state: HudState, locale: Locale): string {
   const chips = (state as HudState & HudViewExtras).slotChips;
@@ -666,6 +692,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     pred.style.display = prep ? 'flex' : 'none';
 
     put(slotChips, prep ? renderSlotChips(s, locale) : '');
+    spreadChips(slotChips as HTMLElement);
     put(slotTag, prep ? renderSlotTag(s, locale) : '');
     if (xs.slotTag && prep) {
       slotTag.style.left = `${Math.round(xs.slotTag.x)}px`;

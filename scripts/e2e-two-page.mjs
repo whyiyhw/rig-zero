@@ -165,6 +165,8 @@ async function run(label, viewport, touch) {
       const mute = document.querySelector('.pb-util-row [data-act="mute"]');
       const mb = mute ? mute.getBoundingClientRect() : null;
       const rows = new Set(items.map((x) => Math.round((x.t + x.b) / 2 / 12)));
+      const foeEl = document.querySelector('.pb-foe');
+      const foe = foeEl && getComputedStyle(foeEl).display !== 'none' ? foeEl.getBoundingClientRect() : null;
       return {
         minGap: gaps.length ? Math.min(...gaps) : 99,
         overflowX: document.documentElement.scrollWidth > innerWidth + 1 || items.some((x) => x.r > innerWidth + 0.5),
@@ -172,6 +174,8 @@ async function run(label, viewport, touch) {
         langs: document.querySelectorAll('.pb-util-row [data-act="langmenu"]').length,
         mutes: document.querySelectorAll('[data-act="mute"]').length,
         muteRightOfGlobe: !!mb && mb.left > lang.right && mb.left - lang.right <= 16,
+        langSize: [lang.width, lang.height],
+        foeH: foe ? foe.height : null,
         oneRow: rows.size <= 2 && items.every((x) => x.t < 48),
         items: items.map((x) => x.act || x.cls).join(','),
       };
@@ -179,7 +183,26 @@ async function run(label, viewport, touch) {
     check(`${label}: ${tag} top bar gaps >=8px`, m.minGap >= 7.5, `min ${Math.round(m.minGap)}px [${m.items}]`);
     check(`${label}: ${tag} top bar single row, nothing clipped or off-screen`, m.oneRow && !m.overflowX && !m.clipped, JSON.stringify({ o: m.overflowX, c: m.clipped }));
     check(`${label}: ${tag} one globe, one sound button right beside it`, m.langs === 1 && m.mutes === 1 && m.muteRightOfGlobe, m.items);
+    check(`${label}: ${tag} language icon >= 44x44`, m.langSize[0] >= 43.5 && m.langSize[1] >= 43.5, JSON.stringify(m.langSize));
+    if (m.foeH !== null) check(`${label}: ${tag} opponent button >= 44px tall`, m.foeH >= 43.5, String(m.foeH));
     return m;
+  }
+  /** Visible socket labels must not touch each other (pairwise disjoint boxes). */
+  async function chipsDisjoint(tag) {
+    const r = await page.evaluate(() => {
+      const bs = [...document.querySelectorAll('.pb-slotchip')]
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => ({ s: el.dataset.slot, b: el.getBoundingClientRect() }));
+      const hits = [];
+      for (let i = 0; i < bs.length; i++)
+        for (let j = i + 1; j < bs.length; j++) {
+          const a = bs[i].b;
+          const c = bs[j].b;
+          if (Math.min(a.right, c.right) - Math.max(a.left, c.left) > 0.5 && Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top) > 0.5) hits.push(`${bs[i].s}x${bs[j].s}`);
+        }
+      return { n: bs.length, hits };
+    });
+    check(`${label}: ${tag} socket labels pairwise disjoint`, r.n >= 2 && r.hits.length === 0, `${r.n} labels ${r.hits.join(' ')}`);
   }
   const mutedNow = () => page.evaluate(() => document.querySelector('.pb-util-row [data-act="mute"]').getAttribute('data-muted') === 'true');
 
@@ -388,7 +411,21 @@ async function run(label, viewport, touch) {
   const chips = await page.locator('.pb-slotchip').evaluateAll((els) => els.map((e) => ({ slot: e.dataset.slot, kind: e.dataset.kind, target: e.classList.contains('is-target') })));
   check(`${label}: preview labels every socket that can take it, one is the target`, chips.length >= 2 && chips.filter((c) => c.target).length === 1, JSON.stringify(chips));
   await layoutChecks('R2-selected');
+  await chipsDisjoint('preview');
   await shot('05-prep-r2-selected');
+  // a drag in progress (released over empty stage, so nothing is installed)
+  await tapDom('[data-act="closePreview"]');
+  {
+    const q = await pts();
+    await drag(q.parts[pick], { x: viewport.width / 2, y: 140 + q.dragLift }, async () => {
+      await chipsDisjoint('mid-drag');
+      await shot('05b-prep-r2-dragging');
+    });
+    check(`${label}: drag released over empty stage installs nothing`, Object.keys((await st()).build.loadout).length === 1);
+    await sleep(700);
+    const q2 = await pts();
+    await press(q2.parts[pick]);
+  }
   const other = chips.find((c) => !c.target && c.kind === 'new') ?? chips.find((c) => !c.target);
   await press(p.slots[other.slot]);
   s = await st();
