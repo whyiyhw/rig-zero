@@ -20,14 +20,16 @@ type SeedGhostRow = readonly [
 ];
 
 const SEED_GHOST_ROWS: readonly SeedGhostRow[] = [
+  // Rounds 2-3 are the on-ramp: a first-time player (random or "rarest card" picks, knob untouched)
+  // should clear them most of the time. Tuned against `noviceBots.ts` in the balance suite.
   ['@DUCK_LORD', 2, 'standard', [['back', 'rocket'], ['top', 'duck_head']], [], 1],
-  ['@SPRINGY_BOI', 2, 'standard', [['back', 'rocket'], ['front', 'spring']], [], 1.1],
+  ['@SPRINGY_BOI', 2, 'standard', [['back', 'firework'], ['front', 'spring']], [], 1],
   ['@RUST_ROCKET', 2, 'standard', [['back', 'firework'], ['core', 'bomb']], [], 1.25],
-  ['@NOODLE_ARM', 2, 'standard', [['back', 'rocket'], ['top', 'inflatable_hammer']], [], 1],
-  ['@TOAST_TITAN', 3, 'feather', [['back', 'rocket'], ['top', 'toaster_eject'], ['front', 'spring']], [], 1.3],
-  ['@OIL_CAN_SAM', 3, 'standard', [['back', 'rocket'], ['front', 'oil_sprayer'], ['core', 'bomb']], [], 1.2],
-  ['@WELD_HOG', 3, 'crawler', [['back', 'rocket'], ['front', 'anvil'], ['top', 'mini_welder']], [], 1.15],
-  ['@QUACKEN', 3, 'standard', [['back', 'rocket'], ['top', 'duck_head'], ['ext_rear', 'firework']], [], 1.4],
+  ['@NOODLE_ARM', 2, 'standard', [['back', 'rocket'], ['top', 'duck_head']], [], 1.05],
+  ['@TOAST_TITAN', 3, 'feather', [['back', 'firework'], ['top', 'duck_head'], ['front', 'spring']], [], 1.1],
+  ['@OIL_CAN_SAM', 3, 'standard', [['back', 'firework'], ['front', 'oil_sprayer'], ['top', 'duck_head']], [], 1],
+  ['@WELD_HOG', 3, 'standard', [['back', 'rocket'], ['front', 'anvil'], ['top', 'duck_head']], [], 1],
+  ['@QUACKEN', 3, 'standard', [['back', 'firework'], ['top', 'duck_head'], ['core', 'bomb']], [], 1],
   ['@MAG_BARON', 4, 'crawler', [['back', 'rocket'], ['core', 'magnet'], ['front', 'anvil'], ['top', 'duck_head']], [], 1.25],
   [
     '@WEDGE_WEDNESDAY',
@@ -104,6 +106,23 @@ const SEED_GHOST_ROWS: readonly SeedGhostRow[] = [
     1.9,
   ],
 ];
+
+/** Rounds whose opponents are capped so no feed (kv pool, Jev pick) can out-muscle the on-ramp. */
+export const TAME_GHOST_LAST_ROUND = 3;
+/** Highest overclock an on-ramp opponent may run at, by round. */
+export const TAME_GHOST_OC_CAP: Readonly<Record<number, number>> = { 2: 1.25, 3: 1.3 };
+
+/**
+ * True when a build is soft enough to be served as the round-2/3 opponent: capped overclock,
+ * no crawler hull, no starred parts. Later rounds are unrestricted here (the codec's pick budget applies).
+ */
+export function isTameGhostBuild(build: { chassis: ChassisId; stars: Partial<Record<SlotId, StarLevel>>; overclock: number }, round: number): boolean {
+  if (round > TAME_GHOST_LAST_ROUND) return true;
+  const cap = TAME_GHOST_OC_CAP[round] ?? 1.3;
+  if (build.overclock > cap + 1e-9) return false;
+  if (build.chassis === 'crawler') return false;
+  return Object.values(build.stars).every((s) => (s ?? 1) <= 1);
+}
 
 function seedGhostOf(row: SeedGhostRow): GhostRecord {
   const loadout: Loadout = {};

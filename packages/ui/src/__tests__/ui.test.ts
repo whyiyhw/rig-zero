@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeVsCode, encodeVsCode } from '@core/codec';
 import { SEED_GHOSTS } from '@core/draft';
+import { isTameGhostBuild } from '@core/seedGhosts';
 import { MESSAGES, type Locale } from '@core/i18n';
 import { makeBuild } from '@core/parts';
 import type { AssetEntry, CertificateParams, HudState, ManifestV2 } from '@core/contracts';
@@ -139,6 +140,17 @@ describe('ghostClient', () => {
   it('seed pool reuses core SEED_GHOSTS and covers rounds 2..6', () => {
     for (let r = 2; r <= 6; r++) expect(seedGhostsForRound(r).length).toBeGreaterThan(0);
     expect(seedGhostsForRound(1)).toEqual([]);
+  });
+  it('R2/R3 on-ramp: seeds are tame and a spiky live ghost is dropped back to the seeds', async () => {
+    for (const g of SEED_GHOSTS.filter((x) => x.round <= 3)) expect(isTameGhostBuild(g, g.round), g.name).toBe(true);
+    const spiky = makeBuild({ back: 'rocket', top: 'duck_head' }, { overclock: 2.4 });
+    expect(isTameGhostBuild(spiky, 2)).toBe(false);
+    expect(isTameGhostBuild(spiky, 4)).toBe(true);
+    const body = { source: 'kv', round: 2, ghosts: [{ name: '@SPIKY', vsCode: encodeVsCode(spiky), round: 2 }] };
+    const fetchImpl = vi.fn(async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => body }) as unknown as Response);
+    const feed = await fetchGhostFeed(2, { search: '', fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(feed.live).toBe(false);
+    expect(feed.ghosts.every((g) => g.name !== '@SPIKY')).toBe(true);
   });
   it('aborts after 900ms and falls back to seeds', async () => {
     vi.useFakeTimers();

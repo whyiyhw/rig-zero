@@ -29,6 +29,7 @@ import {
   type MachineBuild,
   type PartId,
 } from '../index';
+import { sweepNovice } from './noviceBots';
 
 const ghost = (build: MachineBuild): ClashTarget => ({ kind: 'ghost', name: '@PROBE', build });
 
@@ -225,5 +226,26 @@ describe('10,000-clash balance and tempo probe', () => {
     expect(avgMinutes).toBeGreaterThanOrEqual(3.5);
     expect(avgMinutes).toBeLessThanOrEqual(4.5);
     expect(totalClashes).toBeGreaterThanOrEqual(10000);
+  });
+});
+
+describe('novice on-ramp (v0.2.2)', () => {
+  // Measured after tuning (1,000 runs per policy, knob untouched, no bounty, plain re-launch after defeat):
+  //   random picks: pass R2 0.85, R3 0.83, R4 0.29, R5 0.15, R6 0.03
+  //   rarest-card : pass R2 0.79, R3 0.68, R4 0.09, R5 0.04, R6 0.00
+  // Before tuning: random R2 0.53 / R3 0.41; rarest R2 0.50 / R3 0.10.
+  it('lets a first-time player clear R2 (>=70%) and R3 (>=50%) but keeps R5-R6 hard', { timeout: 60000 }, () => {
+    for (const kind of ['random', 'rarest'] as const) {
+      const s = sweepNovice(kind, 1000);
+      expect(s.pass[1], `${kind} R2`).toBeGreaterThanOrEqual(0.7);
+      expect(s.pass[2], `${kind} R3`).toBeGreaterThanOrEqual(0.5);
+      expect(s.pass[4], `${kind} R5`).toBeLessThanOrEqual(0.5);
+      expect(s.factory, `${kind} factory`).toBeLessThanOrEqual(0.2);
+    }
+  });
+
+  it('a skilled player (counter rig, knob turned) is still not stonewalled late', () => {
+    const wins = samplePair(counterRig(1.4), BOSS_GHOST.build, 100, 15000);
+    expect(wins / 100).toBeGreaterThanOrEqual(0.3);
   });
 });
