@@ -14,39 +14,25 @@ export const CALLOUT_LIFE = 0.8;
 export const CALLOUT_COOLDOWN = 1.1;
 export const CALLOUT_MAX_ACTIVE = 4;
 /** Minimum gap between two tags anywhere (keeps a burst of events from stacking up). */
-export const CALLOUT_MIN_GAP = 0.1;
+export const CALLOUT_MIN_GAP = 0;
 
-/** Pure rate limiter: per-key cooldown, a global minimum gap and a cap on concurrent tags. */
+/** Pure per-key cooldown. Capacity and priority are decided by `PartCallouts`. */
 export class CalloutLimiter {
   private readonly lastAt = new Map<string, number>();
-  private readonly expiries: number[] = [];
-  private lastAny = -Infinity;
 
-  constructor(
-    private readonly cooldown = CALLOUT_COOLDOWN,
-    private readonly maxActive = CALLOUT_MAX_ACTIVE,
-    private readonly life = CALLOUT_LIFE,
-    private readonly minGap = CALLOUT_MIN_GAP,
-  ) {}
+  constructor(private readonly cooldown = CALLOUT_COOLDOWN) {}
 
-  /** True (and the slot is taken) when a tag for `key` may appear at time `now` (seconds). */
-  tryShow(key: string, now: number): boolean {
-    for (let i = this.expiries.length - 1; i >= 0; i--) if (this.expiries[i] <= now) this.expiries.splice(i, 1);
-    if (this.expiries.length >= this.maxActive) return false;
-    if (now - this.lastAny < this.minGap) return false;
+  ready(key: string, now: number): boolean {
     const last = this.lastAt.get(key);
-    if (last !== undefined && now - last < this.cooldown) return false;
-    this.lastAt.set(key, now);
-    this.lastAny = now;
-    this.expiries.push(now + this.life);
-    return true;
+    return last === undefined || now - last >= this.cooldown;
   }
 
-  /** Forgets every cooldown (a new clash starts). */
+  commit(key: string, now: number): void {
+    this.lastAt.set(key, now);
+  }
+
   reset(): void {
     this.lastAt.clear();
-    this.expiries.length = 0;
-    this.lastAny = -Infinity;
   }
 }
 
@@ -58,6 +44,8 @@ interface Slot {
   side: Side;
   slot: SlotId | null;
   tex: string;
+  priority: number;
+  key: string;
 }
 
 export type CalloutResolver = (side: Side, slot: SlotId | null, out: THREE.Vector3) => void;
@@ -107,8 +95,14 @@ export class PartCallouts {
   private readonly cache = new Map<string, THREE.CanvasTexture>();
   private readonly group = new THREE.Group();
   private readonly tmp = new THREE.Vector3();
+  private readonly placedPos: THREE.Vector2[] = [];
   private locale: Locale;
   private stale = false;
+  private avoidX = 0;
+  private avoidY = 0;
+  private avoidUntil = 0;
+  private avoidActive = false;
+  private clock = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -125,7 +119,7 @@ export class PartCallouts {
       sprite.renderOrder = 40;
       sprite.raycast = () => {};
       this.group.add(sprite);
-      this.slots.push({ sprite, mat, age: 0, active: false, side: 'player', slot: null, tex: '' });
+      this.slots.push({ sprite, mat, age: 0, active: false, side: 'player', slot: null, tex: '', priority: 0, key: '' });
     }
   }
 
@@ -151,11 +145,25 @@ export class PartCallouts {
     this.freeStale();
   }
 
-  /** Pops a tag over `part` on `side` (its `slot` when known). `now` is wall seconds. */
-  show(part: PartId, side: Side, slot: SlotId | null, now: number): boolean {
-    if (!this.limiter.tryShow(`${side}:${part}`, now)) return false;
-    const free = this.slots.find((s) => !s.active);
-    if (!free) return false;
+  /**
+   * Pops a tag over `part` on `side` (its `slot` when known). `now` is wall seconds. When all tags
+   * are taken, a higher `priority` replaces the lowest one; an equal or lower one is dropped.
+   */
+  show(part: PartId, side: Side, slot: SlotId | null, now: number, priority = 1): boolean {
+    const id = `${side}:${part}`;
+    // the same part inside its cooldown: a more important report of it upgrades the tag already up
+    const same = this.slots.find((s) => s.active && s.key === id);
+    if (same && priority > same.priority) same.priority = priority;
+    if (!this.limiter.ready(id, now)) return false;
+    let free = this.slots.find((s) => !s.active);
+    if (!free) {
+      let low: Slot | null = null;
+      for (const s of this.slots) if (!low || s.priority < low.priority || (s.priority === low.priority && s.age > low.age)) low = s;
+      if (!low || low.priority >= priority) return false;
+      this.hide(low);
+      free = low;
+    }
+    this.limiter.commit(id, now);
     const key = `${this.locale}:${part}`;
     let tex = this.cache.get(key);
     if (!tex) {
@@ -166,6 +174,8 @@ export class PartCallouts {
     free.mat.needsUpdate = true;
     free.mat.opacity = 0;
     free.tex = key;
+    free.key = id;
+    free.priority = priority;
     free.side = side;
     free.slot = slot;
     free.age = 0;
@@ -174,9 +184,22 @@ export class PartCallouts {
     return true;
   }
 
+  /** The impact point of the latest hit: tags keep clear of the joule badge that pops up there. */
+  setAvoid(x: number, y: number): void {
+    this.avoidX = x;
+    this.avoidY = y;
+    this.avoidUntil = this.clock + 1;
+    this.avoidActive = true;
+  }
+
   /** `camZ` keeps the tag the same size on screen (about 5% of the stage height) as the camera moves. */
   update(dt: number, camZ: number): void {
     const zoom = Math.min(3, Math.max(0.3, camZ * TAG_PER_Z));
+    this.clock += dt;
+    if (this.avoidActive && this.clock > this.avoidUntil) this.avoidActive = false;
+    const tagW = WORLD_W * zoom;
+    const tagH = WORLD_H * zoom;
+    let placed = 0;
     for (const s of this.slots) {
       if (!s.active) continue;
       s.age += dt;
@@ -187,9 +210,20 @@ export class PartCallouts {
       const u = s.age / CALLOUT_LIFE;
       this.resolve(s.side, s.slot, this.tmp);
       const rise = 0.42 + 0.5 * (1 - (1 - u) * (1 - u));
-      s.sprite.position.set(this.tmp.x, this.tmp.y + rise * zoom, 0.9);
+      const x = this.tmp.x;
+      let y = this.tmp.y + rise * zoom;
+      // stay above the joule badge at the impact point
+      if (this.avoidActive && Math.abs(x - this.avoidX) < tagW / 2 + 0.03 * camZ) y = Math.max(y, this.avoidY + 0.06 * camZ + tagH / 2);
+      // never sit on top of a tag already placed this frame
+      for (let i = 0; i < placed; i++) {
+        const o = this.placedPos[i];
+        if (Math.abs(x - o.x) < tagW * 0.95 && Math.abs(y - o.y) < tagH * 1.1) y = o.y + tagH * 1.15;
+      }
+      const o = this.placedPos[placed++] ?? (this.placedPos[placed - 1] = new THREE.Vector2());
+      o.set(x, y);
+      s.sprite.position.set(x, y, 0.9);
       const pop = u < 0.12 ? 0.7 + 0.3 * (u / 0.12) : 1;
-      s.sprite.scale.set(WORLD_W * zoom * pop, WORLD_H * zoom * pop, 1);
+      s.sprite.scale.set(tagW * pop, tagH * pop, 1);
       s.mat.opacity = u < 0.12 ? u / 0.12 : u > 0.6 ? Math.max(0, 1 - (u - 0.6) / 0.4) : 1;
     }
     this.freeStale();
@@ -199,6 +233,7 @@ export class PartCallouts {
   clear(): void {
     for (const s of this.slots) if (s.active) this.hide(s);
     this.limiter.reset();
+    this.avoidActive = false;
     this.freeStale();
   }
 

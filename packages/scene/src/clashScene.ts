@@ -64,6 +64,7 @@ import { ClashVfx, type Anchor } from './clashVfx';
 import { createTextLabel, type TextLabel } from './labelTexture';
 import { DESK_LEVEL, createStageDressing } from './stageDressing';
 import { PartCallouts } from './partCallout';
+import { CalloutPlanner, slotOfPart, type CalloutPlan } from './calloutRules';
 import { LedFaceSet, expressionFor, type LedFace } from './ledFace';
 import { PlaybackClock, prefersReducedMotion } from './playbackClock';
 
@@ -91,23 +92,6 @@ const TAG_CUE: AudioTagCue = {
   weld: 'weld',
   hammer: 'hammer',
   chicken: 'chicken',
-};
-
-/** The part behind each hit audio tag (for the name callouts). */
-const TAG_PART: Readonly<Record<string, PartId>> = {
-  quack: 'duck_head',
-  anvil: 'anvil',
-  spring: 'spring',
-  bomb: 'bomb',
-  saw: 'buzzsaw',
-  oil: 'oil_sprayer',
-  thief: 'mag_thief',
-  mirror: 'reflect_mirror',
-  watch: 'chrono_watch',
-  toast: 'toaster_eject',
-  weld: 'mini_welder',
-  hammer: 'inflatable_hammer',
-  chicken: 'scream_chicken',
 };
 
 interface PartSlotView {
@@ -667,6 +651,7 @@ export function createClashScene(
     gantry.visible = false;
     dimTarget = 0;
     clock.reset();
+    planner.reset();
     lastSnap = null;
     winnerSide = null;
     player.face.reset();
@@ -1012,87 +997,16 @@ export function createClashScene(
     slowSide = loser === 'enemy' && !enemy.root.visible ? 'player' : loser;
   }
 
-  const other = (side: Side): Side => (side === 'player' ? 'enemy' : 'player');
-  const slotOfPart = (snap: ClashSnapshot, side: Side, part: PartId): SlotId | null => {
-    const car = side === 'player' ? snap.player : snap.enemy;
-    if (!car) return null;
-    for (const slot of SLOT_IDS) if (car.parts[slot]?.id === part) return slot;
-    return null;
-  };
-  const ownsPart = (snap: ClashSnapshot, side: Side, part: PartId): boolean => slotOfPart(snap, side, part) !== null;
-  /** Pops the part's name tag over the car that owns it (cooldowns and caps live in `PartCallouts`). */
-  function tag(snap: ClashSnapshot, side: Side, part: PartId, slot?: SlotId | null): void {
-    if (side === 'enemy' && !enemy.root.visible) return;
-    callouts.show(part, side, slot ?? slotOfPart(snap, side, part), nowSec());
-  }
-
+  const planner = new CalloutPlanner();
+  const plans: CalloutPlan[] = [];
   /** Every event that fires a part's effect gets a short name tag over that part. */
   function calloutFor(ev: ClashEvent, snap: ClashSnapshot): void {
-    switch (ev.type) {
-      case 'hit': {
-        for (const t of ev.tags) {
-          const part = TAG_PART[t];
-          if (!part) continue;
-          const side: Side = ownsPart(snap, 'player', part) && ownsPart(snap, 'enemy', part) ? (ev.playerDealt >= ev.enemyDealt ? 'player' : 'enemy') : ownsPart(snap, 'enemy', part) ? 'enemy' : 'player';
-          tag(snap, side, part);
-        }
-        break;
-      }
-      case 'oil_spray':
-        tag(snap, other(ev.car), 'oil_sprayer');
-        break;
-      case 'grapple':
-        tag(snap, ev.car, 'suction_grapple');
-        break;
-      case 'magnet_yank':
-        tag(snap, ev.car, 'magnet');
-        break;
-      case 'thief_steal':
-        tag(snap, ev.car, 'mag_thief');
-        break;
-      case 'reflect':
-        tag(snap, ev.car, 'reflect_mirror');
-        break;
-      case 'lift':
-        tag(snap, ev.car, ev.part);
-        break;
-      case 'saw':
-        tag(snap, ev.car, 'buzzsaw');
-        break;
-      case 'scream':
-        tag(snap, ev.car, 'scream_chicken');
-        break;
-      case 'shrapnel':
-        tag(snap, ev.car, ev.part);
-        break;
-      case 'cracker':
-        tag(snap, ev.car, 'firework');
-        break;
-      case 'missile':
-        tag(snap, ev.car, 'gas_canister');
-        break;
-      case 'stall':
-        if (ev.cause === 'nitro') tag(snap, other(ev.car), 'nitro_brake');
-        else if (ev.cause === 'microwave') tag(snap, other(ev.car), 'microwave_core');
-        else if (ev.cause === 'hammer') tag(snap, other(ev.car), 'inflatable_hammer');
-        break;
-      case 'toast_block':
-        tag(snap, ev.car, 'toaster_eject');
-        break;
-      case 'chrono_save':
-        tag(snap, ev.car, 'chrono_watch');
-        break;
-      case 'weld_plate':
-        tag(snap, ev.car, 'mini_welder');
-        break;
-      case 'second_slam':
-        tag(snap, ev.car, 'anvil');
-        break;
-      case 'bomb_blast':
-        tag(snap, ev.car, 'bomb');
-        break;
-      default:
-        break;
+    if (ev.type === 'hit') callouts.setAvoid(ev.x, ev.y);
+    plans.length = 0;
+    planner.plan(ev, snap, plans);
+    for (const p of plans) {
+      if (p.side === 'enemy' && !enemy.root.visible) continue;
+      callouts.show(p.part, p.side, slotOfPart(snap, p.side, p.part), nowSec(), p.priority);
     }
   }
 

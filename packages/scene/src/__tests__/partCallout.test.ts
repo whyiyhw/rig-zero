@@ -7,34 +7,17 @@ import { CALLOUT_COOLDOWN, CALLOUT_LIFE, CALLOUT_MAX_ACTIVE, CalloutLimiter, Par
 describe('CalloutLimiter', () => {
   it('gives each key a cooldown', () => {
     const l = new CalloutLimiter();
-    expect(l.tryShow('player:buzzsaw', 0)).toBe(true);
-    expect(l.tryShow('player:buzzsaw', 0.3)).toBe(false);
-    expect(l.tryShow('player:buzzsaw', CALLOUT_COOLDOWN + 0.01)).toBe(true);
-  });
-  it('a saw that fires every tick shows a handful of tags, not one per tick', () => {
-    const l = new CalloutLimiter();
-    let shown = 0;
-    for (let i = 0; i < 360; i++) if (l.tryShow('player:buzzsaw', i / 60)) shown++;
-    expect(shown).toBeLessThanOrEqual(Math.ceil(6 / CALLOUT_COOLDOWN));
-  });
-  it('caps concurrent tags and frees them when they expire', () => {
-    const l = new CalloutLimiter(0, CALLOUT_MAX_ACTIVE, CALLOUT_LIFE, 0);
-    let ok = 0;
-    for (let i = 0; i < 10; i++) if (l.tryShow(`k${i}`, 0)) ok++;
-    expect(ok).toBe(CALLOUT_MAX_ACTIVE);
-    expect(l.tryShow('late', CALLOUT_LIFE + 0.01)).toBe(true);
-  });
-  it('has a minimum gap between any two tags', () => {
-    const l = new CalloutLimiter();
-    expect(l.tryShow('a', 0)).toBe(true);
-    expect(l.tryShow('b', 0.01)).toBe(false);
-    expect(l.tryShow('b', 0.2)).toBe(true);
+    expect(l.ready('player:buzzsaw', 0)).toBe(true);
+    l.commit('player:buzzsaw', 0);
+    expect(l.ready('player:buzzsaw', 0.3)).toBe(false);
+    expect(l.ready('player:buzzsaw', CALLOUT_COOLDOWN + 0.01)).toBe(true);
+    expect(l.ready('enemy:buzzsaw', 0.3)).toBe(true);
   });
   it('reset clears cooldowns', () => {
     const l = new CalloutLimiter();
-    l.tryShow('a', 0);
+    l.commit('a', 0);
     l.reset();
-    expect(l.tryShow('a', 0.01)).toBe(true);
+    expect(l.ready('a', 0.01)).toBe(true);
   });
 });
 
@@ -89,6 +72,41 @@ describe('PartCallouts', () => {
     }
     c.update(CALLOUT_LIFE + 0.1, 6);
     expect(c.activeCount).toBe(0);
+    c.dispose();
+  });
+
+  it('a continuous effect (saw every tick for 6 s) shows a handful of tags, not one per tick', () => {
+    const { c } = make();
+    let shown = 0;
+    for (let i = 0; i < 360; i++) if (c.show('buzzsaw', 'player', null, i / 60)) shown++;
+    expect(shown).toBeLessThanOrEqual(Math.ceil(6 / CALLOUT_COOLDOWN));
+    c.dispose();
+  });
+
+  it('two tags in the same instant both show (no global gap)', () => {
+    const { c } = make();
+    expect(c.show('wedge', 'player', 'front', 0, 2.5)).toBe(true);
+    expect(c.show('anvil', 'enemy', 'front', 0, 2)).toBe(true);
+    expect(c.activeCount).toBe(2);
+    c.dispose();
+  });
+
+  it('when full, a higher priority replaces the lowest; an equal or lower one is dropped', () => {
+    const { c } = make();
+    const ids = ['anvil', 'bomb', 'spring', 'wedge', 'magnet'] as const;
+    for (let i = 0; i < CALLOUT_MAX_ACTIVE; i++) expect(c.show(ids[i], 'enemy', null, 0, 1)).toBe(true);
+    expect(c.show('magnet', 'enemy', null, 0, 1)).toBe(false);
+    expect(c.show('magnet', 'player', null, 0, 2.5)).toBe(true);
+    expect(c.activeCount).toBe(CALLOUT_MAX_ACTIVE);
+    c.dispose();
+  });
+
+  it('a dedicated report of a part upgrades the rider tag already up instead of being lost', () => {
+    const { c } = make();
+    for (const [i, id] of (['bomb', 'spring', 'wedge'] as const).entries()) c.show(id, 'enemy', null, i * 0.01, 1);
+    expect(c.show('buzzsaw', 'player', null, 0.05, 1.5)).toBe(true); // 4th tag: full now
+    expect(c.show('buzzsaw', 'player', null, 0.06, 2.5)).toBe(false); // inside the cooldown, upgrades only
+    expect(c.show('anvil', 'enemy', null, 0.07, 1)).toBe(false); // full, not important enough
     c.dispose();
   });
 });

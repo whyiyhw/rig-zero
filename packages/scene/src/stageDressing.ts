@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { TRACK_END } from '@core/clash';
-import { PALETTE, createOutlinedMesh } from './toonOutline';
+import { createOutlinedMesh } from './toonOutline';
 
 /** Where the desk (the floor a machine lands on when it leaves the rail) sits; the rail top is y = 0. */
 export const DESK_LEVEL = -0.35;
@@ -547,7 +547,7 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
 
   // wall
   const wallCanvas = paintWall();
-  const wallTex = wallCanvas ? texOf(wallCanvas, 6, 1, 4) : null;
+  const wallTex = wallCanvas ? texOf(wallCanvas, 6, 1, 1) : null;
   if (wallTex) textures.push(wallTex);
   const wall = plane(WALL_TILE_W * 6, WALL_TILE_H, wallTex, 0xd9d9d1);
   wall.position.set(0, WALL_TILE_H / 2 + DESK_LEVEL, -3.9);
@@ -555,7 +555,7 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
 
   // floor (extends well in front of the rail so no bare background shows at the bottom of a portrait view)
   const floorCanvas = paintFloor();
-  const floorTex = floorCanvas ? texOf(floorCanvas, 20, 17.5, 8) : null;
+  const floorTex = floorCanvas ? texOf(floorCanvas, 20, 17.5, 1) : null;
   if (floorTex) textures.push(floorTex);
   const floor = plane(80, 70, floorTex, 0xc8c8c1);
   floor.rotation.x = -Math.PI / 2;
@@ -564,7 +564,7 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
 
   // measuring tape + lane paint along the near edge of the rail
   const rulerCanvas = paintRuler();
-  const rulerTex = rulerCanvas ? texOf(rulerCanvas, 16, 1, 4) : null;
+  const rulerTex = rulerCanvas ? texOf(rulerCanvas, 16, 1, 1) : null;
   if (rulerTex) textures.push(rulerTex);
   const ruler = plane(64, 0.3, rulerTex, 0xf2c500);
   ruler.rotation.x = -Math.PI / 2;
@@ -580,30 +580,31 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
   // props behind the rail, kept to the sides so the centre stays clear of the clash
   const props: THREE.Mesh[] = [];
   const crate = (x: number, y: number, z: number, s: number, color: number, strap: number): void => {
-    const m = createOutlinedMesh(new THREE.BoxGeometry(s, s, s), color, 2);
+    const m = createOutlinedMesh(new THREE.BoxGeometry(s, s, s), color, 1);
     m.position.set(x, DESK_LEVEL + y + s / 2, z);
-    const band = createOutlinedMesh(new THREE.BoxGeometry(s * 1.02, s * 0.16, s * 1.02), strap, 1.5);
+    const band = createOutlinedMesh(new THREE.BoxGeometry(s * 1.02, s * 0.16, s * 1.02), strap, 0.8);
     m.add(band);
     props.push(m, band);
     root.add(m);
   };
   const barrel = (x: number, z: number, color: number): void => {
-    const m = createOutlinedMesh(new THREE.CylinderGeometry(0.32, 0.32, 0.85, 18), color, 2);
+    const m = createOutlinedMesh(new THREE.CylinderGeometry(0.32, 0.32, 0.85, 18), color, 1);
     m.position.set(x, DESK_LEVEL + 0.425, z);
-    const ring = createOutlinedMesh(new THREE.CylinderGeometry(0.335, 0.335, 0.08, 18), PALETTE.charcoal, 1.5);
+    const ring = createOutlinedMesh(new THREE.CylinderGeometry(0.335, 0.335, 0.08, 18), 0x45484f, 0.8);
     m.add(ring);
     props.push(m, ring);
     root.add(m);
   };
-  crate(-3.9, 0, -2.5, 0.95, 0xf1f1ea, PALETTE.safetyOrange);
-  crate(-3.85, 0.95, -2.5, 0.62, PALETTE.calibYellow, PALETTE.charcoal);
-  crate(3.9, 0, -2.6, 0.8, PALETTE.safetyOrange, PALETTE.charcoal);
-  barrel(-5.4, -2.4, PALETTE.charcoal);
-  barrel(-4.8, -2.7, PALETTE.safetyOrange);
-  barrel(5.3, -2.5, PALETTE.calibYellow);
-  crate(7.6, 0, -2.5, 1.05, 0xf1f1ea, PALETTE.charcoal);
-  crate(-8.6, 0, -2.6, 0.9, PALETTE.safetyOrange, 0xf1f1ea);
-  barrel(9.3, -2.5, PALETTE.charcoal);
+  // muted on purpose (lower saturation, thin outline) and kept away from the rail ends, where a
+  // beaten machine comes to rest: the machines must be the loudest things in the picture
+  crate(-3.9, 0, -2.5, 0.95, 0xc3c3bc, 0x7b7f86);
+  crate(-3.85, 0.95, -2.5, 0.62, 0xb7ae86, 0x7b7f86);
+  crate(3.9, 0, -2.6, 0.8, 0xb9a08f, 0x7b7f86);
+  barrel(3.2, -2.45, 0x5b5f67);
+  barrel(-11.5, -2.4, 0x5b5f67);
+  barrel(11.4, -2.5, 0x8a8f96);
+  crate(12.6, 0, -2.5, 1.05, 0xc3c3bc, 0x7b7f86);
+  crate(-12.8, 0, -2.6, 0.9, 0xb9a08f, 0x7b7f86);
   for (const p of props) {
     geos.push(p.geometry);
   }
