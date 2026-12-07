@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeVsCode, encodeVsCode } from '@core/codec';
 import { SEED_GHOSTS } from '@core/draft';
 import { isTameGhostBuild } from '@core/seedGhosts';
-import { LOCALE_REGISTRY, MESSAGES, localeEntry, type Locale } from '@core/i18n';
+import { LOCALE_REGISTRY, MESSAGES, formatMessage, localeEntry, type Locale } from '@core/i18n';
 import { makeBuild } from '@core/parts';
 import type { AssetEntry, CertificateParams, HudState, ManifestV2 } from '@core/contracts';
 import type { EnemyIntel, RoundStatus } from '@core/clashTypes';
-import { createBrawlerHud, renderActions } from '../brawlerHud';
+import { createBrawlerHud, renderActions, renderUtilRow } from '../brawlerHud';
+import { createChangelogModal, renderChangelogHtml } from '../changelogModal';
 import { createCertificateModal, renderCertificateHtml } from '../certificateModal';
 import { createCodexModal, DEFAULT_MANIFEST, renderCodexHtml } from '../codexModal';
 import { fetchGhostFeed, GHOST_TIMEOUT_MS, seedGhostsForRound, submitGhost } from '../ghostClient';
@@ -14,7 +15,8 @@ import { createLocaleStore } from '../locale';
 import { createGarageStore, ACHIEVEMENTS_STORAGE_KEY, CODEX_STORAGE_KEY, GARAGE_STORAGE_KEY } from '../garageStorage';
 import { badgeIconUrl, createGarageModal, renderGarageHtml, renderToastsHtml, type GarageView } from '../garageModal';
 import { addToGarage, makeGarageEntry, recordBuildInCodex, EMPTY_CODEX, ACHIEVEMENT_IDS, type GarageEntry } from '@core/achievements';
-import { BRAWLER_CSS } from '../uiKit';
+import { BRAWLER_CSS, esc } from '../uiKit';
+import { RELEASES, VERSION, VERSION_DATE, type ReleaseId } from '@core/version';
 
 // ---------------------------------------------------------------- fake DOM
 class FakeEl {
@@ -677,7 +679,7 @@ describe('ui source hygiene', () => {
   const GAMBLING = /\b(bets?|betting|jackpots?|casinos?|gambl\w*|wager\w*|payouts?|poker\s*chips?)\b|赌博?|筹码|赔率|金币|钞票/i;
   const CDN = /https?:\/\/(cdn\.|unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|fonts\.googleapis\.com)/i;
   it('has the expected modules', () => {
-    for (const f of ['locale', 'brawlerHud', 'codexModal', 'certificateModal', 'ghostClient', 'garageStorage', 'garageModal']) expect(files).toContain(`${f}.ts`);
+    for (const f of ['locale', 'brawlerHud', 'codexModal', 'certificateModal', 'ghostClient', 'garageStorage', 'garageModal', 'changelogModal']) expect(files).toContain(`${f}.ts`);
   });
   it.each(files)('%s: no hardcoded CJK copy, gambling terms or CDN urls', (f: string) => {
     const src = read(f);
@@ -1003,5 +1005,187 @@ describe('garage in the hud and the codex', () => {
       expect(MESSAGES.zh.achievements[id].name).not.toBe('');
       expect(MESSAGES.en.achievements[id].name).not.toBe('');
     }
+  });
+});
+
+// ---------------------------------------- release notes (version line + sheet)
+describe('release notes: the version line and the sheet', () => {
+  const CHANGELOG = Object.values(import.meta.glob<string>('/CHANGELOG.md', { query: '?raw', import: 'default', eager: true }))[0] ?? '';
+  /** Version -> release day, one entry per `## ... vX.Y.Z ... YYYY-MM-DD` heading of CHANGELOG.md. */
+  const loggedReleases = (): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const line of CHANGELOG.split('\n')) {
+      if (!line.startsWith('## ')) continue;
+      const version = /\bv(\d+(?:\.\d+)*)/.exec(line)?.[1];
+      const date = /\d{4}-\d{2}-\d{2}/.exec(line)?.[0];
+      if (version && date && !(version in out)) out[version] = date;
+    }
+    return out;
+  };
+  const semver = (v: string): number[] => v.split('.').map(Number);
+  /** Positive when `a` is the newer version. */
+  const byAge = (a: string, b: string): number => {
+    const [x, y] = [semver(a), semver(b)];
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+    return 0;
+  };
+  const codes: Locale[] = LOCALE_REGISTRY.map((e) => e.code);
+  const versionLine = (code: Locale): string => formatMessage(MESSAGES[code].changelog.versionLine, { v: VERSION });
+
+  it('VERSION is the newest version of CHANGELOG.md (a new heading there means a new top entry in RELEASES), and every listed release matches its logged date', () => {
+    expect(CHANGELOG).toContain('CHANGELOG');
+    const logged = loggedReleases();
+    expect(Object.keys(logged).length).toBeGreaterThan(5);
+    const newest = Object.keys(logged).sort(byAge).pop() as string;
+    expect(VERSION).toBe(newest);
+    // one source: the running version and its day are the newest entry of the list
+    expect(VERSION).toBe(RELEASES[0].version);
+    expect(VERSION_DATE).toBe(RELEASES[0].date);
+    for (const r of RELEASES) expect(logged[r.version], r.version).toBe(r.date);
+  });
+
+  it('lists the running version and three to five earlier ones, newest first, each with a day and 2-4 notes per language', () => {
+    expect(RELEASES.length).toBeGreaterThanOrEqual(4);
+    expect(RELEASES.length).toBeLessThanOrEqual(6);
+    for (let i = 1; i < RELEASES.length; i++) expect(byAge(RELEASES[i - 1].version, RELEASES[i].version), `${RELEASES[i - 1].version} > ${RELEASES[i].version}`).toBeGreaterThan(0);
+    expect(new Set(RELEASES.map((r) => r.version)).size).toBe(RELEASES.length);
+    for (const r of RELEASES) {
+      expect(r.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      for (const code of codes) {
+        const notes = MESSAGES[code].changelog.releases[r.version as ReleaseId];
+        expect(notes, `${code} ${r.version}`).toBeDefined();
+        expect(notes.changes.length, `${code} ${r.version}`).toBeGreaterThanOrEqual(2);
+        expect(notes.changes.length, `${code} ${r.version}`).toBeLessThanOrEqual(4);
+        for (const line of notes.changes) expect(line, line).toBe(line.trim());
+      }
+    }
+  });
+
+  it('keeps the notes player-facing: no card ids, commits, file names or engineering jargon', () => {
+    const internal: Array<[string, RegExp]> = [
+      ['card id', /\bc_[a-z0-9]{4,}\b/],
+      ['commit hash', /\b[0-9a-f]{7,40}\b/],
+      ['file name', /\b[\w-]+\.(?:ts|tsx|js|mjs|json|glb|css|html)\b/],
+      ['english jargon', /\b(?:refactor\w*|lint\w*|typecheck|deploy\w*|bundle|chunks?|merge gate|unit tests?|coverage)\b/i],
+      ['chinese jargon', /重构|提交|合并|门禁|单测|部署|分支|代码|编译|依赖/],
+    ];
+    for (const code of codes) {
+      for (const r of RELEASES) {
+        for (const line of MESSAGES[code].changelog.releases[r.version as ReleaseId].changes) {
+          for (const [what, re] of internal) expect(line, `${what}: ${line}`).not.toMatch(re);
+        }
+      }
+    }
+  });
+
+  it('shows the version once: a quiet last line of the menu panel, never a top-bar button, nothing on the battle page', () => {
+    for (const code of codes) {
+      const text = versionLine(code);
+      expect(text).toContain(VERSION);
+      const open = renderUtilRow(code, 'prep', false, true);
+      const panel = open.slice(open.indexOf('pb-menu__panel'));
+      // the panel carries no version button, only the line, after its buttons
+      expect(open.match(/data-role="version"/g)).toHaveLength(1);
+      expect(panel).toContain(`data-role="version">${text}</div>`);
+      expect(panel.indexOf('data-role="version"')).toBeGreaterThan(panel.lastIndexOf('<button'));
+      expect(renderUtilRow(code, 'prep', false, false)).toContain(`data-role="version">${text}</div>`);
+      expect(open.slice(0, open.indexOf('pb-menu__panel'))).not.toContain(VERSION);
+      // the battle page has no menu, so no version line either
+      const battle = renderUtilRow(code, 'battle', false, false, false);
+      expect(battle).not.toContain('data-role="version"');
+      expect(battle).not.toContain('data-act="changelog"');
+    }
+  });
+
+  it('the menu offers the sheet once, after Restart, in the menu language', () => {
+    for (const code of codes) {
+      const html = renderActions(code);
+      expect(html.match(/data-act="changelog"/g)).toHaveLength(1);
+      // after the gameplay entries; a sibling card may append its own item behind it
+      expect(html.indexOf('data-act="changelog"')).toBeGreaterThan(html.indexOf('data-act="restart"'));
+      expect(html).toContain(`<button class="pb-btn" type="button" data-act="changelog">${MESSAGES[code].changelog.menu}</button>`);
+    }
+  });
+
+  it('sheet: the running version first and tagged as current, then the earlier ones, each with its day and notes', () => {
+    for (const code of codes) {
+      const C = MESSAGES[code].changelog;
+      const html = renderChangelogHtml(code);
+      expect([...html.matchAll(/data-version="([^"]+)"/g)].map((m) => m[1])).toEqual(RELEASES.map((r) => r.version));
+      expect(html.match(/pb-rel--current/g)).toHaveLength(1);
+      for (const r of RELEASES) {
+        expect(html).toContain(`<section class="pb-rel${r.version === VERSION ? ' pb-rel--current' : ''}" data-version="${r.version}">`);
+        expect(html).toContain(`<span class="pb-rel__date">${r.date}</span>`);
+        for (const line of C.releases[r.version as ReleaseId].changes) expect(html).toContain(`<li>${esc(line)}</li>`);
+      }
+      expect(html).toContain(`aria-label="${C.title}"`);
+      expect(html).toContain(`data-act="close">${C.close}</button>`);
+    }
+    expect(renderChangelogHtml('en')).not.toContain(MESSAGES.zh.changelog.title);
+    expect(renderChangelogHtml('zh')).not.toContain(MESSAGES.en.changelog.title);
+  });
+
+  it('is closed until the menu entry is tapped; the entry closes the menu, and button or backdrop closes the sheet', () => {
+    const { hud, root } = makeHud();
+    hud.render(hudState());
+    const util = (): string => byClass(root, 'pb-util-row').innerHTML;
+    expect(hud.changelog.isOpen()).toBe(false);
+    expect(hud.isModalOpen()).toBe(false);
+    expect(util()).toContain('pb-menu__panel" style="display:none"');
+    click(root, 'menu');
+    expect(util()).toContain('pb-menu__panel" style="display:flex"');
+    click(root, 'changelog');
+    expect(hud.changelog.isOpen()).toBe(true);
+    expect(hud.isModalOpen()).toBe(true);
+    expect(util()).toContain('pb-menu__panel" style="display:none"');
+    click(hud.changelog.element as unknown as FakeEl, 'close');
+    expect(hud.changelog.isOpen()).toBe(false);
+    expect(hud.isModalOpen()).toBe(false);
+    hud.changelog.open();
+    expect(hud.isModalOpen()).toBe(true);
+    (hud.changelog.element as unknown as FakeEl).fire('click', { target: hud.changelog.element, closest: () => null });
+    expect(hud.changelog.isOpen()).toBe(false);
+    expect(hud.isModalOpen()).toBe(false);
+  });
+
+  it('redraws in place on a language switch while open (setLocale, and a render that carries a new locale)', () => {
+    const { hud, root } = makeHud();
+    hud.changelog.open();
+    const node = hud.changelog.element as unknown as FakeEl;
+    expect(node.className).toContain('pb-modal--open');
+    expect(node.innerHTML).toContain(MESSAGES.zh.changelog.title);
+    hud.setLocale('en');
+    expect(hud.changelog.isOpen()).toBe(true);
+    expect(node.innerHTML).toContain(MESSAGES.en.changelog.title);
+    expect(node.innerHTML).not.toContain(MESSAGES.zh.changelog.title);
+    expect(byClass(root, 'pb-util-row').innerHTML).toContain(`data-role="version">${versionLine('en')}</div>`);
+    hud.render(hudState({ locale: 'zh' }));
+    expect(hud.changelog.isOpen()).toBe(true);
+    expect(node.innerHTML).toContain(MESSAGES.zh.changelog.title);
+  });
+
+  it('dispose() closes the sheet and takes its element out', () => {
+    const { hud } = makeHud();
+    hud.changelog.open();
+    hud.dispose();
+    const node = hud.changelog.element as unknown as FakeEl;
+    expect(hud.changelog.isOpen()).toBe(false);
+    expect(node.parent).toBeNull();
+    expect(node.className).not.toContain('pb-modal--open');
+  });
+
+  it('layout: small print in the menu, the sheet on the codex layer and under the top bar', () => {
+    const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
+    const z = (sel: string): number => Number(/z-index: (\d+)/.exec(rule(sel))?.[1] ?? 0);
+    expect(rule('.pb-menu__ver')).toContain('white-space: nowrap');
+    expect(rule('.pb-menu__ver')).toContain('font-size: 11px');
+    expect(rule('.pb-rel__list li')).toContain('overflow-wrap: anywhere');
+    expect(z('.pb-modal--rel')).toBe(z('.pb-modal--codex'));
+    expect(z('.pb-modal--rel')).toBeGreaterThan(z('.pb-modal'));
+    expect(z('.pb-util-row')).toBeGreaterThan(z('.pb-modal--rel'));
+    const m = createChangelogModal(mount().el, { locale: 'zh' });
+    expect(m.element.className).toContain('pb-modal--rel');
+    expect(m.element.className).not.toContain('pb-modal--open');
+    expect(m.isOpen()).toBe(false);
   });
 });
