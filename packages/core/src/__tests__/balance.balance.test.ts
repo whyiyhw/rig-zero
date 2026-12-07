@@ -230,18 +230,46 @@ describe('10,000-clash balance and tempo probe', () => {
 });
 
 describe('novice on-ramp (v0.2.2)', () => {
-  // Measured after tuning (1,000 runs per policy, knob untouched, no bounty, plain re-launch after defeat):
-  //   random picks: pass R2 0.85, R3 0.83, R4 0.29, R5 0.15, R6 0.03
-  //   rarest-card : pass R2 0.79, R3 0.68, R4 0.09, R5 0.04, R6 0.00
-  // Before tuning: random R2 0.53 / R3 0.41; rarest R2 0.50 / R3 0.10.
-  it('lets a first-time player clear R2 (>=70%) and R3 (>=50%) but keeps R5-R6 hard', { timeout: 60000 }, () => {
-    for (const kind of ['random', 'rarest'] as const) {
-      const s = sweepNovice(kind, 1000);
-      expect(s.pass[1], `${kind} R2`).toBeGreaterThanOrEqual(0.7);
-      expect(s.pass[2], `${kind} R3`).toBeGreaterThanOrEqual(0.5);
-      expect(s.pass[4], `${kind} R5`).toBeLessThanOrEqual(0.5);
-      expect(s.factory, `${kind} factory`).toBeLessThanOrEqual(0.2);
-    }
+  // Cumulative pass rate per round (R2..R6), 1,000 runs per policy, plain re-launch after a defeat.
+  // Offline opponents come from `pickFromPool` (lighter half after a lost round), which is also the
+  // deterministic stand-in for Jev's matchmaker.
+  //
+  //                      R2    R3    R4    R5    R6 (factory)
+  //   v0.2.1 random      0.53  0.41  -     -     -
+  //   v0.2.2a random     0.85  0.83  0.29  0.15  0.03   <- the R3->R4 cliff
+  //   v0.2.2a rarest     0.79  0.68  0.09  0.04  0.00
+  //   now random         0.85  0.82  0.76  0.63  0.45
+  //   now rarest         0.78  0.69  0.50  0.34  0.16
+  //   now random @1.4x   1.00  1.00  0.97  0.87  0.76
+  //   now skilled @1.4x  1.00  0.99  0.98  0.87  0.67
+  const maxDrop = (pass: readonly number[]): number => {
+    let worst = 0;
+    for (let r = 2; r < 6; r++) worst = Math.max(worst, pass[r - 1] - pass[r]);
+    return worst;
+  };
+
+  it('a first-time player (knob untouched) climbs a smooth curve: no round drops more than 0.2', { timeout: 60000 }, () => {
+    const random = sweepNovice('random', 1000);
+    expect(random.pass[1], 'random R2').toBeGreaterThanOrEqual(0.8);
+    expect(random.pass[2], 'random R3').toBeGreaterThanOrEqual(0.7);
+    expect(random.pass[3], 'random R4').toBeGreaterThanOrEqual(0.55);
+    expect(random.pass[4], 'random R5').toBeGreaterThanOrEqual(0.45);
+    expect(random.pass[5], 'random R6').toBeGreaterThanOrEqual(0.33);
+    expect(random.pass[5], 'random R6').toBeLessThanOrEqual(0.48);
+    expect(maxDrop(random.pass), 'random worst drop').toBeLessThanOrEqual(0.2);
+
+    const rarest = sweepNovice('rarest', 1000);
+    expect(rarest.pass[1], 'rarest R2').toBeGreaterThanOrEqual(0.7);
+    expect(rarest.pass[2], 'rarest R3').toBeGreaterThanOrEqual(0.6);
+    expect(maxDrop(rarest.pass), 'rarest worst drop').toBeLessThanOrEqual(0.2);
+  });
+
+  it('turning the knob or drafting well helps, but the final round is never a formality', { timeout: 60000 }, () => {
+    const skilled = sweepNovice('skilled', 1000, 1.4);
+    expect(skilled.factory, 'skilled factory').toBeGreaterThanOrEqual(0.5);
+    expect(skilled.factory, 'skilled factory').toBeLessThanOrEqual(0.85);
+    const knob = sweepNovice('random', 1000, 1.4);
+    expect(knob.factory, 'random @1.4x factory').toBeLessThanOrEqual(0.85);
   });
 
   it('a skilled player (counter rig, knob turned) is still not stonewalled late', () => {

@@ -51,11 +51,13 @@ KV 绑定 `RIG0_GHOSTS` 与非密钥变量写在仓库根 `wrangler.toml`；`wra
 | `GHOSTS_MODE` | `on`（默认）/ `readonly` / `off` | 异步幽灵池熔断：`readonly` 只读不收新记录，`off` 直接回 `disabled` |
 | `JEV_API_KEY` | Secret | OpenRouter Key。未配置时 Jev 完全关闭，零报错退回 KV / 本地种子 |
 | `JEV_MODE` | `on` / `matchmaker_only` / `off`（默认 `off`） | `on` = 匹配导演 + 宿敌（R4/R6）；`matchmaker_only` 只做匹配 |
-| `JEV_API_URL` | 默认 `https://openrouter.ai/api/v1/chat/completions` | OpenAI 兼容 chat/completions 地址 |
-| `JEV_MODEL` | 默认 `minimax/minimax-m3.1-flash` | 模型名（anthropic/*、google/* 在 OpenRouter 有地区 403） |
+| `JEV_API_URL` | 默认 `https://openrouter.ai/api/alpha/decisions` | Jev decisions 接口（不是 chat/completions：请求体是 `state` + `questions`，回答是每个问题的 `choice` / `probabilities` / `confidence`） |
+| `JEV_MODEL` | 默认 `typesafe/jev-1.14-20261014` | Jev 决策模型（TypeSafe）。只能走 decisions 接口，chat/completions 会回 400 |
 | `JEV_BG_TIMEOUT_MS` | 默认 `5000`，夹在 `[1000, 8000]` | 后台（`waitUntil`）调用超时。GET 不再同步等 Jev：未命中先返回 KV/空，后台结果按 `jev:{round}:{mode}:{summaryBucket}` 缓存约 600s，下一次同分桶请求命中后返回 `source=jev`；同分桶有在途调用时不重复发 |
 
-日志只记脱敏枚举 `timeout | http_error | illegal_build | disabled`。`?test=1` 与 R6 `?vs=CODE` 不走此接口。
+日志只记脱敏枚举 `timeout | http_error | illegal_build | low_confidence | disabled`。`?test=1` 与 R6 `?vs=CODE` 不走此接口。
+
+Jev 每次只答两个 `choice` 问题：从候选里挑对手（`opponent`），再给这个对手贴意图标签（`intent`，五个 `AI_INTENT_KEYS`）。候选由 `packages/core/src/matchmaker.ts` 先筛：按「重量级」（船体 + 零件耐久、质量、超频推力）排序，打输过一轮后只留较轻的一半，再从轻到重均匀取至多 4 个；Jev 对对手选择的 `confidence < 0.3` 时丢弃，回到确定性挑选。离线（无 Key、超时、`?test=1`）走同一个 `pickFromPool` 规则，balance 套件也用它模拟 Jev。
 
 ## 目录
 
