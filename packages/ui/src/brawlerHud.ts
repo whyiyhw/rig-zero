@@ -10,7 +10,8 @@ import { AI_INTENT_KEYS, CHASSIS_IDS, type ChassisId, type Loadout, type PartId,
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, type Locale } from '@core/i18n';
-import { installedParts, ROUND_COUNT } from '@core/parts';
+import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf, partInfoOf, ROUND_COUNT } from '@core/parts';
+import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
 import type { ThreatKey, AdviceReason } from '@core/guidance';
 import type { SlotId, WinReason } from '@core/clashTypes';
 import { createCertificateModal, type CertificateModal } from './certificateModal';
@@ -18,7 +19,7 @@ import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
 import { getLocale, setLocale as setSharedLocale } from './locale';
-import { renderOpponentCard, renderOfferPreview, renderPartCard, type PreviewCardData } from './partInfo';
+import { renderOpponentCard, renderPartCard, type PreviewCardData } from './partInfo';
 import { actionOf, ensureStyles, esc, isTextFieldFocused, localeButtonLabel, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
 
@@ -43,6 +44,8 @@ export interface BrawlerHudActions {
   onPreviewOffer?(uid: string): void;
   /** The preview card's close button (or tapping outside it). */
   onClosePreview?(): void;
+  /** The overclock slider moved; the value is already a legal detent. */
+  onOverclock?(value: number): void;
 }
 
 export interface BrawlerHudOptions {
@@ -80,6 +83,11 @@ export interface HudViewExtras {
   /** Why the last round was lost, for the repair page. */
   readonly defeatReason?: WinReason | null;
   readonly leverLocked?: boolean;
+  /** Predicted impact (J) of the current machine against the current opponent, for the chip beside the car. */
+  readonly predicted?: number;
+  readonly danger?: boolean;
+  readonly overclock?: number;
+  readonly knobVisible?: boolean;
   /** Result panel may show "back to prep" (false on the final verdict, which opens the certificate). */
   readonly canReturn?: boolean;
 }
@@ -117,15 +125,20 @@ export function renderTopCard(state: HudState, locale: Locale): string {
   const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
   const ai = readAiTag(state.intel) ?? readAiTag(state);
   const aiBadge = ai?.provider
-    ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(aiBadgeText(locale, ai))}</span>` +
-      (aiIntentText(locale, ai) ? `<span class="pb-badge pb-badge--intent" data-intent="${esc(ai.intentKey ?? '')}">${esc(aiIntentText(locale, ai))}</span>` : '')
+    ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(aiBadgeText(locale, ai))}</span>`
+    : '';
+  const prep = viewOfPhase(state.phase) === 'prep';
+  const foe = state.opponent
+    ? prep && state.intel
+      ? `<button class="pb-foe" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-foe__name">${esc(state.opponent)}</span></button>`
+      : `<span class="pb-foe pb-foe--static"><span class="pb-foe__name">${esc(state.opponent)}</span></span>`
     : '';
   return (
-    `<span class="pb-badge">${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}</span>` +
+    `<span class="pb-badge" title="${esc(formatMessage(M.hud.roundOf, { n: Math.min(Math.max(state.round, 1), ROUND_COUNT), total: ROUND_COUNT }))}">${Math.min(Math.max(state.round, 1), ROUND_COUNT)}/${ROUND_COUNT}</span>` +
     `<span class="pb-dots" role="list">${dots}</span>` +
     `<span class="pb-shield" role="img" aria-label="${esc(M.hud.integrity)} ${state.integrity}/${state.integrityMax}">${cells}</span>` +
-    (state.opponent ? `<span class="pb-badge pb-badge--vs">${esc(state.opponent)}</span>` : '') +
-    (state.vsLabel ? `<span class="pb-badge pb-badge--vs">${esc(M.hud.vsBadge)} ${esc(state.vsLabel)}</span>` : '') +
+    foe +
+    (state.vsLabel ? `<span class="pb-badge pb-badge--vs pb-badge--challenge">${esc(M.hud.vsBadge)} ${esc(state.vsLabel)}</span>` : '') +
     aiBadge
   );
 }
@@ -161,24 +174,26 @@ export function renderActions(locale: Locale, muted: boolean): string {
   );
 }
 
-export function renderPills(state: HudState, locale: Locale): string {
+/** Predicted impact chip (+ the -> delta after an install) and the active synergy tags, beside the machine. */
+export function renderPred(state: HudState, locale: Locale, delta: { from: number; to: number } | null): string {
   const M = MESSAGES[locale];
-  const extras = state as HudState & HudBuildExtras;
-  const out: string[] = [];
-  if (extras.loadout) {
-    for (const p of installedParts({ loadout: extras.loadout, stars: extras.stars })) {
-      out.push(
-        `<button type="button" class="pb-pill pb-pill--star${p.star}" data-star="${p.star}" data-act="info" data-part="${p.id}" data-hover="1">${esc(M.parts[p.id].name)} ${esc(M.star[p.star - 1])}</button>`,
-      );
-    }
-  }
-  for (const id of state.synergies) {
-    out.push(`<span class="pb-pill pb-pill--syn" data-synergy="${id}">${SYNERGY_GLYPH[id]} ${esc(M.synergy[id].name)}</span>`);
-  }
-  if (state.round >= CHASSIS_ROUND && state.phase === 'build') {
-    out.push(`<button class="pb-btn" type="button" data-act="refit">${esc(M.codex.chassisTitle)}</button>`);
-  }
-  return out.join('');
+  const x = state as HudState & HudViewExtras;
+  const j = Math.round(x.predicted ?? 0);
+  const syn = state.synergies
+    .map((id) => `<span class="pb-pill pb-pill--syn" data-synergy="${id}">${SYNERGY_GLYPH[id]} ${esc(M.synergy[id].name)}</span>`)
+    .join('');
+  return (
+    `<span class="pb-pred__chip${x.danger ? ' pb-pred__chip--danger' : ''}" data-joules="${j}">${esc(M.info.impact)} <b>${j > 0 ? j : '--'} J</b>` +
+    (delta ? `<span class="pb-pred__delta" aria-live="polite">${delta.from} → ${delta.to}</span>` : '') +
+    `</span>${syn}`
+  );
+}
+
+/** Chassis refit button and the folded bounty capsule (round 3 onwards). */
+export function renderChips(state: HudState, locale: Locale): string {
+  const M = MESSAGES[locale];
+  if (state.round < CHASSIS_ROUND || state.phase !== 'build') return '';
+  return `<button class="pb-btn" type="button" data-act="refit">${esc(M.codex.chassisTitle)}</button>` + renderBountyCapsule(state, locale);
 }
 
 export function renderBountyCapsule(state: HudState, locale: Locale): string {
@@ -234,33 +249,63 @@ export function renderChassisPicker(state: HudState, locale: Locale): string {
   );
 }
 
-export function renderShelf(state: HudState, locale: Locale): string {
-  const x = state as HudState & HudViewExtras;
-  const belt = x.belt ?? [];
-  const M = MESSAGES[locale];
-  return belt
-    .map((o) => {
-      const rec = x.briefing?.uid === o.uid;
-      const on = x.preview?.uid === o.uid;
-      return (
-        `<button type="button" class="pb-chip${rec ? ' pb-chip--rec' : ''}${on ? ' pb-chip--on' : ''}" data-act="preview" data-uid="${esc(o.uid)}" data-part="${o.part}" style="left:${Math.round(o.x)}px" aria-label="${esc(M.parts[o.part].name)}">` +
-        (rec ? `<span class="pb-chip__rec">★ ${esc(M.preview.recommended)}</span>` : '') +
-        `<span class="pb-chip__name">${esc(M.parts[o.part].name)}</span><span class="pb-chip__i" aria-hidden="true">ⓘ</span></button>`
-      );
-    })
-    .join('');
+const signedStat = (n: number, digits = 0): string => (n === 0 ? '' : `${n > 0 ? '+' : '−'}${Math.abs(digits ? Number(n.toFixed(digits)) : n)}`);
+
+function statChip(label: string, value: string, delta: number, good: 'up' | 'neutral', digits = 0): string {
+  const d = signedStat(delta, digits);
+  const cls = d === '' || good === 'neutral' ? 'pb-delta--flat' : delta > 0 ? 'pb-delta--up' : 'pb-delta--down';
+  return `<span class="pb-schip"><i>${esc(label)}</i><b>${esc(value)}</b>${d ? `<em class="${cls}">${esc(d)}</em>` : ''}</span>`;
 }
 
-/** The coaching strip: round-1 step caption, or the round-2 threat + single recommendation. */
-export function renderCoach(state: HudState, locale: Locale): string {
+function partRows(part: PartId, star: StarLevel, locale: Locale, p: PreviewCardData | null, closeAct: string): string {
+  const M = MESSAGES[locale];
+  const info = partInfoOf(part, star);
+  const tail = !p
+    ? `${esc(M.slot[info.slot])}`
+    : p.kind === 'replace' && p.replaced
+      ? `${esc(M.slot[p.slot])} · ${esc(formatMessage(M.preview.snapReplace, { name: M.parts[p.replaced].name }))}`
+      : p.kind === 'star'
+        ? `${esc(M.slot[p.slot])} · ${esc(formatMessage(M.preview.snapStar, { to: p.toStar }))}`
+        : `→ ${esc(M.slot[p.slot])}`;
+  const d = p ?? { massDelta: 0, hpDelta: 0, thrustDelta: 0, powerDelta: 0 };
+  return (
+    `<div class="pb-strip__row1"><span class="pb-rarity pb-rarity--${info.rarity.toLowerCase()}">${esc(M.rarity[info.rarity])}</span>` +
+    `<strong class="pb-strip__name">${esc(M.parts[part].name)}</strong><span class="pb-strip__slot">${tail}</span>` +
+    (p ? `<button class="pb-btn pb-strip__go" type="button" data-act="confirmInstall" data-uid="${esc(p.uid)}">${esc(M.preview.install)}</button>` : '') +
+    `<button class="pb-btn pb-btn--icon" type="button" data-act="details" data-part="${part}" data-star="${star}" aria-label="${esc(M.info.details)}">ⓘ</button>` +
+    `<button class="pb-btn pb-btn--icon" type="button" data-act="${closeAct}" aria-label="${esc(M.info.close)}">✕</button></div>` +
+    `<div class="pb-strip__row2">` +
+    statChip(M.info.mass, `${info.mass}${M.units.kg}`, d.massDelta, 'neutral', 1) +
+    statChip(M.info.hp, `${info.hp}`, d.hpDelta, 'up') +
+    statChip(M.info.thrust, info.thrust > 0 ? `${info.thrust}${M.units.newtons}` : '-', d.thrustDelta, 'up') +
+    statChip(M.info.power, `×${info.power}`, d.powerDelta, 'up', 2) +
+    `</div><div class="pb-strip__row3">${esc(M.parts[part].effect)}</div>`
+  );
+}
+
+/** The single compact info strip above the candidates: at most three lines, never over the machine. */
+export function renderStrip(state: HudState, locale: Locale, info: { part: PartId; star: StarLevel } | null): string {
   const x = state as HudState & HudViewExtras;
   const M = MESSAGES[locale];
-  if (x.guide) return `<div class="pb-coach__card pb-coach__card--${x.guide}" data-guide="${x.guide}">${esc(M.guide[x.guide])}</div>`;
+  if (state.phase === 'repair') {
+    const reason = x.defeatReason;
+    return (
+      `<div class="pb-strip__row1"><strong class="pb-strip__name">${esc(M.repair.title)}</strong>` +
+      `<span class="pb-shield">${Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('')}</span></div>` +
+      (reason
+        ? `<div class="pb-strip__why">${esc(formatMessage(M.repair.why, { reason: M.certificate.reasons[reason] }))}</div><div class="pb-strip__row3 pb-strip__fix">${esc(M.repair.advice[reason])}</div>`
+        : '')
+    );
+  }
+  if (x.preview) return partRows(x.preview.part, x.preview.toStar, locale, x.preview, 'closePreview');
+  if (info) return partRows(info.part, info.star, locale, null, 'closeInfo');
+  if (x.guide) return `<div class="pb-strip__say pb-strip__say--${x.guide}" data-guide="${x.guide}">${esc(M.guide[x.guide])}</div>`;
   if (x.briefing) {
     const rec = formatMessage(M.brief.recommend, { name: M.parts[x.briefing.part].name, reason: M.brief.reason[x.briefing.reason] });
-    return `<div class="pb-coach__card" data-brief="${x.briefing.threat}"><div>⚠ ${esc(M.brief.threat[x.briefing.threat])}</div><div class="pb-coach__rec">★ ${esc(rec)}</div></div>`;
+    return `<div class="pb-strip__say" data-brief="${x.briefing.threat}"><div>⚠ ${esc(M.brief.threat[x.briefing.threat])}</div><div class="pb-strip__rec">★ ${esc(rec)}</div></div>`;
   }
-  return '';
+  if (state.hint) return `<div class="pb-strip__say pb-strip__say--hint">${esc(state.hint)}</div>`;
+  return `<div class="pb-strip__say pb-strip__say--idle">${esc(M.info.tapToRead)}</div>`;
 }
 
 export function renderSlotTag(state: HudState, locale: Locale): string {
@@ -276,14 +321,6 @@ export function renderSlotTag(state: HudState, locale: Locale): string {
   return `<span class="pb-slottag" data-kind="${t.kind}">${esc(text)}</span>`;
 }
 
-/** Repair page: the actual defeat reason and one thing to change, right above the retry button. */
-export function renderAdvice(state: HudState, locale: Locale): string {
-  const reason = (state as HudState & HudViewExtras).defeatReason;
-  if (!reason) return '';
-  const M = MESSAGES[locale];
-  return `<div class="pb-advice__why">${esc(formatMessage(M.repair.why, { reason: M.certificate.reasons[reason] }))}</div><div class="pb-advice__fix">${esc(M.repair.advice[reason])}</div>`;
-}
-
 export function renderPrepBar(state: HudState, locale: Locale): string {
   const M = MESSAGES[locale];
   const x = state as HudState & HudViewExtras;
@@ -295,14 +332,9 @@ export function renderPrepBar(state: HudState, locale: Locale): string {
   }
   const locked = x.leverLocked === true;
   const pickFirst = (x.belt?.length ?? 0) > 0;
-  const foe = state.intel
-    ? `<button class="pb-bar__side" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-bar__lbl">${esc(M.info.opponent)}</span></button>`
-    : `<span class="pb-bar__side pb-bar__side--empty" aria-hidden="true"></span>`;
-  return (
-    foe +
-    `<button class="pb-bar__go${locked ? ' pb-bar__go--locked' : ''}${x.guide === 'lever' ? ' pb-bar__go--guide' : ''}" type="button" data-act="start" aria-disabled="${locked}">▶ ${esc(pickFirst ? M.info.pickFirst : locked ? M.info.startLocked : M.info.startBattle)}</button>` +
-    `<span class="pb-bar__side pb-bar__side--empty" aria-hidden="true"></span>`
-  );
+  const label = pickFirst ? (x.preview ? M.info.installAndGo : M.info.pickFirst) : locked ? M.info.startLocked : M.info.startBattle;
+  const disabled = pickFirst ? !x.preview : locked;
+  return `<button class="pb-bar__go${disabled ? ' pb-bar__go--locked' : ''}${x.guide === 'lever' ? ' pb-bar__go--guide' : ''}" type="button" data-act="start" aria-disabled="${disabled}">▶ ${esc(label)}</button>`;
 }
 
 export function renderResult(state: HudState, locale: Locale): string {
@@ -323,13 +355,6 @@ export function renderRepair(state: HudState, locale: Locale): string {
   );
 }
 
-/** Title row of the repair panel; the buttons live in the thumb-zone bar. */
-export function renderRepairTitle(state: HudState, locale: Locale): string {
-  const M = MESSAGES[locale];
-  const cells = Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('');
-  return `<strong>${esc(M.repair.title)}</strong><span class="pb-shield">${cells}</span>`;
-}
-
 export interface BrawlerHud extends HudController {
   readonly element: HostElement;
   readonly codex: CodexModal;
@@ -346,7 +371,7 @@ export interface BrawlerHud extends HudController {
   dispose(): void;
 }
 
-type Overlay = 'chassis' | 'bounty' | 'opponent' | null;
+type Overlay = 'chassis' | 'bounty' | 'opponent' | 'part' | null;
 
 export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions = {}): BrawlerHud {
   ensureStyles(parent);
@@ -375,13 +400,13 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     host.appendChild(el);
     return el;
   };
+  // One row, <= 48px: round / dots / integrity / opponent on the left, language + menu on the right.
   const top = makeIn(stack, 'pb-top');
   const topCard = doc.createElement('div');
   topCard.className = 'pb-card';
   top.appendChild(topCard);
-  const actionsEl = makeIn(top, 'pb-actions');
-  const util = make('pb-util-row');
-  const pills = makeIn(stack, 'pb-pills');
+  const util = makeIn(stack, 'pb-util-row');
+  const pred = make('pb-pred');
   const ticker = make('pb-ticker');
   const combo = doc.createElement('span');
   combo.className = 'pb-ticker__combo';
@@ -391,22 +416,36 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   ticker.appendChild(joules);
   const pops = make('pb-pops');
   const banner = make('pb-banner');
-  const hint = make('pb-hint');
-  const repair = makeIn(stack, 'pb-repair');
   const overlayEl = make('pb-modal');
-  const shelf = make('pb-shelf');
-  const coach = make('pb-coach');
+  const chips = make('pb-chips');
+  // Overclock row: built once (a re-rendered range input would drop the thumb mid-drag).
+  const ocRow = make('pb-oc');
+  const ocLabel = doc.createElement('label');
+  ocLabel.className = 'pb-oc__label';
+  const ocRange = doc.createElement('input') as HTMLInputElement;
+  ocRange.type = 'range';
+  ocRange.className = 'pb-oc__range';
+  ocRange.min = '0';
+  ocRange.max = String(OVERCLOCK_DETENTS - 1);
+  ocRange.step = '1';
+  ocRange.value = '0';
+  ocRow.appendChild(ocLabel);
+  ocRow.appendChild(ocRange);
+  let ocDragging = false;
+  const strip = make('pb-strip');
   const slotTag = make('pb-slottag-host');
-  const advice = make('pb-advice');
   const vs = make('pb-vs');
   const events = make('pb-events');
-  const infoEl = make('pb-info');
   const result = make('pb-result');
   const bar = make('pb-bar');
   const wipe = make('pb-wipe');
   let menuOpen = false;
   let view: HudView | null = null;
   let info: { part: PartId; star: StarLevel; hover: boolean } | null = null;
+  let detail: { part: PartId; star: StarLevel } | null = null;
+  let predDelta: { from: number; to: number } | null = null;
+  let lastPred: number | null = null;
+  let predTimer: ReturnType<typeof setTimeout> | null = null;
 
   const html = new Map<HostElement, string>();
   const put = (el: HostElement, markup: string): void => {
@@ -424,6 +463,13 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   });
   const certificate = createCertificateModal(root, { onRestart: () => actions.onRestart?.(), onClose: () => actions.onCloseArchive?.(), copy: options.copy });
 
+  const zoneText = (oc: number): { zone: 'blue' | 'yellow' | 'red'; text: string } => {
+    const M = MESSAGES[locale].hud;
+    if (oc >= OVERCLOCK_RED_MIN) return { zone: 'red', text: M.zoneRed };
+    if (oc > OVERCLOCK_BLUE_MAX + 0.025) return { zone: 'yellow', text: M.zoneYellow };
+    return { zone: 'blue', text: M.zoneBlue };
+  };
+
   const paint = (): void => {
     const s = state;
     if (s) muted = s.muted;
@@ -435,13 +481,13 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M0.info.menu)}">☰</button>` +
         `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, muted)}</div></div>`,
     );
-    actionsEl.style.display = 'none';
     if (!s) return;
     const nextView = viewOfPhase(s.phase);
     if (nextView !== view) {
       const first = view === null;
       view = nextView;
       info = null;
+      detail = null;
       menuOpen = false;
       if (root.dataset) root.dataset.view = nextView;
       if (!first) {
@@ -453,42 +499,68 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     root.classList?.toggle('pb-hud--prep', view === 'prep');
     root.classList?.toggle('pb-hud--battle', view === 'battle');
     const prep = view === 'prep';
+    const xs = s as HudState & HudViewExtras;
+    const deckBar = Math.round(s.consoleHeight); // deck + start bar, as laid out by the scene
+    const knob = xs.knobVisible === true;
+
     put(bar, prep ? renderPrepBar(s, locale) : '');
     bar.style.display = prep && !overlay ? 'flex' : 'none';
-    put(shelf, prep && s.phase === 'build' ? renderShelf(s, locale) : '');
-    shelf.style.bottom = `${Math.round(s.consoleHeight) + 6}px`;
-    infoEl.style.bottom = `${Math.round(s.consoleHeight) + 58}px`;
-    const xs = s as HudState & HudViewExtras;
-    const previewOn = !!xs.preview && prep;
-    if (previewOn && xs.preview) {
-      info = null;
-      put(infoEl, renderOfferPreview(xs.preview, locale));
-      infoEl.style.display = 'block';
-    } else {
-      put(infoEl, info && prep ? renderPartCard(info.part, info.star, locale) : '');
-      infoEl.style.display = info && prep ? 'block' : 'none';
+
+    // info strip (never floats over the machine)
+    if (xs.preview) info = null;
+    put(strip, prep ? renderStrip(s, locale, info) : '');
+    strip.style.display = prep ? 'flex' : 'none';
+    strip.style.bottom = `${deckBar}px`;
+    strip.style.height = `${PREP_STRIP_PX}px`;
+
+    // overclock row (round 2 onwards)
+    const showOc = prep && knob;
+    ocRow.style.display = showOc ? 'flex' : 'none';
+    ocRow.style.bottom = `${deckBar + PREP_STRIP_PX}px`;
+    if (showOc) {
+      const oc = xs.overclock ?? 1;
+      const z = zoneText(oc);
+      const labelHtml = `${esc(M0.hud.overclock)} <b>×${oc.toFixed(2)}</b> <span class="pb-oc__zone pb-oc__zone--${z.zone}">${esc(z.text)}</span>`;
+      put(ocLabel, labelHtml);
+      const idx = String(overclockIndexOf(oc));
+      if (!ocDragging && ocRange.value !== idx) ocRange.value = idx;
+      ocRange.setAttribute('aria-label', M0.hud.overclock);
     }
-    const coachMarkup = prep && !previewOn && !info && s.phase === 'build' ? renderCoach(s, locale) : '';
-    put(coach, coachMarkup);
-    coach.style.display = coachMarkup ? 'block' : 'none';
-    coach.style.bottom = `${Math.round(s.consoleHeight) + 58}px`;
+
+    // chips row (chassis refit + bounty), round 3 onwards
+    const chipMarkup = prep ? renderChips(s, locale) : '';
+    put(chips, chipMarkup);
+    chips.style.display = chipMarkup ? 'flex' : 'none';
+    chips.style.bottom = `${deckBar + PREP_STRIP_PX + (knob ? PREP_OC_PX : 0)}px`;
+
+    // predicted impact chip + synergy tags
+    const j = Math.round(xs.predicted ?? 0);
+    if (lastPred !== null && j !== lastPred && prep) {
+      predDelta = { from: lastPred, to: j };
+      if (predTimer) clearTimeout(predTimer);
+      predTimer = setTimeout(() => {
+        predDelta = null;
+        predTimer = null;
+        paint();
+      }, 1900);
+    }
+    lastPred = j;
+    put(pred, prep ? renderPred(s, locale, predDelta) : '');
+    pred.style.display = prep ? 'flex' : 'none';
+
     put(slotTag, prep ? renderSlotTag(s, locale) : '');
     if (xs.slotTag && prep) {
       slotTag.style.left = `${Math.round(xs.slotTag.x)}px`;
       slotTag.style.top = `${Math.round(xs.slotTag.y) - 52}px`;
       slotTag.style.display = 'block';
     } else slotTag.style.display = 'none';
-    const adviceMarkup = prep && s.phase === 'repair' ? renderAdvice(s, locale) : '';
-    put(advice, adviceMarkup);
-    advice.style.display = adviceMarkup ? 'block' : 'none';
     vs.style.display = view === 'battle' && s.phase === 'clash' ? 'flex' : 'none';
+    events.style.display = view === 'battle' && s.phase === 'clash' ? 'flex' : 'none';
     const showResult = s.phase === 'roundEnd' && !!s.banner;
     put(result, showResult ? renderResult(s, locale) : '');
     result.style.display = showResult ? 'flex' : 'none';
     result.className = `pb-result pb-result--${s.banner?.kind ?? 'clear'}`;
-    const capsule = renderBountyCapsule(s, locale);
     put(topCard, renderTopCard(s, locale));
-    put(pills, renderPills(s, locale) + capsule);
     if (s.banner && s.phase !== 'roundEnd') {
       put(banner, esc(s.banner.text));
       banner.className = `pb-banner pb-banner--${s.banner.kind}`;
@@ -496,28 +568,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     } else {
       banner.style.display = 'none';
     }
-    if (s.hint && prep && (s.round <= 3 || s.phase === 'repair')) {
-      if (html.get(hint) !== esc(s.hint)) {
-        hint.classList?.remove('pb-hint--fade');
-        void (hint as HTMLElement).offsetWidth;
-        hint.classList?.add('pb-hint--fade');
-      }
-      put(hint, esc(s.hint));
-      hint.style.bottom = `${Math.round(s.consoleHeight) + 56}px`;
-      hint.style.display = 'block';
-    } else {
-      hint.style.display = 'none';
-    }
-    if (s.phase === 'repair') {
-      put(repair, renderRepairTitle(s, locale));
-      repair.style.display = 'flex';
-    } else {
-      repair.style.display = 'none';
-    }
     if (overlay === 'bounty' && !s.intel) overlay = null;
     if (overlay === 'chassis' && s.phase !== 'build') overlay = null;
-    overlayEl.className = `pb-modal${overlay ? ' pb-modal--open' : ''}`;
     if (overlay === 'opponent' && (!s.intel || view !== 'prep')) overlay = null;
+    if (overlay === 'part' && (!detail || view !== 'prep')) overlay = null;
+    overlayEl.className = `pb-modal${overlay ? ' pb-modal--open' : ''}`;
     put(
       overlayEl,
       overlay === 'bounty'
@@ -526,7 +581,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
           ? renderChassisPicker(s, locale)
           : overlay === 'opponent' && s.intel
             ? renderOpponentCard(s.intel.name, s.intel.build, locale)
-            : '',
+            : overlay === 'part' && detail
+              ? `<div class="pb-modal__card">${renderPartCard(detail.part, detail.star, locale)}<button class="pb-btn" type="button" data-act="closeOverlay">${esc(M0.codex.close)}</button></div>`
+              : '',
     );
     if (s.certificate) certificate.show({ ...(s.certificate as CertificateParams), locale });
     else certificate.hide();
@@ -609,6 +666,16 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         info = null;
         paint();
         break;
+      case 'details': {
+        const el = (ev.target as Element).closest('[data-act="details"]') as HTMLElement | null;
+        const part = el?.dataset.part as PartId | undefined;
+        if (part) {
+          detail = { part, star: (Number(el?.dataset.star) || 1) as StarLevel };
+          overlay = 'part';
+          paint();
+        }
+        break;
+      }
       case 'preview':
         actions.onPreviewOffer?.(a.arg ? a.arg : ((ev.target as Element).closest('[data-uid]') as HTMLElement | null)?.dataset.uid ?? '');
         break;
@@ -675,7 +742,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   // A press anywhere outside the card dismisses a tap-opened card (the canvas keeps its own drags).
   const onDocDown = (ev: Event): void => {
     const t = ev.target as Node | null;
-    if (info && !info.hover && t && !infoEl.contains(t) && !((t as Element).closest?.('[data-act="info"]'))) {
+    if (info && !info.hover && t && !strip.contains(t) && !((t as Element).closest?.('[data-act="info"]'))) {
       info = null;
       paint();
     }
@@ -685,6 +752,17 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     }
   };
   doc.addEventListener?.('pointerdown', onDocDown, true);
+  ocRange.addEventListener('pointerdown', () => {
+    ocDragging = true;
+  });
+  const ocDone = (): void => {
+    ocDragging = false;
+  };
+  ocRange.addEventListener('pointerup', ocDone);
+  ocRange.addEventListener('pointercancel', ocDone);
+  ocRange.addEventListener('input', () => {
+    actions.onOverclock?.(overclockFromIndex(Number(ocRange.value)));
+  });
 
   parent.appendChild(root);
   paint();
@@ -769,6 +847,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     isModalOpen: () => codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
+      if (predTimer) clearTimeout(predTimer);
       doc.removeEventListener?.('pointerdown', onDocDown, true);
       for (const t of popTimers) clearTimeout(t);
       popTimers.clear();

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { SLOT_IDS, type SlotId } from '@core/clashTypes';
 import { SLOT_OFFSETS } from '@core/parts';
 import type { ScreenPoint } from '@core/contracts';
+import { PREP_BAR_PX, PREP_DECK_PX } from '@core/layout';
 
 /** Pixel radius around a socket inside which a dropped part snaps to it. */
 export const SNAP_RADIUS_PX = 32;
@@ -27,19 +28,14 @@ export function isPortraitViewport(width: number, height: number): boolean {
   return height > width;
 }
 
-/** Bottom strip of the prep page that belongs to the DOM thumb-zone bar (the "start battle" button). */
-export const PREP_BAR_PX = 84;
+export { PREP_BAR_PX };
 
 /**
- * CSS pixel height reserved for the 3D console deck under the stage. `height` is the canvas height
- * minus the prep bar. The deck is generous on a phone: it is where all the drag work happens.
+ * CSS pixel height of the candidate deck (three cards in one row). `height` is the canvas height
+ * minus the prep bar; a tiny window shrinks the deck so the stage keeps most of the screen.
  */
-export function consoleHeightFor(width: number, height: number): number {
-  const raw = isPortraitViewport(width, height) ? height * 0.4 : height * 0.32;
-  const lo = isPortraitViewport(width, height) ? 250 : 190;
-  const hi = isPortraitViewport(width, height) ? 340 : 270;
-  // A tiny window must still leave room for the stage above the deck.
-  return Math.round(Math.min(Math.max(raw, lo), hi, height * 0.5));
+export function consoleHeightFor(_width: number, height: number): number {
+  return Math.round(Math.min(PREP_DECK_PX, Math.max(80, height * 0.18)));
 }
 
 /** World-space centre of one socket for a chassis standing at `origin`. */
@@ -83,9 +79,10 @@ export function computeFraming(
   focusX = 0,
   spread = 0,
   tighten = 0,
+  reserve = 0,
 ): Framing {
   // The battle page owns the whole canvas: no deck, no bar.
-  const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height);
+  const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height) + reserve;
   const stageH = Math.max(1, height - consoleH);
   const aspect = Math.max(0.1, width / stageH);
   const portrait = isPortraitViewport(width, height);
@@ -98,7 +95,7 @@ export function computeFraming(
   }
   // Portrait battle: zoom in as far as the cars allow; the stage owns the whole screen now.
   // Before first contact the whole span stays in frame; after it `tighten` (0..1) closes in on the clash.
-  const floor = (portrait ? 5.6 : 8.2) * (1 - 0.22 * tighten);
+  const floor = (portrait ? 4.8 : 8.2) * (1 - 0.22 * tighten);
   const spanW = Math.max(floor, spread + (portrait ? 3.0 : 3.8) - 0.9 * tighten);
   const z = distanceForSpan(spanW, 3.2, aspect, fov);
   const lookY = 0.75;

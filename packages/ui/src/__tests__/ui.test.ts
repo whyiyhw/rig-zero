@@ -403,13 +403,13 @@ describe('brawlerHud', () => {
   });
   it('isModalOpen tracks codex, certificate, overlays and focused inputs', () => {
     const { doc, hud, root } = makeHud();
-    hud.render(hudState({ intel: intel() }));
+    hud.render(hudState({ intel: intel(), round: 3 }));
     expect(hud.isModalOpen()).toBe(false);
     hud.codex.open();
     expect(hud.isModalOpen()).toBe(true);
     hud.codex.close();
     expect(hud.isModalOpen()).toBe(false);
-    click(byClass(root, 'pb-pills'), 'bounty');
+    click(byClass(root, 'pb-chips'), 'bounty');
     expect(hud.isModalOpen()).toBe(true);
     click(root, 'closeOverlay');
     expect(hud.isModalOpen()).toBe(false);
@@ -462,9 +462,8 @@ describe('brawlerHud', () => {
     const onChooseBounty = vi.fn();
     const onRestart = vi.fn();
     const { hud, root } = makeHud({ onPickChassis, onChooseBounty, onRestart });
-    hud.render({ ...hudState({ intel: intel(), synergies: ['trickster'] }), loadout: build.loadout, stars: build.stars } as HudState);
+    hud.render({ ...hudState({ round: 3, intel: intel(), synergies: ['trickster'] }), loadout: build.loadout, stars: build.stars } as HudState);
     const html = sectionHtml(root);
-    expect(html).toContain(`data-star="3"`);
     expect(html).toContain(`data-synergy="trickster"`);
     expect(html).toContain('data-act="refit"');
     click(root, 'refit');
@@ -542,16 +541,16 @@ describe('review fixes', () => {
     expect(util.innerHTML).toContain('pb-menu__panel');
     for (const a of ['mute', 'codex', 'garage', 'restart']) expect(util.innerHTML).toContain(`data-act="${a}"`);
     const stack = byClass(root, 'pb-hud-stack');
-    for (const c of ['pb-top', 'pb-pills', 'pb-repair']) expect(flat(stack)).toContain(byClass(root, c));
+    expect(flat(stack)).toContain(byClass(root, 'pb-top'));
+    for (const c of ['pb-strip', 'pb-chips', 'pb-oc', 'pb-pred', 'pb-bar']) expect(byClass(root, c)).toBeDefined();
   });
-  it('layout CSS: util row reservation, flow stack, codex above certificate', () => {
+  it('layout CSS: one 48px top bar above the modals, compact strip, codex above certificate', () => {
     const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
-    expect(Number(/max-width: (\d+)px/.exec(rule('.pb-util-row'))?.[1])).toBeLessThanOrEqual(88);
-    expect(rule('.pb-hud-stack')).toContain('padding-right: 88px');
+    expect(rule('.pb-hud-stack')).toContain('height: 48px');
+    expect(rule('.pb-hud-stack')).toContain('flex-wrap: nowrap');
+    expect(rule('.pb-modal')).toContain('padding: 60px');
     expect(rule('.pb-modal__head')).toContain('padding-right: 88px');
-    expect(rule('.pb-hud-stack')).toContain('flex-direction: column');
-    expect(rule('.pb-pills')).not.toMatch(/position: absolute|top:/);
-    expect(rule('.pb-repair')).not.toMatch(/position: absolute|top:/);
+    expect(rule('.pb-strip')).toContain('position: fixed');
     const z = (sel: string): number => Number(/z-index: (\d+)/.exec(rule(sel))?.[1] ?? 0);
     expect(z('.pb-modal--codex')).toBeGreaterThan(z('.pb-modal'));
     expect(z('.pb-modal')).toBeGreaterThan(10);

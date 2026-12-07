@@ -82,19 +82,15 @@ export interface DeckLayout {
 export function computeDeckLayout(canvasW: number, canvasH: number): DeckLayout {
   const height = consoleHeightFor(canvasW, canvasH);
   const portrait = isPortraitViewport(canvasW, canvasH);
-  const panelW = Math.min(canvasW, 760);
+  const panelW = Math.min(canvasW, 640);
   const panelX = (canvasW - panelW) / 2;
-  const beltH = height * 0.4;
-  const beltY = height - beltH / 2 - height * 0.05;
-  // The pad is a disc `itemScale` px wide: keep three of them from overlapping on a phone.
-  const itemScale = Math.min(0.28 * panelW, (beltH * 0.86) / 0.62, 150);
-  const xs: [number, number, number] = [
-    panelX + panelW * 0.2,
-    panelX + panelW * 0.5,
-    panelX + panelW * 0.8,
-  ];
-  const lowY = height * 0.25;
-  const knobR = Math.min(46, height * 0.17);
+  // The deck is only the candidate row now: the overclock slider, the predicted-impact chip and the
+  // start button live in the DOM, so the knob / LED / lever are parked off-screen.
+  const beltH = height * 0.94;
+  const beltY = height / 2;
+  const itemScale = Math.min(0.27 * panelW, height * 0.74, 100);
+  const xs: [number, number, number] = [panelX + panelW * 0.2, panelX + panelW * 0.5, panelX + panelW * 0.8];
+  const off = -9999;
   return {
     width: canvasW,
     height,
@@ -105,14 +101,9 @@ export function computeDeckLayout(canvasW: number, canvasH: number): DeckLayout 
     beltH,
     itemXs: xs,
     itemScale,
-    knob: { x: panelX + panelW * 0.19, y: lowY, r: knobR },
-    lever: {
-      x: panelX + panelW * 0.83,
-      topY: lowY + height * 0.1,
-      bottomY: lowY - height * 0.1,
-      hitR: Math.max(40, height * 0.15),
-    },
-    led: { x: panelX + panelW * 0.5, y: lowY, w: panelW * 0.34, h: Math.min(height * 0.24, 70) },
+    knob: { x: off, y: off, r: 30 },
+    lever: { x: off, topY: off, bottomY: off - 20, hitR: 1 },
+    led: { x: off, y: off, w: 10, h: 10 },
   };
 }
 
@@ -135,6 +126,10 @@ interface DeckItem {
   readonly pad: THREE.Mesh;
   readonly label: TextLabel;
   readonly ring: THREE.Mesh | null;
+  /** Yellow selection ring: the previewed (or guided) card only. */
+  readonly sel: THREE.Mesh;
+  /** Blue ring: the recommended card. */
+  readonly rec: THREE.Mesh;
   targetX: number;
   home: THREE.Vector3;
   dragging: boolean;
@@ -321,12 +316,6 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
     add(new THREE.BoxGeometry(L.panelW * 0.96, L.beltH, 16), 0x36383e, L.panelX + L.panelW / 2, L.beltY, -50, 2);
     add(new THREE.BoxGeometry(L.panelW * 0.96, 5, 20), PALETTE.calibYellow, L.panelX + L.panelW / 2, L.beltY + L.beltH / 2 - 2, -46, 1.2);
     add(new THREE.BoxGeometry(L.panelW * 0.96, 5, 20), PALETTE.calibYellow, L.panelX + L.panelW / 2, L.beltY - L.beltH / 2 + 2, -46, 1.2);
-    // lever track
-    add(new THREE.BoxGeometry(16, L.lever.topY - L.lever.bottomY + 46, 14), 0x14151a, L.lever.x, (L.lever.topY + L.lever.bottomY) / 2, -40, 1.6);
-    add(new THREE.BoxGeometry(52, 18, 22), PALETTE.charcoal, L.lever.x, L.lever.bottomY - 26, -40, 1.6);
-    // knob seat + LED frame
-    add(new THREE.CylinderGeometry(L.knob.r * 1.42, L.knob.r * 1.42, 12, 36), 0x1c1d21, L.knob.x, L.knob.y, -40, 1.8).rotation.x = Math.PI / 2;
-    add(new THREE.BoxGeometry(L.led.w + 14, L.led.h + 14, 12), PALETTE.charcoal, L.led.x, L.led.y, -40, 1.6);
 
     // slats
     for (const s of slats) root.remove(s);
@@ -363,6 +352,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       t.scale.set(1, L.knob.r > 36 ? 1 : 0.85, 1);
       knobGroup.add(t);
     }
+    knobGroup.visible = false;
     dynamic.add(knobGroup);
 
     // lever
@@ -373,10 +363,12 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
     leverGroup.add(ball);
     leverBall = ball;
     leverGroup.position.set(L.lever.x, 0, 20);
+    leverGroup.visible = false;
     dynamic.add(leverGroup);
 
     ledMesh.scale.set(L.led.w, L.led.h, 1);
     ledMesh.position.set(L.led.x, L.led.y, -32);
+    ledMesh.visible = false;
     dynamic.add(ledMesh);
 
     dim.scale.set(L.width + 20, L.height, 1);
@@ -395,6 +387,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
   let labelsVisible = true;
   let spotlight = false;
   let previewUid: string | null = null;
+  let recommendUid: string | null = null;
 
   function makeItem(offer: ConveyorOfferView, index: number): DeckItem {
     const group = new THREE.Group();
@@ -413,6 +406,16 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       ring.position.z = -14;
       group.add(ring);
     }
+    const sel = createOutlinedMesh(new THREE.TorusGeometry(0.58, 0.06, 8, 40), PALETTE.calibYellow, 1.4);
+    sel.scale.setScalar(layout.itemScale);
+    sel.position.z = -10;
+    sel.visible = false;
+    group.add(sel);
+    const rec = createOutlinedMesh(new THREE.TorusGeometry(0.58, 0.05, 8, 40), 0x2f6bff, 1.4);
+    rec.scale.setScalar(layout.itemScale);
+    rec.position.z = -9;
+    rec.visible = false;
+    group.add(rec);
     // Unit-width plane; layoutItems sets the real size so a resize never compounds scale.
     const label = createTextLabel(1, 0.23, 256, 56, {
       color: '#f4f4f0',
@@ -427,6 +430,8 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       pad,
       label,
       ring,
+      sel,
+      rec,
       targetX: layout.itemXs[Math.min(2, index)],
       home: new THREE.Vector3(),
       dragging: false,
@@ -454,10 +459,12 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       it.model.scale.setScalar(layout.itemScale);
       it.pad.scale.setScalar(layout.itemScale);
       it.ring?.scale.setScalar(layout.itemScale);
-      const spacing = layout.itemXs[1] - layout.itemXs[0];
-      const lw = Math.min(layout.itemScale * 0.82, spacing * 0.88);
+      it.sel.scale.setScalar(layout.itemScale);
+      it.rec.scale.setScalar(layout.itemScale);
+      // The name is written on the card itself, along its lower edge.
+      const lw = layout.itemScale * 0.96;
       it.label.mesh.scale.set(lw, lw, 1);
-      it.label.mesh.position.set(0, -layout.itemScale * 0.5, 24);
+      it.label.mesh.position.set(0, -layout.itemScale * 0.33, 24);
     });
   }
 
@@ -493,9 +500,9 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       labelsVisible = b.labelsVisible;
       spotlight = b.spotlight;
       previewUid = b.previewUid ?? null;
+      recommendUid = b.recommendUid ?? null;
       leverLocked = b.leverLocked;
       leverWiggle = b.leverWiggle;
-      knobGroup.visible = b.knobVisible;
       handle.setKnobValue(b.overclock);
       const keep = new Set(b.conveyor.map((o) => o.uid));
       for (const [uid, it] of [...items]) {
@@ -526,12 +533,6 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       const L = layout;
       const y = canvasHeight - pyTop; // to y-up
       if (y < 0 || y > L.height) return null;
-      // lever: the ball and the track around it
-      const by = leverBallY();
-      if (Math.hypot(px - L.lever.x, y - by) <= L.lever.hitR || (Math.abs(px - L.lever.x) < 22 && y >= L.lever.bottomY - 20 && y <= L.lever.topY + 20)) {
-        return { kind: 'lever' };
-      }
-      if (knobGroup.visible && Math.hypot(px - L.knob.x, y - L.knob.y) <= L.knob.r * 1.5) return { kind: 'knob' };
       let best: DeckItem | null = null;
       let bestD = Infinity;
       for (const it of items.values()) {
@@ -541,7 +542,8 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
           best = it;
         }
       }
-      if (best && bestD <= L.itemScale * 0.5) return { kind: 'part', uid: best.offer.uid };
+      // Each card owns a disc of at least 44px radius-equivalent; neighbours are >= 100px apart.
+      if (best && bestD <= Math.max(L.itemScale * 0.5, 30)) return { kind: 'part', uid: best.offer.uid };
       return null;
     },
     getPoints() {
@@ -603,7 +605,12 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
         if (it.dragging) continue;
         const g = it.group;
         g.position.x += (it.targetX - g.position.x) * k;
-        const guided = it.offer.uid === guidedUid || it.offer.uid === previewUid;
+        const picked = previewUid !== null && it.offer.uid === previewUid;
+        const guided = it.offer.uid === guidedUid && previewUid === null;
+        it.sel.visible = picked || guided;
+        it.rec.visible = !picked && recommendUid !== null && it.offer.uid === recommendUid;
+        const sc = picked ? 1.06 : previewUid !== null ? 0.9 : 1;
+        g.scale.setScalar(g.scale.x + (sc - g.scale.x) * k);
         const bob = guided ? Math.abs(Math.sin(time * 5)) * L.itemScale * 0.14 : Math.sin(time * 1.6 + g.id) * 1.5;
         g.position.y = L.beltY + bob;
         g.position.z = guided && spotlight ? 60 : 0;

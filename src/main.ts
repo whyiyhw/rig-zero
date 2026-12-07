@@ -291,18 +291,19 @@ function bootstrap(): void {
       locale: localeStore.get(),
       guide: guideStep(d),
       previewUid,
+      recommendUid: briefingOf(d)?.uid ?? null,
     };
   };
 
   const hintFor = (): string | null => {
     const M = MESSAGES[localeStore.get()];
     if (uiPhase !== 'build' && uiPhase !== 'repair') return null;
-    if (draft.phase === 'repair') return M.hint.repair;
+    if (draft.phase === 'repair') return null;
     if (draft.round === 1) return null;
     if (draft.round === CHASSIS_ROUND) return M.hint.refit;
     if (draft.round === ROUND_COUNT) return M.hint.finalRound;
     if (roundPlan(draft.round).bountyChoice) return M.hint.bounty;
-    return M.hint.build;
+    return null;
   };
 
   /** Round 2: name the opponent's one threat and recommend exactly one card, with the reason. */
@@ -346,6 +347,10 @@ function bootstrap(): void {
       guide: guideStep(d),
       briefing: briefingOf(d),
       defeatReason: d.phase === 'repair' ? d.defeatReason : null,
+      predicted: predictedJoules(),
+      danger: isRedZone(d.build.overclock),
+      overclock: d.build.overclock,
+      knobVisible: d.round >= KNOB_UNLOCK_ROUND,
       leverLocked: locked(),
       canReturn: uiPhase === 'roundEnd' && d.phase !== 'done',
     };
@@ -582,7 +587,6 @@ function bootstrap(): void {
   const installWithFeedback = (uid: string, slot: SlotId | null, viaTap: boolean): void => {
     const plan = slot === null ? previewInstall(draft, uid) : null;
     const landed: SlotId | null = slot ?? plan?.slot ?? null;
-    const before = predictedJoules();
     const next = installOffer(draft, uid, slot);
     if (!next) {
       scene.flashSlots();
@@ -595,10 +599,6 @@ function bootstrap(): void {
     if (viaTap) synth.play('snap', 1);
     if (landed) {
       scene.pulseSlot(landed);
-      const after = predictedJoules();
-      const pt = scene.getScreenPoints().slots[landed];
-      const M = MESSAGES[localeStore.get()];
-      hud.popup(formatMessage(M.preview.predicted, { from: before, to: after }), pt.x, Math.max(60, pt.y - 44), 'word');
     }
     if (draft.conveyors.length === 0 && draft.phase === 'build') scene.kick(0.5);
   };
@@ -631,6 +631,20 @@ function bootstrap(): void {
         if (uiPhase !== 'build' && uiPhase !== 'repair') return;
         if (draft.phase !== 'build' && draft.phase !== 'repair') return;
         if (!apply(movePart(draft, from, to))) scene.flashSlots();
+      },
+      onHoverPart(target) {
+        if (previewUid) return;
+        if (!target) {
+          hud.hidePartInfo();
+          return;
+        }
+        if (target.kind === 'offer') {
+          const offer = draft.conveyors[0]?.find((o) => o.uid === target.uid);
+          if (offer) hud.showPartInfo(offer.part, 1);
+        } else {
+          const id = draft.build.loadout[target.slot];
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1);
+        }
       },
       onInspect(target) {
         if (uiPhase !== 'build' && uiPhase !== 'repair') return;
@@ -692,7 +706,7 @@ function bootstrap(): void {
         const e = snapshot.enemy;
         hud.setBattle({
           playerName: snapshot.player.name,
-          enemyName: e ? e.name : '',
+          enemyName: e ? e.name : MESSAGES[localeStore.get()].ghost.wall,
           player: snapshot.player.maxHp > 0 ? snapshot.player.hp / snapshot.player.maxHp : 0,
           enemy: e && e.maxHp > 0 ? e.hp / e.maxHp : 1,
         });
@@ -796,7 +810,16 @@ function bootstrap(): void {
         render();
       },
       onStartBattle() {
+        // "Install & fight": a previewed card is installed first, then the launch goes through the usual guards.
+        if (previewUid) {
+          installWithFeedback(previewUid, null, true);
+          if (uiPhase === 'build' && !locked()) requestLaunch();
+          return;
+        }
         if (!requestLaunch()) scene.flashSlots();
+      },
+      onOverclock(value) {
+        apply(setOverclock(draft, value));
       },
       onReturnToPrep() {
         returnToPrep();

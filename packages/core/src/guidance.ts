@@ -5,7 +5,7 @@
  */
 import { SLOT_IDS, type MachineBuild, type PartId, type SlotId, type StarLevel } from './clashTypes';
 import type { DraftState } from './draft';
-import { PART_SPECS, installedParts, partMaxHp, partMass, suggestSlot } from './parts';
+import { PART_SPECS, installedParts, partMaxHp, partMass, partPower, partThrust, suggestSlot } from './parts';
 
 export interface InstallPreview {
   readonly uid: string;
@@ -20,6 +20,8 @@ export interface InstallPreview {
   /** New minus old, kg (a new part counts from zero). */
   readonly massDelta: number;
   readonly hpDelta: number;
+  readonly thrustDelta: number;
+  readonly powerDelta: number;
 }
 
 const r1 = (n: number): number => Math.round(n * 10) / 10;
@@ -48,6 +50,8 @@ export function previewInstall(state: DraftState, uid: string): InstallPreview |
       toStar: to,
       massDelta: r1(partMass(part, to) - partMass(part, from)),
       hpDelta: Math.round(partMaxHp(part, to) - partMaxHp(part, from)),
+      thrustDelta: Math.round(partThrust(part, to) - partThrust(part, from)),
+      powerDelta: Math.round((partPower(part, to) - partPower(part, from)) * 100) / 100,
     };
   }
 
@@ -76,6 +80,8 @@ export function previewInstall(state: DraftState, uid: string): InstallPreview |
     toStar: newStar,
     massDelta: r1(partMass(part, newStar) - oldMass),
     hpDelta: Math.round(partMaxHp(part, newStar) - oldHp),
+    thrustDelta: Math.round(partThrust(part, newStar) - (old ? partThrust(old, oldStar) : 0)),
+    powerDelta: Math.round((partPower(part, newStar) - (old ? partPower(old, oldStar) : 0)) * 100) / 100,
   };
 }
 

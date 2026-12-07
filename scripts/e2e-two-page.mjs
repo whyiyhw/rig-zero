@@ -112,32 +112,63 @@ async function run(label, viewport, touch) {
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
   check(`${label}: starts on prep page`, (await view()) === 'prep');
+
+  // ---- layout contract of the prep page (car is the main subject, nothing overlaps it, no scrolling) ----
+  async function layoutChecks(tag) {
+    const m = await page.evaluate(() => {
+      const vis = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none') return null;
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, h: r.height, sh: el.scrollHeight, ch: el.clientHeight };
+      };
+      const stacks = ['.pb-chips', '.pb-oc', '.pb-strip'].map(vis).filter(Boolean);
+      const stageBottom = Math.min(...stacks.map((x) => x.top));
+      const top = vis('.pb-hud-stack');
+      const strip = vis('.pb-strip');
+      return { stageTop: top ? top.bottom : 0, stageBottom, topH: top ? top.h : 0, stripOverflow: strip ? strip.sh - strip.ch : 0, vh: window.innerHeight };
+    });
+    const stageH = m.stageBottom - m.stageTop;
+    check(`${label}: ${tag} top bar one row <=48px`, m.topH <= 48.5, String(m.topH));
+    check(`${label}: ${tag} 3D stage >=40% of viewport`, stageH / m.vh >= 0.4, `${Math.round((stageH / m.vh) * 100)}%`);
+    check(`${label}: ${tag} info strip needs no scrolling`, m.stripOverflow <= 1, String(m.stripOverflow));
+  }
+  await layoutChecks('R1');
   await shot('01-prep-r1');
 
   // Round 1: one spotlight target at a time (card -> tail socket -> red lever)
   let s = await st();
   let p = await pts();
   const uid = s.conveyor[0].uid;
-  const guide = () => page.locator('.pb-coach__card').getAttribute('data-guide').catch(() => null);
-  check(`${label}: guide step 1 = card`, (await guide()) === 'card');
+  const say = () => page.locator('.pb-strip__say').getAttribute('data-guide').catch(() => null);
+  check(`${label}: guide step 1 = card`, (await say()) === 'card');
+  check(`${label}: main button greyed until a part is picked`, (await page.locator('.pb-bar__go--locked').count()) === 1);
   // first tap only previews
   await press(p.parts[uid], 60);
-  check(`${label}: first tap previews, does not install`, (await page.locator('.pb-info__card--offer').count()) === 1 && !(await st()).build.loadout.back);
-  const card = await page.locator('.pb-info__card--offer').innerText();
-  check(`${label}: preview card shows effect, target slot, weight and durability`, /尾|back/i.test(card) && /kg/.test(card) && /耐久|\d/.test(card), card.replace(/\n/g, ' | ').slice(0, 90));
+  check(`${label}: first tap previews, does not install`, (await page.locator('.pb-strip__row2 .pb-schip').count()) === 4 && !(await st()).build.loadout.back);
+  const strip = await page.locator('.pb-strip').innerText();
+  check(`${label}: strip shows effect, target slot, weight and durability`, /尾舱/.test(strip) && /kg/.test(strip) && /耐久/.test(strip) && /155/.test(strip), strip.replace(/\n/g, ' | ').slice(0, 100));
+  check(`${label}: main button now says Install & fight`, /安装并开战/.test(await page.locator('.pb-bar__go').innerText()));
+  await layoutChecks('R1-selected');
+  await shot('01b-prep-r1-selected');
   await drag(p.parts[uid], p.slots.back, 0, async () => {
     check(`${label}: snap tag shows next to the socket mid-drag`, (await page.locator('.pb-slottag').count()) === 1, await page.locator('.pb-slottag').innerText().catch(() => ''));
   });
   s = await st();
   check(`${label}: R1 real drag installs rocket`, s.build.loadout.back === 'rocket');
-  check(`${label}: guide step 3 = lever`, (await guide()) === 'lever');
+  check(`${label}: guide step 3 = lever`, (await say()) === 'lever');
+  await sleep(2200);
+  const pred = await page.locator('.pb-pred__chip').innerText();
+  check(`${label}: predicted impact chip beside the car`, /J/.test(pred) && /\d/.test(pred), pred.replace(/\n/g, ' '));
   const startBtn = page.locator('.pb-bar__go');
   const sb = await startBtn.boundingBox();
   check(`${label}: start button in thumb zone (bottom, >=44px)`, sb.height >= 44 && sb.y + sb.height > viewport.height - 100, JSON.stringify(sb));
 
   await tapDom('.pb-bar__go');
   check(`${label}: tapping start switches to battle page`, await waitFor(async () => (await view()) === 'battle', 5000));
-  await sleep(1200);
+  await sleep(1500);
   await shot('02-battle-r1');
   check(`${label}: battle ends -> result panel`, await waitFor(async () => (await st()).phase === 'roundEnd'));
   await sleep(500);
@@ -149,40 +180,47 @@ async function run(label, viewport, touch) {
   check(`${label}: last round's combo layer is cleared`, (await page.locator('.pb-ticker__combo').textContent()) === '' && (await page.locator('.pb-ticker__joules').textContent()) === '');
   await sleep(900);
 
-  // Round 2: briefing + single recommendation, preview-then-confirm, long-press, opponent preview
+  // Round 2: briefing + single recommendation, preview-then-confirm, long-press, opponent preview, overclock slider
   s = await st();
   p = await pts();
+  await layoutChecks('R2');
   await shot('04-prep-r2');
-  check(`${label}: R2 briefing names one threat and exactly one recommended card`, (await page.locator('.pb-coach__card[data-brief]').count()) === 1 && (await page.locator('.pb-chip--rec').count()) === 1);
-  const chip = page.locator('.pb-chip').first();
-  const cb = await chip.boundingBox();
-  check(`${label}: stat chip >=44px tall`, cb && cb.height >= 44, JSON.stringify(cb));
-  await tapDom('.pb-chip >> nth=0');
-  check(`${label}: tapping a chip previews the card (stats visible, not installed)`, (await page.locator('.pb-info__card--offer').count()) === 1 && Object.keys((await st()).build.loadout).length === 1);
-  await shot('05-info-card');
-  await tapDom('[data-act="closePreview"]');
-  check(`${label}: preview closes`, (await page.locator('.pb-info__card').count()) === 0);
+  check(`${label}: R2 briefing names one threat and one recommendation`, (await page.locator('.pb-strip__say[data-brief] .pb-strip__rec').count()) === 1);
+  const foe = await page.locator('.pb-foe').boundingBox();
+  check(`${label}: opponent icon in the top bar (>=44px tall)`, foe && foe.height >= 44 && foe.y < 48, JSON.stringify(foe));
   await press(p.parts[s.conveyor[0].uid], 700);
-  check(`${label}: long-press on a belt card previews (and does not install)`, (await page.locator('.pb-info__card--offer').count()) === 1 && Object.keys((await st()).build.loadout).length === 1);
+  check(`${label}: long-press on a belt card previews (and does not install)`, (await page.locator('.pb-strip__row2 .pb-schip').count()) === 4 && Object.keys((await st()).build.loadout).length === 1);
   await tapDom('[data-act="closePreview"]');
-  // opponent preview
+  check(`${label}: preview closes -> briefing returns`, (await page.locator('.pb-strip__say[data-brief]').count()) === 1);
   await tapDom('[data-act="opponent"]');
   check(`${label}: opponent preview lists parts with stats`, (await page.locator('.pb-foe-part .pb-stat').count()) >= 4);
   await shot('06-opponent');
   await tapDom('[data-act="closeOverlay"]');
-  // card hit areas are independent and >= 44px: tap each of the three cards once, a second tap installs only that one
+  // overclock: real pointer drag on the slider
+  {
+    const rb = await page.locator('.pb-oc__range').boundingBox();
+    const y = rb.y + rb.height / 2;
+    await drag({ x: rb.x + 18, y }, { x: rb.x + rb.width * 0.55, y });
+    const oc = (await st()).build.overclock;
+    check(`${label}: overclock slider drag changes the knob`, oc > 1.3, String(oc));
+  }
+  // three cards: independent hit areas >= 44px apart; first tap previews, tapping another switches, 2nd tap on the same installs
   s = await st();
   p = await pts();
   const uids = s.conveyor.map((c) => c.uid);
   const xs = uids.map((u) => p.parts[u].x).sort((a, b) => a - b);
-  check(`${label}: three card hit areas >=44px apart`, xs[1] - xs[0] >= 44 && xs[2] - xs[1] >= 44, JSON.stringify(xs));
-  await press(p.parts[uids[1]], 60);
-  check(`${label}: tapping the middle card previews that card only`, (await page.locator('.pb-info__card--offer').getAttribute('data-uid')) === uids[1]);
+  check(`${label}: card hit areas >=44px apart`, xs[1] - xs[0] >= 44 && xs[2] - xs[1] >= 44, JSON.stringify(xs));
+  await press(p.parts[uids[0]], 60);
+  const nameOf = async () => (await page.locator('.pb-strip__name').innerText().catch(() => '')).trim();
+  const n0 = await nameOf();
   await press(p.parts[uids[2]], 60);
-  check(`${label}: tapping another card switches the preview`, (await page.locator('.pb-info__card--offer').getAttribute('data-uid')) === uids[2]);
-  await tapDom('[data-act="confirmInstall"]');
+  const n2 = await nameOf();
+  check(`${label}: tapping another card switches the preview`, n0 !== '' && n2 !== '' && n0 !== n2, `${n0} -> ${n2}`);
+  await layoutChecks('R2-selected');
+  await shot('05-prep-r2-selected');
+  await press(p.parts[uids[2]], 60);
   s = await st();
-  check(`${label}: Install button confirms exactly the previewed card`, Object.keys(s.build.loadout).length === 2 && s.conveyor.length === 0, JSON.stringify(s.build.loadout));
+  check(`${label}: second tap on the same card installs it`, Object.keys(s.build.loadout).length === 2 && s.conveyor.length === 0, JSON.stringify(s.build.loadout));
   await sleep(300);
   await shot('07-prep-armed');
   await tapDom('.pb-bar__go');

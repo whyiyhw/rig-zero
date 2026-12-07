@@ -32,10 +32,12 @@ import type {
   PortraitParams,
   SceneCallbacks,
   ScreenPoint,
+  InspectTarget,
 } from '@core/contracts';
 import { applyRoomEnvironment, createAssetLoader, type AssetLoader, type RoomEnvironmentHandle } from '@assets/loader';
 import { SHARED_ASSET_FLAG, STAR_DECOR_NAME, disposeObject3D } from '@assets/proceduralParts';
 import { PALETTE, updateOutlineResolution } from './toonOutline';
+import { prepReserveAbove } from '@core/layout';
 import {
   SNAP_RADIUS_PX,
   applyFraming,
@@ -389,7 +391,7 @@ export function createClashScene(
   let gestured = false;
   const stageCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
   const buildCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
-  const camFrom: Framing = computeFraming(W, Math.max(1, H - PREP_BAR_PX), 'build');
+  const camFrom: Framing = computeFraming(W, Math.max(1, H - PREP_BAR_PX), 'build', 0, 0, 0, prepReserveAbove(1, false));
   const camNow = { x: camFrom.x, y: camFrom.y, z: camFrom.z, lookX: camFrom.lookX, lookY: camFrom.lookY };
   let kickAmt = 0;
   let slotFlash = 0;
@@ -404,7 +406,10 @@ export function createClashScene(
   /** Canvas height the prep page works with: everything above the DOM start-battle bar. */
   const prepHeight = (): number => Math.max(1, H - PREP_BAR_PX);
   /** Stage height on the prep page (above the deck). */
-  const prepStageHeight = (): number => Math.max(1, prepHeight() - consoleHeightFor(W, prepHeight()));
+  /** DOM rows (info strip, overclock, chips) stacked between the deck and the stage. */
+  const prepReserve = (): number => (build ? prepReserveAbove(build.round, build.knobVisible) : prepReserveAbove(1, false));
+  const prepStageHeight = (): number => Math.max(1, prepHeight() - consoleHeightFor(W, prepHeight()) - prepReserve());
+  const buildFraming = (): Framing => computeFraming(W, prepHeight(), 'build', 0, 0, 0, prepReserve());
   /** Battle page: the stage fills the canvas; no deck, no bar. */
   function stageHeight(): number {
     return mode === 'clash' ? H : prepStageHeight();
@@ -416,7 +421,7 @@ export function createClashScene(
     overlayCam.top = H;
     overlayCam.updateProjectionMatrix();
     deck.resize(W, prepHeight());
-    const f = computeFraming(W, prepHeight(), 'build');
+    const f = buildFraming();
     applyFraming(buildCam, f, W / prepStageHeight());
     // A mid-clash resize (mobile URL bar) must not touch the run, mode or battlefield.
     if (mode === 'build') {
@@ -481,6 +486,8 @@ export function createClashScene(
     }
     gantry.visible = true;
     dimTarget = b.spotlight ? 0.62 : 0;
+    applyFraming(buildCam, buildFraming(), W / prepStageHeight());
+    namePlate.mesh.visible = false; // the top bar already says round and opponent
     deck.setBuild(b);
     deck.setLocale(locale);
     deck.setPrediction(lastJoules, lastDanger);
@@ -1023,7 +1030,28 @@ export function createClashScene(
     drag = pd;
   };
 
+  let hoverKey = '';
   const onMove = (e: PointerEvent): void => {
+    if (!drag && e.pointerType === 'mouse' && mode === 'build' && build && callbacks.onHoverPart) {
+      const hp = localPoint(e);
+      const dh = deck.hitTest(hp.x, hp.y);
+      let key = '';
+      let target: InspectTarget | null = null;
+      if (dh && dh.kind === 'part') {
+        key = `o:${dh.uid}`;
+        target = { kind: 'offer', uid: dh.uid };
+      } else {
+        const slot = pickMountedSlot(hp, slotScreenPoints(), build.loadout);
+        if (slot) {
+          key = `m:${slot}`;
+          target = { kind: 'mounted', slot };
+        }
+      }
+      if (key !== hoverKey) {
+        hoverKey = key;
+        callbacks.onHoverPart(target);
+      }
+    }
     if (!drag || e.pointerId !== drag.pointerId) return;
     const p = localPoint(e);
     if (drag.kind === 'lever') return;
@@ -1168,7 +1196,7 @@ export function createClashScene(
     // camera
     let f: Framing;
     if (mode === 'build') {
-      f = computeFraming(W, prepHeight(), 'build');
+      f = buildFraming();
     } else {
       const px = player.root.position.x;
       const ex = enemy.root.visible ? enemy.root.position.x : px + 3.2;
@@ -1233,14 +1261,15 @@ export function createClashScene(
     const battle = mode === 'clash';
     // Prep page, bottom-up: DOM bar strip, then the deck, then the stage. Battle page: stage only.
     const barH = battle ? 0 : PREP_BAR_PX;
-    const consoleH = battle ? 0 : prepHeight() - stageH;
+    const consoleH = battle ? 0 : consoleHeightFor(W, prepHeight());
+    const reserve = battle ? 0 : prepReserve();
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, W, H);
     renderer.clear();
     renderer.setScissorTest(true);
 
-    renderer.setViewport(0, barH + consoleH, W, stageH);
-    renderer.setScissor(0, barH + consoleH, W, stageH);
+    renderer.setViewport(0, barH + consoleH + reserve, W, stageH);
+    renderer.setScissor(0, barH + consoleH + reserve, W, stageH);
     updateOutlineResolution(W, stageH);
     renderer.render(stage, stageCam);
 
@@ -1410,7 +1439,7 @@ export function createClashScene(
   }
 
   // initial state
-  applyFraming(buildCam, computeFraming(W, prepHeight(), 'build'), W / prepStageHeight());
+  applyFraming(buildCam, buildFraming(), W / prepStageHeight());
   refreshBuild();
   raf = requestAnimationFrame(frame);
 

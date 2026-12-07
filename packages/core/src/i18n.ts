@@ -119,6 +119,10 @@ export interface ClashMessages {
     readonly resultWin: string;
     readonly resultLoss: string;
     readonly seeCertificate: string;
+    readonly tapToRead: string;
+    readonly details: string;
+    readonly installAndGo: string;
+    readonly impact: string;
     readonly you: string;
     readonly evShake: string;
     readonly evYank: string;
@@ -383,6 +387,10 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       resultWin: '本轮通过',
       resultLoss: '本轮失利',
       seeCertificate: '查看证书',
+      tapToRead: '点一个零件看属性',
+      details: '详情',
+      installAndGo: '安装并开战',
+      impact: '冲击',
       you: '我方',
       evShake: '{who}的{part}震脱了',
       evYank: '{part}被磁铁吸走',
@@ -867,6 +875,10 @@ export const MESSAGES: Readonly<Record<Locale, ClashMessages>> = {
       resultWin: 'Round cleared',
       resultLoss: 'Round lost',
       seeCertificate: 'View certificate',
+      tapToRead: 'Tap a part to read its stats',
+      details: 'Details',
+      installAndGo: 'Install & fight',
+      impact: 'Impact',
       you: 'You',
       evShake: '{who}: {part} shook loose',
       evYank: '{part} yanked by the magnet',

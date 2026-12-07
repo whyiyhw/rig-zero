@@ -149,6 +149,8 @@ export interface BuildView {
   readonly guide?: 'card' | 'slot' | 'lever' | null;
   /** Card currently previewed (first tap); its pad glows and the others calm down. */
   readonly previewUid?: string | null;
+  /** The one card the round-2 briefing recommends (blue ring on its pad). */
+  readonly recommendUid?: string | null;
 }
 
 /** What a long-press (or an inspect-mode tap) landed on. */
@@ -197,6 +199,8 @@ export interface SceneCallbacks {
   onMovePart?(from: SlotId, to: SlotId): void;
   /** Optional: long-press, or a tap while `inspectMode` is on, on a conveyor part or an installed part. */
   onInspect?(target: InspectTarget): void;
+  /** Optional: a mouse hovers a conveyor card or an installed part (null = left). Touch never fires this. */
+  onHoverPart?(target: InspectTarget | null): void;
   /** Optional: the drag snapped to (or left) a socket; null = nothing to tag. `x`/`y` are canvas px of the socket. */
   onDragHover?(hover: { readonly slot: SlotId; readonly x: number; readonly y: number; readonly uid: string | null; readonly from: SlotId | null } | null): void;
   onOverclockChange(next: number): void;
