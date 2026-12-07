@@ -7,8 +7,13 @@
  *   `start` inserts it; `leave` (pagehide) and `end` (result screen) upsert the progress;
  *   `share` only sets the shared flag. Writes never move a run backwards and only the
  *   client that created a run may touch it.
- * A replay-verified daily `end` also upserts the player's best of the day in `daily_best`,
- * which is all the board reads.
+ * A replay-verified daily `end` also writes the player's best of the day in `daily_best`,
+ * which is all the board reads. A log already posted today by another player (same
+ * canonical fingerprint) is still stored and counted, but flagged `dup` and kept off the top
+ * list; the answer says `ranked: false, reason: 'duplicate_log'`.
+ *
+ * Free runs keep the day of their `start` row, so a run that ends after midnight still
+ * updates its own row.
  *
  * Everything that ranks a run is recomputed by replaying its clash log (`replayRun`).
  * Nothing personal is stored: the client id is a random UUID from localStorage, no IP / UA
@@ -16,9 +21,10 @@
  */
 
 import { isDailyDayOpen, isDateKey, dateKeyUtc8, msUntilNextDay } from '../../packages/core/src/daily';
-import { replayRun, type ReplayResult, type RunMode } from '../../packages/core/src/runReplay';
-import { BOARD_MAX_MISMATCHES, loadBoard, standingOf } from '../lib/board';
+import { replayRun, type ClashLogEntry, type ReplayResult, type RunMode } from '../../packages/core/src/runReplay';
+import { BOARD_MAX_MISMATCHES, standingNow } from '../lib/board';
 import { ipKey, json, overDailyCap, rateLimited, readCapped } from '../lib/edge';
+import { logFingerprint } from '../lib/fingerprint';
 import { sanitizeName } from '../lib/names';
 
 export interface Env {
@@ -28,10 +34,21 @@ export interface Env {
 }
 
 export const MAX_RUN_POST_BYTES = 6 * 1024;
-/** One report of a kind per IP per this many seconds. */
+/**
+ * Burst limit per network and kind: `RUN_BURST` reports per `RUN_LIMIT_SECONDS` window. A few
+ * players behind one carrier NAT can finish in the same 2 s; the client retries `end` /
+ * `share` on 429 after about 2.5 s and 5 s (`statsClient.reportRun`).
+ */
 export const RUN_LIMIT_SECONDS = 2;
-/** Reports of each kind per IP per day (per colo, approximate). */
-export const RUN_DAILY_CAP = 200;
+export const RUN_BURST = 3;
+/**
+ * Reports per network per day (per colo, approximate). `end` and `share` carry results, so
+ * they get more room than the funnel-only `start` / `leave`; every kind stays capped because
+ * each can insert a row (a lost `start` is followed by an inserting `leave` / `end`).
+ * Worst case one network writes ~(300 + 300 + 500 + 500) x 3 = 4.8k rows/day, ~5% of the
+ * free tier.
+ */
+export const RUN_DAILY_CAPS: Readonly<Record<'start' | 'leave' | 'end' | 'share', number>> = { start: 300, leave: 300, end: 500, share: 500 };
 /** Stored for runs whose log fails the replay: kept for the funnel, never ranked. */
 export const UNVERIFIED_MISMATCHES = 99;
 
@@ -111,7 +128,7 @@ ON CONFLICT(id) DO UPDATE SET
   rounds = CASE WHEN excluded.clashes >= runs.clashes THEN excluded.rounds ELSE runs.rounds END,
   clashes = MAX(excluded.clashes, runs.clashes),
   updated_at = excluded.updated_at
-WHERE runs.client_id = excluded.client_id AND runs.day = excluded.day AND runs.mode = excluded.mode`;
+WHERE runs.client_id = excluded.client_id AND runs.mode = excluded.mode AND (runs.mode = 'free' OR runs.day = excluded.day)`;
 
 export const START_SQL = `INSERT OR IGNORE INTO runs (id, client_id, day, mode, run_index, status, name, started_at, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, 'start', COALESCE(?6, ?7), ?8, ?8)`;
@@ -120,13 +137,19 @@ export const OWNER_SQL = 'SELECT client_id FROM runs WHERE id = ?1';
 
 export const SHARE_SQL = 'UPDATE runs SET shared = 1, updated_at = ?3 WHERE id = ?1 AND client_id = ?2';
 
-/** Best ranked daily run per player per day; only an improvement writes. */
-export const BEST_SQL = `INSERT INTO daily_best (day, client_id, name, score, run_id, updated_at)
-VALUES (?1, ?2, COALESCE(?3, (SELECT name FROM runs WHERE id = ?6), ?4), ?5, ?6, ?7)
-ON CONFLICT(day, client_id) DO UPDATE SET
-  score = excluded.score, run_id = excluded.run_id, name = COALESCE(?3, (SELECT name FROM runs WHERE id = ?6), daily_best.name),
-  updated_at = excluded.updated_at
-WHERE excluded.score > daily_best.score`;
+/** Another player who posted this exact log first today (index seek on daily_best_fp). */
+export const FP_OWNER_SQL =
+  'SELECT client_id FROM daily_best INDEXED BY daily_best_fp WHERE day = ?1 AND log_fp = ?2 AND dup = 0 AND client_id != ?3 LIMIT 1';
+export const MY_BEST_SQL = 'SELECT score FROM daily_best WHERE day = ?1 AND client_id = ?2';
+/** First ranked run of the day: name = typed, else the run's stored name, else the default. */
+export const BEST_INSERT_SQL = `INSERT INTO daily_best (day, client_id, name, score, log_fp, dup, run_id, achieved_at, updated_at)
+VALUES (?1, ?2, COALESCE(?3, (SELECT name FROM runs WHERE id = ?4), ?5), ?6, ?7, ?8, ?4, ?9, ?9)
+ON CONFLICT(day, client_id) DO NOTHING`;
+/** A better run: the board name only changes when this report typed one. */
+export const BEST_IMPROVE_SQL = `UPDATE daily_best SET score = ?3, log_fp = ?4, dup = ?5, run_id = ?6, achieved_at = ?7, updated_at = ?7,
+  name = COALESCE(?8, name)
+WHERE day = ?1 AND client_id = ?2 AND score < ?3`;
+export const BEST_NAME_SQL = 'UPDATE daily_best SET name = ?3, updated_at = ?4 WHERE day = ?1 AND client_id = ?2 AND name IS NOT ?3';
 
 const NO_CLASH_STATS = { reached: 1, stage: 0, score: 0, totalJ: 0, maxHitJ: 0, clashes: 0, losses: 0, mismatches: 0, rounds: '' };
 
@@ -158,8 +181,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (typeof p === 'string') return json({ ok: false, error: p }, 400);
 
   const ip = await ipKey(request);
-  if (await rateLimited(`run-${p.status}`, ip, RUN_LIMIT_SECONDS)) return json({ ok: false, error: 'rate_limited' }, 429);
-  if (await overDailyCap(`run-${p.status}`, ip, dateKeyUtc8(now), RUN_DAILY_CAP, msUntilNextDay(now) / 1000)) {
+  if (await rateLimited(`run-${p.status}`, ip, RUN_LIMIT_SECONDS, RUN_BURST, now)) return json({ ok: false, error: 'rate_limited' }, 429);
+  if (await overDailyCap(`run-${p.status}`, ip, dateKeyUtc8(now), RUN_DAILY_CAPS[p.status], msUntilNextDay(now) / 1000)) {
     return json({ ok: false, error: 'daily_cap' }, 429);
   }
 
@@ -215,9 +238,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const ranked = p.mode === 'daily' && p.status === 'end' && s.clashes > 0 && s.mismatches <= BOARD_MAX_MISMATCHES;
     body.ranked = ranked;
     if (ranked) {
-      await db.prepare(BEST_SQL).bind(p.day, p.clientId, p.name, defaultName(p.clientId), s.score, p.runId, now).run();
-      const board = await loadBoard(db, p.day, true);
-      Object.assign(body, await standingOf(db, board, s.score, p.clientId));
+      const fp = await logFingerprint((p.clashes as readonly ClashLogEntry[]).slice(0, s.clashes));
+      const duplicate = !!(await db.prepare(FP_OWNER_SQL).bind(p.day, fp, p.clientId).first<{ client_id: string }>());
+      const mine = await db.prepare(MY_BEST_SQL).bind(p.day, p.clientId).first<{ score: number }>();
+      if (!mine) {
+        await db.prepare(BEST_INSERT_SQL).bind(p.day, p.clientId, p.name, p.runId, defaultName(p.clientId), s.score, fp, duplicate ? 1 : 0, now).run();
+      } else if (s.score > Number(mine.score)) {
+        await db.prepare(BEST_IMPROVE_SQL).bind(p.day, p.clientId, s.score, fp, duplicate ? 1 : 0, p.runId, now, p.name).run();
+      } else if (p.name !== null) {
+        await db.prepare(BEST_NAME_SQL).bind(p.day, p.clientId, p.name, now).run();
+      }
+      if (duplicate) Object.assign(body, { ranked: false, reason: 'duplicate_log' });
+      Object.assign(body, await standingNow(db, p.day, s.score, p.clientId, true));
     }
     return json(body);
   } catch {

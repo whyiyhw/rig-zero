@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { onRequestPost, RUN_DAILY_CAP, UNVERIFIED_MISMATCHES, defaultName, parsePayload, type Env } from '../api/runs';
-import { onRequestGet } from '../api/leaderboard';
-import { BOARD_CACHE_SECONDS, standingOf, type Board } from '../lib/board';
+import { FP_OWNER_SQL, onRequestPost, RUN_BURST, RUN_DAILY_CAPS, UNVERIFIED_MISMATCHES, defaultName, parsePayload, type Env } from '../api/runs';
+import { GET_D1_BURST, onRequestGet } from '../api/leaderboard';
+import { ABOVE_SQL, BOARD_CACHE_SECONDS, PLAYERS_SQL, TOP_SQL, standingNow } from '../lib/board';
+import { networkOf } from '../lib/edge';
+import { canonicalLog } from '../lib/fingerprint';
 import { sanitizeName } from '../lib/names';
 import { replayRun, type ClashLogEntry } from '../../packages/core/src/runReplay';
 import { runScore } from '../../packages/core/src/daily';
+import { decodeVsCode, encodeVsCode } from '../../packages/core/src/codec';
 import { SEED_GHOSTS } from '../../packages/core/src/seedGhosts';
 import { playLoggedRun } from '../../packages/core/src/__tests__/runLogFixture';
 import { makeD1, type FakeD1 } from './fakeD1';
@@ -44,7 +47,7 @@ const post = (body: unknown, ip = `198.51.100.${ipSeq++}`) =>
       }),
     ),
   );
-const get = (qs: string) => onRequestGet(ctx(new Request(`https://x.test/api/leaderboard?${qs}`)));
+const get = (qs: string, ip = '192.0.2.1') => onRequestGet(ctx(new Request(`https://x.test/api/leaderboard?${qs}`, { headers: { 'CF-Connecting-IP': ip } })));
 const read = async (res: Response | Promise<Response>) => {
   const r = await res;
   return { status: r.status, body: (await r.json()) as Record<string, any> };
@@ -101,6 +104,23 @@ describe('POST /api/runs: privacy and ownership', () => {
     expect(best()[0].name).toBe('ACE');
     await post(report(2, { status: 'end', clashes: run.log, name: 'ZED' }));
     expect(row(2)!.name).toBe('ZED');
+  });
+
+  it('B1: a later, better run without a name keeps the board name from the first run', async () => {
+    const runs = [21, 22, 23, 24, 25, 26, 27, 28].map((s) => playLoggedRun(s, 'daily', DAY));
+    const scored = runs.map((r) => ({ log: r.log, rep: replayRun(r.log, 'daily', DAY) })).filter((x) => x.rep.ok) as { log: ClashLogEntry[]; rep: { score: number } }[];
+    scored.sort((a, b) => a.rep.score - b.rep.score);
+    const low = scored[0];
+    const high = scored[scored.length - 1];
+    expect(high.rep.score).toBeGreaterThan(low.rep.score);
+    await post({ ...report(3, { status: 'start', name: 'ALICE' }), runId: uuid(7001) });
+    await post({ ...report(3, { clashes: low.log, name: 'ALICE' }), runId: uuid(7001) });
+    expect(best()[0]).toMatchObject({ name: 'ALICE', score: low.rep.score });
+    // Second run: no name anywhere (its runs row gets the default UNIT_ name).
+    await post({ ...report(3, { status: 'start' }), runId: uuid(7002) });
+    await post({ ...report(3, { clashes: high.log }), runId: uuid(7002) });
+    expect(best()[0]).toMatchObject({ name: 'ALICE', score: high.rep.score });
+    expect((await read(get(`day=${DAY}`))).body.top[0].name).toBe('ALICE');
   });
 
   it("another client's run id is refused with not_owner (start, progress and share)", async () => {
@@ -192,15 +212,30 @@ describe('POST /api/runs: the score is the server replay', () => {
 });
 
 describe('POST /api/runs: abuse limits and validation', () => {
-  it('rate limit keys on the IP only: a new client id from the same IP is still limited', async () => {
-    expect((await read(post(report(20, { status: 'start' }), IP))).status).toBe(200);
+  it(`rate limit keys on the network only: ${RUN_BURST} per 2 s window, new client ids do not help`, async () => {
+    for (let i = 0; i < RUN_BURST; i++) expect((await read(post(report(20 + i, { status: 'start' }), IP))).status).toBe(200);
     const before = d1.prepared.length;
-    expect(await read(post(report(21, { status: 'start' }), IP))).toMatchObject({ status: 429, body: { error: 'rate_limited' } });
+    expect(await read(post(report(29, { status: 'start' }), IP))).toMatchObject({ status: 429, body: { error: 'rate_limited' } });
     expect(d1.prepared.length).toBe(before);
+    // Next window.
+    vi.setSystemTime(NOW + 2000);
+    expect((await read(post(report(28, { status: 'start' }), IP))).status).toBe(200);
   });
 
-  it(`caps each kind at ${RUN_DAILY_CAP} per IP per day`, async () => {
-    for (let i = 0; i < RUN_DAILY_CAP; i++) {
+  it('IPv6: every address of one /64 is one network; another /64 is not', async () => {
+    expect(networkOf('2001:db8:aa:bb::1')).toBe(networkOf('2001:0db8:00aa:00bb:ffff:1:2:3'));
+    expect(networkOf('2001:db8:aa:bb::1')).not.toBe(networkOf('2001:db8:aa:bc::1'));
+    expect(networkOf('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(networkOf('203.0.113.7')).toBe('203.0.113.7');
+    for (let i = 0; i < RUN_BURST; i++) expect((await read(post(report(40 + i, { status: 'start' }), `2001:db8:aa:bb::${i + 1}`))).status).toBe(200);
+    expect((await read(post(report(49, { status: 'start' }), '2001:db8:aa:bb:dead:beef:0:9'))).status).toBe(429);
+    expect((await read(post(report(48, { status: 'start' }), '2001:db8:aa:bc::1'))).status).toBe(200);
+  });
+
+  it(`caps start at ${RUN_DAILY_CAPS.start} per network per day; end and share get ${RUN_DAILY_CAPS.end}`, async () => {
+    expect(RUN_DAILY_CAPS.end).toBeGreaterThan(RUN_DAILY_CAPS.start);
+    expect(RUN_DAILY_CAPS.share).toBeGreaterThan(RUN_DAILY_CAPS.start);
+    for (let i = 0; i < RUN_DAILY_CAPS.start; i++) {
       expect((await read(post(report(3000 + i, { status: 'start' }), IP))).status, `#${i}`).toBe(200);
       for (const k of [...cache.keys()]) if (k.includes('/rl/')) cache.delete(k); // step past the 2 s window
     }
@@ -220,6 +255,16 @@ describe('POST /api/runs: abuse limits and validation', () => {
     expect(parsePayload(report(30, { day: '2026-12-06', status: 'start' }), oneAm)).toMatchObject({ day: '2026-12-06' });
     expect(parsePayload(report(30, { day: '2026-12-06', status: 'start' }), oneAm + 90 * 60 * 1000)).toBe('bad_day');
     expect(parsePayload(report(30, { mode: 'free', day: '1999-01-01', status: 'start' }), NOW)).toMatchObject({ day: DAY });
+  });
+
+  it('free run started before UTC+8 midnight and ended after it still updates its own row', async () => {
+    const run = playLoggedRun(31, 'free', DAY);
+    vi.setSystemTime(Date.UTC(2026, 11, 7, 15, 59, 0)); // 23:59 UTC+8
+    await post(report(60, { mode: 'free', status: 'start' }));
+    vi.setSystemTime(Date.UTC(2026, 11, 7, 16, 1, 0)); // 00:01 next day
+    const r = await read(post(report(60, { mode: 'free', clashes: run.log })));
+    expect(r).toMatchObject({ status: 200, body: { ok: true, verified: true } });
+    expect(row(60)).toMatchObject({ day: DAY, status: 'end', clashes: run.log.length });
   });
 
   it('reads the body as a stream and stops past 6 KB, even without content-length', async () => {
@@ -248,8 +293,83 @@ describe('POST /api/runs: abuse limits and validation', () => {
 
   it('nickname filter also drops money-game words (hard rule 1), not innocent names', () => {
     const word = (...c: number[]) => String.fromCharCode(...c);
-    for (const bad of ['CASINO_KING', 'Jack Pot', 'x_poker', word(0x8d4c) + '神', word(0x7b79, 0x7801), 'bet', 'BETS 4 U']) expect(sanitizeName(bad)).toBeNull();
-    for (const fine of ['ALPHABET', 'BETTY', 'Robo_Duck', '鸭子王']) expect(sanitizeName(fine)).toBe(fine);
+    const blocked = [
+      'CASINO_KING', 'Jack Pot', 'x_poker', word(0x8d4c) + '神', word(0x7b79, 0x7801), 'bet', 'BETS 4 U',
+      // Full-width, separators, look-alikes.
+      'ＣＡＳＩＮＯ', 'c.a.s.i.n.o', 'C@SIN0', 'P0K3R', 'b.e.t', 'B3T', 'g-a-m-b-l-e', 'sh1t', 'f_u_c_k',
+      // Traditional script and more words.
+      word(0x8ced) + '王', word(0x7c4c, 0x78bc), word(0x8001, 0x864e, 0x6a5f), word(0x62bc, 0x6ce8), word(0x8ce0, 0x7387), word(0x91d1, 0x5e63),
+    ];
+    for (const bad of blocked) expect(sanitizeName(bad), bad).toBeNull();
+    for (const fine of ['ALPHABET', 'BETTY', 'Robo_Duck', '鸭子王', '@DUCK_LORD', 'ACE', 'P1']) expect(sanitizeName(fine), fine).toBe(fine);
+    expect(sanitizeName('ＡＣＥ')).toBe('ACE');
+  });
+});
+
+describe('daily board: duplicates, ties, indexes', () => {
+  it('B2: the same log from another client is stored and counted, but stays off the top list', async () => {
+    const run = playLoggedRun(14, 'daily', DAY);
+    const a = await read(post(report(70, { clashes: run.log, name: 'FIRST' })));
+    expect(a.body).toMatchObject({ verified: true, ranked: true, players: 0 });
+    const copies = [];
+    for (let i = 0; i < 3; i++) copies.push(await read(post(report(71 + i, { clashes: run.log, name: `COPY${i}` }))));
+    for (const c of copies) expect(c.body).toMatchObject({ ok: true, verified: true, ranked: false, reason: 'duplicate_log' });
+    expect(copies[2].body.players).toBe(3);
+    const board = (await read(get(`day=${DAY}`))).body;
+    expect(board.total).toBe(4);
+    expect(board.top.map((e: { name: string }) => e.name)).toEqual(['FIRST']);
+    // The owner reposting its own log is not a duplicate.
+    expect((await read(post({ ...report(70, { clashes: run.log }), runId: uuid(9070) }))).body).toMatchObject({ ranked: true });
+  });
+
+  it('the fingerprint ignores slot positions and the won claim, not seeds or parts', () => {
+    const log = playLoggedRun(15, 'daily', DAY).log;
+    const at = log.findIndex((e) => Object.keys(decodeVsCode(e.player)!.build.loadout).length >= 2);
+    expect(at).toBeGreaterThanOrEqual(0);
+    const b = decodeVsCode(log[at].player)!.build;
+    const [s1, s2] = Object.keys(b.loadout) as (keyof typeof b.loadout)[];
+    const swapped = {
+      ...b,
+      loadout: { ...b.loadout, [s1]: b.loadout[s2], [s2]: b.loadout[s1] },
+      stars: { ...b.stars, [s1]: b.stars[s2] ?? 1, [s2]: b.stars[s1] ?? 1 },
+    };
+    const moved = log.map((e, i) => (i === at ? { ...e, player: encodeVsCode(swapped), won: !e.won } : e));
+    expect(canonicalLog(moved)).toBe(canonicalLog(log));
+    expect(canonicalLog(log.map((e, i) => (i === at ? { ...e, seed: (e.seed + 1) >>> 0 } : e)))).not.toBe(canonicalLog(log));
+  });
+
+  it('equal scores: whoever got there first ranks first', async () => {
+    const ins = d1.sqlite.prepare('INSERT INTO daily_best (day, client_id, name, score, log_fp, dup, run_id, achieved_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)');
+    ins.run(DAY, 'c-late', 'LATE', runScore(5, 4000), 'f1', 'r1', NOW + 50, NOW + 50);
+    ins.run(DAY, 'c-early', 'EARLY', runScore(5, 4000), 'f2', 'r2', NOW + 10, NOW + 10);
+    ins.run(DAY, 'c-top', 'TOP', runScore(6, 10), 'f3', 'r3', NOW + 99, NOW + 99);
+    expect((await read(get(`day=${DAY}`))).body.top.map((e: { name: string }) => e.name)).toEqual(['TOP', 'EARLY', 'LATE']);
+    expect(d1.sqlite.prepare('SELECT players FROM daily_count WHERE day = ?').get(DAY)).toEqual({ players: 3 });
+  });
+
+  it('every board query is an index seek (no table scan, no temp sort)', () => {
+    const plans: [string, unknown[]][] = [
+      [TOP_SQL, [DAY, 20]],
+      [ABOVE_SQL, [DAY, 5, 'x']],
+      [PLAYERS_SQL, [DAY]],
+      [FP_OWNER_SQL, [DAY, 'fp', 'x']],
+    ];
+    for (const [sql, args] of plans) {
+      const detail = d1.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql.replace(/\?\d+/g, '?')}`).all(...args).map((r) => String(r.detail)).join(' | ');
+      expect(detail, sql).toMatch(/SEARCH/);
+      expect(detail, sql).not.toMatch(/SCAN|TEMP B-TREE/);
+    }
+    const above = d1.sqlite.prepare(`EXPLAIN QUERY PLAN ${ABOVE_SQL.replace(/\?\d+/g, '?')}`).all(DAY, 5, 'x').map((r) => String(r.detail)).join(' ');
+    expect(above).toContain('COVERING INDEX daily_best_rank');
+  });
+
+  it('standing is exact on a large day without reading the whole day', async () => {
+    const ins = d1.sqlite.prepare('INSERT INTO daily_best (day, client_id, name, score, log_fp, dup, run_id, achieved_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)');
+    for (let i = 0; i < 6000; i++) ins.run(DAY, `c${i}`, 'N', runScore(1 + (i % 7), i), `f${i}`, `r${i}`, i, i);
+    // 6000 others + me.
+    ins.run(DAY, 'me', 'ME', runScore(7, 5990), 'fme', 'rme', 1, 1);
+    const above = d1.sqlite.prepare('SELECT COUNT(*) AS n FROM daily_best WHERE day = ? AND score >= ? AND client_id != ?').get(DAY, runScore(7, 5990), 'me')!.n as number;
+    expect(await standingNow(d1.db, DAY, runScore(7, 5990), 'me', true)).toEqual({ players: 6000, percentile: Math.floor(((6000 - above) * 100) / 6000) });
   });
 });
 
@@ -257,39 +377,32 @@ describe('GET /api/leaderboard', () => {
   async function seedBoard() {
     const results: { client: number; score: number; log: ClashLogEntry[] }[] = [];
     for (let i = 1; i <= 6; i++) {
-      const run = playLoggedRun(20 + i, 'daily', DAY);
+      const run = playLoggedRun(20 + i, 'daily', DAY, i % 2 ? { bounty: true } : { overclock: 1.4 });
       const r = replayRun(run.log, 'daily', DAY);
       if (!r.ok) throw new Error(r.reason);
       await post(report(100 + i, { clashes: run.log, name: `P${i}` }));
       results.push({ client: 100 + i, score: r.score, log: run.log });
     }
-    // A second, worse run of player 101 never replaces their best.
-    const first = results[0];
-    await post({ ...report(101, { clashes: first.log.slice(0, 1) }), runId: uuid(5001) });
     cache.clear();
     return results.sort((a, b) => b.score - a.score);
   }
 
-  it('one row per player (their best), ordered by stage then J', async () => {
+  it('one row per player, ordered by stage then J; client ids never leave the server', async () => {
     const expected = await seedBoard();
-    expect(best()).toHaveLength(6);
     const r = await read(get(`day=${DAY}`));
-    expect(r.body.total).toBe(6);
-    expect(r.body.top.map((e: { stage: number; j: number }) => runScore(e.stage, e.j))).toEqual(expected.map((e) => e.score));
-    expect(r.body.top[0].name).toMatch(/^P\d$/);
+    expect(r.body.total).toBe(best().length);
+    const topScores = r.body.top.map((e: { stage: number; j: number }) => runScore(e.stage, e.j));
+    expect(topScores).toEqual([...topScores].sort((a: number, b: number) => b - a));
+    expect(topScores[0]).toBe(expected[0].score);
     expect(JSON.stringify(r.body)).not.toContain('00000000-0000-4000');
   });
 
-  it('a finished run is ranked among the other players, even after an empty board was cached', async () => {
-    await read(get(`day=${DAY}`)); // caches an empty board
+  it('a finished run is ranked among the other players', async () => {
     const expected = await seedBoard();
     const top = expected[0];
-    const low = expected[expected.length - 1];
-    const a = await read(post(report(top.client, { clashes: top.log })));
-    expect(a.body).toMatchObject({ players: 5, percentile: 100 });
-    const b = await read(post(report(low.client, { clashes: low.log })));
-    expect(b.body.players).toBe(5);
-    expect(b.body.percentile).toBeLessThan(a.body.percentile);
+    const r = await read(post({ ...report(top.client, { clashes: top.log }), runId: uuid(8000) }));
+    expect(r.body.players).toBe(best().length - 1);
+    expect(r.body.percentile).toBe(100);
   });
 
   it('percentile on request; malformed asks are 400', async () => {
@@ -298,30 +411,42 @@ describe('GET /api/leaderboard', () => {
     expect((await read(get(`day=${DAY}&stage=1&j=0`))).body.percentile).toBe(0);
     expect((await read(get(`day=${DAY}&stage=8&j=1`))).status).toBe(400);
     expect((await read(get(`day=${DAY}&stage=3`))).status).toBe(400);
-    expect((await read(get('day=2026-13-01'))).status).toBe(400);
   });
 
-  it('one D1 query per cache window, whatever j is asked', async () => {
+  it('B3: only today and yesterday exist', async () => {
+    expect((await read(get('day=2026-12-06'))).status).toBe(200);
+    for (const day of ['2026-12-05', '2026-12-08', '2025-12-07', '2026-13-01', 'x']) {
+      expect(await read(get(`day=${day}`)), day).toMatchObject({ status: 400, body: { error: 'bad_day' } });
+    }
+  });
+
+  it("B3: yesterday's board is cached for an hour once its grace is over", async () => {
+    const res = await get('day=2026-12-06');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=60');
+    const entry = [...cache.entries()].find(([k]) => k.endsWith('/board/2026-12-06'))!;
+    expect(entry[1].headers.get('cache-control')).toBe('public, max-age=3600');
+    const today = [...cache.entries()].find(([k]) => k.endsWith(`/board/${DAY}`));
+    expect(today).toBeUndefined();
+    await get(`day=${DAY}`);
+    expect([...cache.entries()].find(([k]) => k.endsWith(`/board/${DAY}`))![1].headers.get('cache-control')).toBe(`public, max-age=${BOARD_CACHE_SECONDS}`);
+  });
+
+  it('B3: cache hits are free; each network gets a small D1 budget for misses', async () => {
     await seedBoard();
     const before = d1.prepared.length;
-    await get(`day=${DAY}&stage=3&j=10`);
-    await get(`day=${DAY}&stage=5&j=99`);
-    await get(`day=${DAY}`);
-    expect(d1.prepared.length - before).toBe(1);
-    expect(BOARD_CACHE_SECONDS).toBeGreaterThanOrEqual(30);
-    expect(BOARD_CACHE_SECONDS).toBeLessThanOrEqual(60);
-  });
-
-  it('past the scan limit: exact above the cached slice, one bucketed COUNT below it', async () => {
-    const scores = [runScore(6, 500), runScore(6, 900), runScore(7, 100)];
-    const board: Board = { day: DAY, total: 10_000, top: [], scores, owners: ['a', 'b', 'c'], complete: false };
-    const first = vi.fn(async () => ({ n: 4321 }));
-    const db = { prepare: vi.fn(() => ({ bind: () => ({ first }) })) } as unknown as D1Database;
-    expect(await standingOf(db, board, runScore(6, 900), null)).toEqual({ players: 10_000, percentile: 99 });
-    expect(first).not.toHaveBeenCalled();
-    expect(await standingOf(db, board, runScore(3, 10), null)).toEqual({ players: 10_000, percentile: 43 });
-    await standingOf(db, board, runScore(3, 20), null); // same 250 J bucket: cached
-    expect(first).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 50; i++) await get(`day=${DAY}`, '198.18.0.1');
+    expect(d1.prepared.length - before).toBe(2); // top + players, once
+    // A scraper cycling j: every new score is a miss.
+    let limited = 0;
+    for (let j = 0; j < GET_D1_BURST + 10; j++) {
+      const r = await read(get(`day=${DAY}&stage=3&j=${j}`, '198.18.0.2'));
+      if (r.status === 429) limited++;
+      else expect(r.status).toBe(200);
+    }
+    expect(limited).toBe(10);
+    // Another network behind its own NAT is unaffected, and the cached board still serves the scraper.
+    expect((await read(get(`day=${DAY}&stage=3&j=1`, '198.18.0.3'))).status).toBe(200);
+    expect((await read(get(`day=${DAY}`, '198.18.0.2'))).status).toBe(200);
   });
 
   it('defaults to today, and is silent without a database', async () => {

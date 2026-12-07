@@ -22,6 +22,13 @@ export const LEADERBOARD_PATH = '/api/leaderboard';
 export const CLIENT_ID_KEY = 'rig0.cid.v1';
 export const RUN_INDEX_KEY = 'rig0.runs.v1';
 export const STATS_TIMEOUT_MS = 2500;
+/**
+ * Players behind one carrier NAT share the server's per-network burst limit, so a result
+ * report (`end` / `share`) that gets 429 `rate_limited` is retried after these waits (plus up
+ * to 400 ms of jitter so a crowd does not retry in step).
+ */
+export const RETRY_DELAYS_MS: readonly number[] = [2500, 5000];
+const RETRY_JITTER_MS = 400;
 /** Fixed id returned in `?test=1`, never sent anywhere. */
 export const TEST_CLIENT_ID = '00000000-0000-4000-8000-000000000000';
 
@@ -42,6 +49,10 @@ export interface StatsClientOptions {
   readonly beaconImpl?: (url: string, data: Blob) => boolean;
   readonly timeoutMs?: number;
   readonly endpoint?: string;
+  /** `end` / `share` only: waits before each retry after a 429 `rate_limited`. Default 2.5 s, 5 s. */
+  readonly retryDelaysMs?: readonly number[];
+  /** Test hook for the retry waits. */
+  readonly sleepImpl?: (ms: number) => Promise<void>;
 }
 
 export interface RunReport {
@@ -194,8 +205,20 @@ export async function reportRun(report: RunReport, options: StatsClientOptions &
 
   const doFetch = options.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
   if (!doFetch) return null;
+  const retries = report.status === 'end' || report.status === 'share' ? (options.retryDelaysMs ?? RETRY_DELAYS_MS) : [];
+  const sleep = options.sleepImpl ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let answer = await postOnce(doFetch, url, payload, options.timeoutMs ?? STATS_TIMEOUT_MS);
+  for (const wait of retries) {
+    if (answer?.error !== 'rate_limited') break;
+    await sleep(wait + (options.sleepImpl ? 0 : Math.floor(Math.random() * RETRY_JITTER_MS)));
+    answer = await postOnce(doFetch, url, payload, options.timeoutMs ?? STATS_TIMEOUT_MS);
+  }
+  return answer;
+}
+
+async function postOnce(doFetch: typeof fetch, url: string, payload: string, timeoutMs: number): Promise<RunReportAnswer | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? STATS_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await doFetch(url, {
       method: 'POST',

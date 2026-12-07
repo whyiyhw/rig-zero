@@ -3,30 +3,38 @@
  *
  *   GET /api/leaderboard?day=YYYY-MM-DD[&stage=1..7&j=<int>]
  *
- * Answers the top 20 players of the day (best ranked daily run each, from `daily_best`)
- * and, when `stage` + `j` are given, the share of players strictly below that result
- * (omitted while nobody has played). Reads go through a 45s edge cache of the day's board
- * (see `functions/lib/board.ts` for the read budget).
+ * Only today and yesterday (UTC+8) exist; any other day is `400 bad_day`. Answers the top 20
+ * players of the day (best ranked daily run each, ties to whoever got there first) and, when
+ * `stage` + `j` are given, the share of players strictly below that result (omitted while
+ * nobody has played).
+ *
+ * Edge cache first (45 s; 1 h for yesterday once frozen). Only a cache miss touches D1, and
+ * each network gets `GET_D1_BURST` misses per `GET_D1_WINDOW_SECONDS`: players behind one
+ * carrier NAT share the cached board for free, a scraper cycling `j` gets 429. Read budget:
+ * see `functions/lib/board.ts`.
  */
 
-import { STAGE_CLEARED, dateKeyUtc8, isDateKey, runScore } from '../../packages/core/src/daily';
-import { loadBoard, standingOf } from '../lib/board';
-import { json } from '../lib/edge';
+import { STAGE_CLEARED, dateKeyUtc8, previousDateKey, runScore } from '../../packages/core/src/daily';
+import { LIMITED, boardMaxAge, loadBoard, standingOnBoard } from '../lib/board';
+import { ipKey, json, rateLimited } from '../lib/edge';
 
 export interface Env {
   DB?: D1Database;
   STATS_MODE?: string;
 }
 
-export const LEADERBOARD_MAX_AGE = 30;
+export const GET_D1_WINDOW_SECONDS = 60;
+export const GET_D1_BURST = 20;
 const MAX_J = 9_999_999;
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   const url = new URL(request.url);
+  const now = Date.now();
+  const today = dateKeyUtc8(now);
   const dayParam = url.searchParams.get('day');
-  const day = dayParam === null ? dateKeyUtc8(Date.now()) : dayParam;
-  if (!isDateKey(day)) return json({ error: 'bad_day' }, 400);
+  const day = dayParam === null || dayParam === '' ? today : dayParam;
+  if (day !== today && day !== previousDateKey(today)) return json({ error: 'bad_day' }, 400);
 
   if (env.STATS_MODE === 'off') return json({ source: 'disabled', day, total: 0, top: [] });
   const db = env.DB;
@@ -36,23 +44,28 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const jRaw = url.searchParams.get('j');
   let mine: number | null = null;
   if (stageRaw !== null || jRaw !== null) {
+    if (stageRaw === null || jRaw === null || stageRaw === '' || jRaw === '') return json({ error: 'bad_score' }, 400);
     const stage = Number(stageRaw);
     const j = Number(jRaw);
-    if (stageRaw === null || jRaw === null || stageRaw === '' || jRaw === '') return json({ error: 'bad_score' }, 400);
     if (!Number.isInteger(stage) || stage < 1 || stage > STAGE_CLEARED || !Number.isInteger(j) || j < 0 || j > MAX_J) {
       return json({ error: 'bad_score' }, 400);
     }
     mine = runScore(stage, j);
   }
 
+  const maxAge = boardMaxAge(day, now);
+  let ip: string | null = null;
+  const gate = async () => !(await rateLimited('board-d1', (ip ??= await ipKey(request)), GET_D1_WINDOW_SECONDS, GET_D1_BURST, now));
   try {
-    const board = await loadBoard(db, day);
+    const board = await loadBoard(db, day, maxAge, gate);
+    if (board === LIMITED) return json({ error: 'rate_limited' }, 429);
     const body: Record<string, unknown> = { source: 'd1', day, total: board.total, top: board.top };
     if (mine !== null) {
-      const standing = await standingOf(db, board, mine, null);
+      const standing = await standingOnBoard(db, board, mine, maxAge, gate);
+      if (standing === LIMITED) return json({ error: 'rate_limited' }, 429);
       if (standing.percentile !== undefined) body.percentile = standing.percentile;
     }
-    return json(body, 200, `public, max-age=${LEADERBOARD_MAX_AGE}`);
+    return json(body, 200, `public, max-age=${Math.min(maxAge, 60)}`);
   } catch {
     return json({ error: 'internal', source: 'error', day, total: 0, top: [] }, 500);
   }
