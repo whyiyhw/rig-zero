@@ -59,6 +59,21 @@ KV 绑定 `RIG0_GHOSTS` 与非密钥变量写在仓库根 `wrangler.toml`；`wra
 
 Jev 每次只答两个 `choice` 问题：从候选里挑对手（`opponent`），再给这个对手贴意图标签（`intent`，五个 `AI_INTENT_KEYS`）。候选由 `packages/core/src/matchmaker.ts` 先筛：按「重量级」（船体 + 零件耐久、质量、超频推力）排序，打输过一轮后只留较轻的一半，再从轻到重均匀取至多 4 个；Jev 对对手选择的 `confidence < 0.3` 时丢弃，回到确定性挑选。离线（无 Key、超时、`?test=1`）走同一个 `pickFromPool` 规则，balance 套件也用它模拟 Jev。
 
+### 每日排行榜与匿名流失统计（D1 `DB`，`/api/runs`、`/api/leaderboard`）
+
+D1 库 `rig-zero-stats` 绑定为 `DB`（`wrangler.toml` 的 `[[d1_databases]]`），表结构在 `migrations/`。首次上线或改表后执行：
+
+```bash
+wrangler d1 migrations apply rig-zero-stats --remote   # 远端（上线前一次）
+wrangler d1 migrations apply rig-zero-stats --local    # 本地 wrangler pages dev 用
+```
+
+- `POST /api/runs`：一局一行（`runs` 表，主键是客户端生成的 `runId`）。`start` 插入，`leave`（`pagehide`，用 `sendBeacon`）与 `end`（结算）只向前更新进度，`share` 只置分享标记。成绩由服务端重放对局记录（`packages/core/src/runReplay.ts`）重算，客户端报的 J 一概不信；每日挑战的每一场必须用 `dailyClashSeed(day, round, attempt)`。
+- `GET /api/leaderboard?day=YYYY-MM-DD[&stage=&j=]`：当天每位玩家最好的一局，前 20 名；带 `stage` + `j` 时附「击败 X%」。整天的榜在边缘缓存 45s。
+- 隐私：只存 localStorage 里的随机 UUID，不存 IP、UA 或账号；限频用 IP + 客户端 id 的 SHA-256 作边缘缓存键，不落库。
+- 熔断：`wrangler pages secret put STATS_MODE --project-name rig-zero` 写 `off`，两个接口立即回 `disabled`，不用发版。
+- 前端客户端：`packages/ui/src/statsClient.ts`（`getClientId` / `nextRunIndex` / `reportRun` / `fetchLeaderboard`），`?test=1` 下不发请求、不碰存储。日期与种子：`packages/core/src/daily.ts`（UTC+8）。
+
 ## 目录
 
 - `packages/core`：纯 TS 确定性物理、道具 / 羁绊、挑战码、`i18n` 词典与契约

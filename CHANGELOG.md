@@ -17,6 +17,9 @@
 
 （空）
 
+## 未发布（分支 drive/c_sjuwlg）
+- c_sjuwlg：每日排行榜与匿名流失统计后端。新开 D1 `rig-zero-stats`（绑定 `DB`，`migrations/0001_init.sql`）；`POST /api/runs`（一局一行，start / leave / end / share，服务端重放对局记录重算成绩，日赛校验每场种子）与 `GET /api/leaderboard`（每日前 20 与「击败 X%」，边缘缓存 45s）；`packages/core/src/daily.ts`（UTC+8 日期、每日种子、排名分）与 `runReplay.ts`；前端 `packages/ui/src/statsClient.ts`（未接线，由 c_77rchn 接）。不存 IP / UA；`STATS_MODE=off` 熔断。
+
 ## 已上线 v0.2.1 · 2026-12-06（部署提交 adac854）
 
 - c_qilulf：Jev 异步预算 + 分桶缓存（后台 waitUntil，默认 minimax/minimax-m3.1-flash），线上 source=jev 已实测命中
