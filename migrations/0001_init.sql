@@ -37,22 +37,24 @@ CREATE TABLE IF NOT EXISTS daily_best (
   name         TEXT,
   score        INTEGER NOT NULL,                   -- stage * 10000000 + J of won clashes
   log_fp       TEXT    NOT NULL,
-  dup          INTEGER NOT NULL DEFAULT 0,
+  dup          INTEGER NOT NULL DEFAULT 0 CHECK (dup IN (0, 1)),
   run_id       TEXT    NOT NULL,
   achieved_at  INTEGER NOT NULL,                   -- server ms when this score was set (tie-break: earlier first)
   updated_at   INTEGER NOT NULL,
   PRIMARY KEY (day, client_id)
 ) WITHOUT ROWID;
 
--- Top list (ORDER BY score DESC, achieved_at ASC LIMIT n) and the small-day exact
--- COUNT(*) WHERE day = ? AND score >= ? run on this index alone (covering: a WITHOUT ROWID
--- index also carries day, client_id).
-CREATE INDEX IF NOT EXISTS daily_best_rank ON daily_best (day, score DESC, achieved_at);
--- "Who owns this log today?" The planner, without ANALYZE statistics, prefers the primary key
--- prefix (day) over this index, which would read the whole day; FP_OWNER_SQL in
--- functions/api/runs.ts therefore names it with INDEXED BY. Renaming or dropping this index
--- makes that query fail loudly instead of silently scanning.
-CREATE INDEX IF NOT EXISTS daily_best_fp ON daily_best (day, log_fp);
+-- dup is the second column of both indexes, so every board query reaches dup = 0 rows by an
+-- equality seek: piling up dup rows (cheap: re-post someone's log) never lengthens a scan.
+-- Top list: WHERE day = ? AND dup = 0 ORDER BY score DESC, achieved_at LIMIT n, straight off
+-- the index. Small-day standings use dup IN (0, 1) to keep the score range on the index.
+CREATE INDEX IF NOT EXISTS daily_best_rank ON daily_best (day, dup, score DESC, achieved_at);
+-- "Who owns this log today?": day = ? AND log_fp = ? AND dup = 0, one entry. The planner,
+-- without ANALYZE statistics, prefers the primary key prefix (day) over this index and would
+-- read the whole day; FP_OWNER_SQL (functions/api/runs.ts) and TOP_SQL (functions/lib/board.ts)
+-- therefore name their index with INDEXED BY. Renaming or dropping an index makes those
+-- queries fail loudly instead of silently scanning.
+CREATE INDEX IF NOT EXISTS daily_best_fp ON daily_best (day, log_fp, dup);
 
 -- Players per day.
 CREATE TABLE IF NOT EXISTS daily_count (

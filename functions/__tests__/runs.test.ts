@@ -484,6 +484,54 @@ describe('daily board: duplicates, network cap, ties, indexes', () => {
     expect(d1.sqlite.prepare('SELECT players FROM daily_count WHERE day = ?').get(DAY)).toEqual({ players: 3 });
   });
 
+  it('B6: rows visited by the top list and the log-owner lookup do not grow with dup rows', () => {
+    // rc() is evaluated once per row the query loop visits (it is the only non-index term left
+    // besides the client_id filter), so its count is the scan length.
+    let visited = 0;
+    d1.sqlite.function('rc', { deterministic: false }, () => {
+      visited++;
+      return 1;
+    });
+    const metered = (sql: string) => sql.replace(/\?\d+/g, '?').replace(' WHERE ', ' WHERE rc() = 1 AND ');
+    const top = d1.sqlite.prepare(metered(TOP_SQL));
+    const owner = d1.sqlite.prepare(metered(FP_OWNER_SQL));
+    const ins = d1.sqlite.prepare('INSERT INTO daily_best (day, client_id, name, score, log_fp, dup, run_id, achieved_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (let i = 0; i < 30; i++) ins.run(DAY, `real${i}`, 'R', runScore(5, i * 100), i === 0 ? 'hot' : `f${i}`, 0, `r${i}`, i, i);
+    const measure = () => {
+      visited = 0;
+      expect(top.all(DAY, 20)).toHaveLength(20);
+      const topRows = visited;
+      visited = 0;
+      expect(owner.get(DAY, 'hot', 'someone-else')).toEqual({ client_id: 'real0' });
+      return { topRows, ownerRows: visited };
+    };
+    const before = measure();
+    // 4000 dup rows, all above every real score and all copies of the same log.
+    for (let i = 0; i < 4000; i++) ins.run(DAY, `dup${i}`, 'D', runScore(7, 40_000 + i), 'hot', 1, `d${i}`, i, i);
+    const after = measure();
+    expect(before).toEqual({ topRows: 20, ownerRows: 1 });
+    expect(after).toEqual(before);
+    for (const [sql, args] of [[TOP_SQL, [DAY, 20]], [FP_OWNER_SQL, [DAY, 'hot', 'x']]] as const) {
+      const plan = d1.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql.replace(/\?\d+/g, '?')}`).all(...args).map((r) => String(r.detail)).join(' ');
+      expect(plan, sql).toMatch(/SEARCH daily_best USING (COVERING )?INDEX daily_best_(rank|fp) \(day=\? AND (dup=\?|log_fp=\? AND dup=\?)\)/);
+    }
+
+    // The meter itself: with the old index shape (no dup column) the same top list walks every dup row.
+    const old = new (d1.sqlite.constructor as new (p: string) => typeof d1.sqlite)(':memory:');
+    let oldVisited = 0;
+    old.function('rc', { deterministic: false }, () => {
+      oldVisited++;
+      return 1;
+    });
+    old.exec('CREATE TABLE daily_best (day TEXT, client_id TEXT, name TEXT, score INTEGER, dup INTEGER, achieved_at INTEGER, PRIMARY KEY (day, client_id)) WITHOUT ROWID;');
+    old.exec('CREATE INDEX daily_best_rank ON daily_best (day, score DESC, achieved_at);');
+    const oldIns = old.prepare('INSERT INTO daily_best VALUES (?, ?, ?, ?, ?, ?)');
+    for (let i = 0; i < 30; i++) oldIns.run(DAY, `real${i}`, 'R', runScore(5, i * 100), 0, i);
+    for (let i = 0; i < 4000; i++) oldIns.run(DAY, `dup${i}`, 'D', runScore(7, 40_000 + i), 1, i);
+    old.prepare(metered(TOP_SQL)).all(DAY, 20);
+    expect(oldVisited).toBeGreaterThan(4000);
+  });
+
   it('every board query is an index seek (no table scan, no temp sort)', () => {
     const plans: [string, unknown[]][] = [
       [TOP_SQL, [DAY, 20]],

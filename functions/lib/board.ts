@@ -9,7 +9,7 @@
  * Days with at most `EXACT_MAX_PLAYERS` players are answered exactly instead (cheap then).
  *
  * Reads per query (rows, D1 counts index entries read):
- *   top list      TOP_SQL          index daily_best_rank + LIMIT 20      ~20 (+ dup rows skipped)
+ *   top list      TOP_SQL          daily_best_rank, day = ? AND dup = 0   20 (dup rows never visited)
  *   players       PLAYERS_SQL      daily_count primary key               1
  *   histogram     HIST_SQL         daily_hist, whole day                 B <= 448 (populated buckets)
  *   above bucket  HIST_ABOVE_SQL   daily_hist, buckets above             <= B
@@ -91,14 +91,20 @@ export function histBucket(score: number): number {
   return stage * HIST_J_BUCKETS + Math.min(HIST_J_BUCKETS - 1, Math.floor(j / HIST_J_WIDTH));
 }
 
+/**
+ * dup = 0 is an equality prefix of daily_best_rank (day, dup, score DESC, achieved_at), so the
+ * scan starts at the first non-dup row and stops after LIMIT, however many dup rows exist.
+ * INDEXED BY: see the note on the indexes in migrations/0001_init.sql.
+ */
 export const TOP_SQL =
-  'SELECT name, score FROM daily_best WHERE day = ?1 AND dup = 0 ORDER BY score DESC, achieved_at ASC LIMIT ?2';
+  'SELECT name, score FROM daily_best INDEXED BY daily_best_rank WHERE day = ?1 AND dup = 0 ORDER BY score DESC, achieved_at ASC LIMIT ?2';
 export const PLAYERS_SQL = 'SELECT players FROM daily_count WHERE day = ?1';
 export const HIST_SQL = 'SELECT bucket, n FROM daily_hist WHERE day = ?1';
 export const HIST_ABOVE_SQL = 'SELECT COALESCE(SUM(n), 0) AS n FROM daily_hist WHERE day = ?1 AND bucket > ?2';
 export const HIST_AT_SQL = 'SELECT n FROM daily_hist WHERE day = ?1 AND bucket = ?2';
-export const SCORES_SQL = 'SELECT score FROM daily_best WHERE day = ?1 ORDER BY score DESC LIMIT ?2';
-export const ABOVE_SQL = 'SELECT COUNT(*) AS n FROM daily_best WHERE day = ?1 AND score >= ?2 AND client_id != ?3';
+/** Small days only (<= EXACT_MAX_PLAYERS rows); `dup IN (0, 1)` keeps both on the covering index, sorted in JS. */
+export const SCORES_SQL = 'SELECT score FROM daily_best WHERE day = ?1 AND dup IN (0, 1) LIMIT ?2';
+export const ABOVE_SQL = 'SELECT COUNT(*) AS n FROM daily_best WHERE day = ?1 AND dup IN (0, 1) AND score >= ?2 AND client_id != ?3';
 
 /** Edge max-age for a day's board: short while runs can still land, long once it is frozen. */
 export function boardMaxAge(day: string, nowMs: number, base = BOARD_CACHE_SECONDS): number {
