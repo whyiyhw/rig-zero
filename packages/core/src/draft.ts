@@ -132,23 +132,24 @@ export const BOUNTY_GHOSTS: readonly GhostPreset[] = [
 ];
 
 /**
- * Round 6 boss. A crawler with a starred duck and a modest 1.10x:
- * heavy, armoured and patient. It is a reading check rather than a slugfest:
- * oil, a wedge or a stolen thruster take it apart, a straight brawl does not.
+ * Round 6 boss. A standard hull with a starred duck, an anvil and a magnet at
+ * 1.40x (the top of the blue band): heavy and patient, but no extra thruster and no crawler
+ * armour, so a first-time machine that got this far has a real chance.
+ * It is a reading check rather than a slugfest: oil, a wedge or a stolen
+ * thruster take it apart, a straight brawl is a coin toss.
  */
 export const BOSS_GHOST: GhostPreset = preset(
   '@UNIT_00_PRIME',
   {
     back: 'rocket',
-    ext_rear: 'twin_turbo',
     front: 'anvil',
     top: 'duck_head',
     core: 'magnet',
   },
   {
-    chassis: 'crawler',
+    chassis: 'standard',
     stars: { top: 2 },
-    overclock: 1.1,
+    overclock: 1.4,
   },
 );
 
@@ -188,10 +189,10 @@ export interface ConveyorOffer {
 export const RARITY_WEIGHTS_BY_ROUND: readonly (Readonly<Record<Rarity, number>>)[] = [
   { C: 1, R: 0, E: 0, L: 0 },
   { C: 70, R: 30, E: 0, L: 0 },
-  { C: 40, R: 40, E: 20, L: 0 },
-  { C: 20, R: 40, E: 30, L: 10 },
-  { C: 10, R: 35, E: 40, L: 15 },
-  { C: 10, R: 35, E: 40, L: 15 },
+  { C: 50, R: 50, E: 0, L: 0 },
+  { C: 30, R: 55, E: 15, L: 0 },
+  { C: 15, R: 40, E: 35, L: 10 },
+  { C: 15, R: 40, E: 35, L: 10 },
 ];
 export const BOUNTY_RARITY_WEIGHTS: Readonly<Record<Rarity, number>> = { C: 0, R: 0, E: 55, L: 45 };
 

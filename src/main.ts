@@ -64,6 +64,8 @@ import {
   type MachineBuild,
   type Phase,
   type SlotId,
+  lossesBefore,
+  pickFromPool,
 } from '@core/index';
 import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
@@ -208,10 +210,9 @@ function bootstrap(): void {
   const historySummary = (): { round: number; won: boolean }[] =>
     draft.history.map((h) => ({ round: h.round, won: h.won }));
 
-  const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null => {
-    if (pool.length === 0) return null;
-    return pool[((draft.seed >>> 0) + round * 7919) % pool.length];
-  };
+  /** Lighter half of the pool after an earlier lost round (`@core/matchmaker`, same rule as the endpoint). */
+  const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null =>
+    pickFromPool(pool, draft.seed, round, lossesBefore(draft.history, round));
 
   const ensureGhost = (round: number): Promise<void> => {
     if (round < 2 || round >= ROUND_COUNT) return Promise.resolve();

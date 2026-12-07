@@ -10,3 +10,4 @@ export * from './contracts';
 export * from './achievements';
 export * from './guidance';
 export * from './layout';
+export * from './matchmaker';

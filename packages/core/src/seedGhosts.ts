@@ -30,57 +30,23 @@ const SEED_GHOST_ROWS: readonly SeedGhostRow[] = [
   ['@OIL_CAN_SAM', 3, 'standard', [['back', 'firework'], ['front', 'oil_sprayer'], ['top', 'duck_head']], [], 1],
   ['@WELD_HOG', 3, 'standard', [['back', 'rocket'], ['front', 'anvil'], ['top', 'duck_head']], [], 1],
   ['@QUACKEN', 3, 'standard', [['back', 'firework'], ['top', 'duck_head'], ['core', 'bomb']], [], 1],
-  ['@MAG_BARON', 4, 'crawler', [['back', 'rocket'], ['core', 'magnet'], ['front', 'anvil'], ['top', 'duck_head']], [], 1.25],
-  [
-    '@WEDGE_WEDNESDAY',
-    4,
-    'feather',
-    [['back', 'warp_thruster'], ['front', 'wedge'], ['top', 'scream_chicken'], ['core', 'mag_thief']],
-    [],
-    1.6,
-  ],
-  ['@TURBO_GRANDMA', 4, 'crawler', [['back', 'rocket'], ['ext_rear', 'twin_turbo'], ['front', 'anvil'], ['top', 'mini_welder']], [], 1.3],
-  [
-    '@SCREAM_BEAN',
-    4,
-    'standard',
-    [['back', 'rocket'], ['top', 'scream_chicken'], ['front', 'spring'], ['core', 'chrono_watch']],
-    [],
-    1.45,
-  ],
-  ['@PICKLE_MECH', 4, 'standard', [['back', 'gas_canister'], ['ext_rear', 'rocket'], ['front', 'buzzsaw'], ['top', 'duck_head']], [], 1.5],
-  [
-    '@BUCKET_O_BOLTS',
-    5,
-    'crawler',
-    [['back', 'rocket'], ['front', 'anvil'], ['top', 'duck_head'], ['core', 'magnet']],
-    [['back', 2], ['front', 2]],
-    1.35,
-  ],
-  [
-    '@WAVE_DAD',
-    5,
-    'standard',
-    [['back', 'rocket'], ['core', 'microwave_core'], ['front', 'wedge'], ['top', 'toaster_eject'], ['ext_rear', 'nitro_brake']],
-    [],
-    2.05,
-  ],
-  [
-    '@CROWN_JULEP',
-    5,
-    'feather',
-    [['back', 'warp_thruster'], ['top', 'crown_beacon'], ['front', 'suction_grapple'], ['core', 'reflect_mirror']],
-    [],
-    1.7,
-  ],
-  [
-    '@SIR_CLANKS',
-    5,
-    'crawler',
-    [['back', 'twin_turbo'], ['ext_rear', 'rocket'], ['front', 'buzzsaw'], ['core', 'magnet'], ['top', 'mini_welder']],
-    [['core', 2]],
-    1.3,
-  ],
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue-to-yellow band.
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue-to-yellow band.
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
+  // Rounds 4-5: one readable idea each, no starred parts, knob in the blue band (R4) or just past it (R5).
+  ['@MAG_BARON', 4, 'standard', [['back', 'rocket'], ['core', 'magnet'], ['front', 'spring']], [], 1],
+  ['@WEDGE_WEDNESDAY', 4, 'standard', [['back', 'firework'], ['front', 'wedge'], ['top', 'duck_head']], [], 1],
+  ['@TURBO_GRANDMA', 4, 'crawler', [['back', 'rocket'], ['front', 'spring'], ['top', 'duck_head']], [], 1],
+  ['@SCREAM_BEAN', 4, 'standard', [['back', 'rocket'], ['top', 'scream_chicken'], ['front', 'spring'], ['core', 'chrono_watch']], [], 1],
+  ['@PICKLE_MECH', 4, 'standard', [['back', 'gas_canister'], ['front', 'buzzsaw'], ['top', 'duck_head']], [], 1.15],
+  ['@BUCKET_O_BOLTS', 5, 'crawler', [['back', 'rocket'], ['front', 'anvil'], ['top', 'duck_head'], ['core', 'bomb']], [], 1],
+  ['@WAVE_DAD', 5, 'standard', [['back', 'rocket'], ['core', 'microwave_core'], ['front', 'wedge'], ['top', 'toaster_eject']], [], 1.5],
+  ['@CROWN_JULEP', 5, 'feather', [['back', 'warp_thruster'], ['top', 'crown_beacon'], ['front', 'suction_grapple'], ['core', 'reflect_mirror']], [], 1.7],
+  ['@SIR_CLANKS', 5, 'crawler', [['back', 'twin_turbo'], ['front', 'buzzsaw'], ['core', 'magnet'], ['top', 'mini_welder']], [], 1.1],
   [
     '@POCKET_THUNDER',
     6,

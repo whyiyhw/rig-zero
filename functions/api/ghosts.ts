@@ -13,7 +13,8 @@ import { PART_SPECS } from '../../packages/core/src/parts';
 import { decodeVsCode, isLegalBuildForRound, type VsCode } from '../../packages/core/src/codec';
 import type { GhostRecord } from '../../packages/core/src/contracts';
 import { SEED_GHOSTS, isTameGhostBuild } from '../../packages/core/src/seedGhosts';
-import { jevBgTimeoutMs, jevModeFor, logFallback, pickWithJev, type JevEnv, type JevMode, type JevSummary } from '../lib/jevClient';
+import { adaptivePool } from '../../packages/core/src/matchmaker';
+import { JEV_MAX_CANDIDATES, jevBgTimeoutMs, jevModeFor, logFallback, pickWithJev, type JevEnv, type JevMode, type JevSummary } from '../lib/jevClient';
 
 export interface Env extends JevEnv {
   RIG0_GHOSTS?: KVNamespace;
@@ -182,6 +183,21 @@ function shuffle<T>(list: readonly T[]): T[] {
   return out;
 }
 
+/**
+ * What Jev gets to choose from: the adaptive pool (lighter half after a lost round), de-duplicated
+ * by code, then up to four picks spread from its lightest to its heaviest end, so Jev is choosing a
+ * difficulty, not a random handful.
+ */
+export function jevShortlist(pool: readonly GhostRecord[], losses: number): GhostRecord[] {
+  const seen = new Set<string>();
+  const unique = pool.filter((g) => (seen.has(g.vsCode) ? false : (seen.add(g.vsCode), true)));
+  const ranked = adaptivePool(unique, losses);
+  if (ranked.length <= JEV_MAX_CANDIDATES) return ranked;
+  const picks = new Set<number>();
+  for (let i = 0; i < JEV_MAX_CANDIDATES; i++) picks.add(Math.round((i * (ranked.length - 1)) / (JEV_MAX_CANDIDATES - 1)));
+  return [...picks].map((i) => ranked[i]);
+}
+
 // ---------------------------------------------------------------------------
 // Edge cache helpers (caches.default; no KV involved)
 // ---------------------------------------------------------------------------
@@ -302,7 +318,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // 3) Jev miss: answer now, ask Jev in the background for the next request.
   if (mode) {
     const seeds = SEED_GHOSTS.filter((g) => g.round === round);
-    const candidates = shuffle([...pool, ...seeds]).slice(0, 4);
+    const candidates = jevShortlist([...pool, ...seeds], summary.losses);
     context.waitUntil(startJevInBackground(env, request, round, mode, bucket, candidates, summary));
   }
 

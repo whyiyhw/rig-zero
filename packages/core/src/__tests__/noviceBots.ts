@@ -4,7 +4,7 @@
  * knob, ignore the bounty toggle, and re-launch after a defeat without re-arranging.
  *
  * The regular-shift opponent is chosen exactly like `src/main.ts` does offline:
- * `SEED_GHOSTS` of the round, indexed by `(seed + round * 7919) % pool.length`.
+ * `pickFromPool` over `SEED_GHOSTS` of the round (lighter half after an earlier loss).
  */
 import {
   SEED_GHOSTS,
@@ -20,17 +20,28 @@ import {
   type ClashTarget,
   type DraftState,
   type GhostRecord,
+  type PartId,
+  lossesBefore,
+  pickFromPool,
 } from '../index';
 
-export type NoviceKind = 'random' | 'rarest';
+/** `skilled` is the yardstick on the other end: a wish-list drafter who also picks the hull. */
+export type NoviceKind = 'random' | 'rarest' | 'skilled';
+
+const WISH_ORDER: readonly PartId[] = [
+  'rocket', 'anvil', 'duck_head', 'magnet', 'twin_turbo', 'buzzsaw', 'mini_welder', 'spring', 'bomb', 'wedge', 'oil_sprayer',
+  'gas_canister', 'firework', 'inflatable_hammer', 'toaster_eject', 'scream_chicken', 'reflect_mirror', 'crown_beacon',
+  'chrono_watch', 'microwave_core', 'nitro_brake', 'warp_thruster', 'suction_grapple', 'mag_thief',
+];
+const HEAVY: readonly PartId[] = ['anvil', 'buzzsaw', 'magnet', 'twin_turbo', 'mini_welder'];
 
 const RARITY_RANK = { C: 0, R: 1, E: 2, L: 3 } as const;
 
 export function seedGhostTarget(d: DraftState): ClashTarget {
   if (d.round < 2 || d.round >= 6) return d.target;
   const pool = SEED_GHOSTS.filter((g) => g.round === d.round) as GhostRecord[];
-  if (pool.length === 0) return d.target;
-  const g = pool[((d.seed >>> 0) + d.round * 7919) % pool.length];
+  const g = pickFromPool(pool, d.seed, d.round, lossesBefore(d.history, d.round));
+  if (!g) return d.target;
   return { kind: 'ghost', name: g.name, build: { chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock } };
 }
 
@@ -44,7 +55,17 @@ export interface NoviceRun {
 function takeOffer(st: DraftState, kind: NoviceKind, rng: ReturnType<typeof createClashRng>): DraftState {
   const belt = st.conveyors[0];
   let pick = belt[Math.floor(rng.next() * belt.length) % belt.length];
-  if (kind === 'rarest') {
+  if (kind === 'skilled') {
+    const owned = new Set(Object.values(st.build.loadout));
+    let bestRank = Infinity;
+    for (const o of belt) {
+      const rank = WISH_ORDER.indexOf(o.part) + (owned.has(o.part) ? 4 : 0);
+      if (rank < bestRank) {
+        bestRank = rank;
+        pick = o;
+      }
+    }
+  } else if (kind === 'rarest') {
     let best = -1;
     for (const o of belt) {
       const r = RARITY_RANK[PART_SPECS[o.part].rarity];
@@ -84,6 +105,10 @@ export function playNovice(seed: number, kind: NoviceKind, overclock = 1): Novic
     if (st.round === 3 && kind === 'random') {
       const options = ['standard', 'feather', 'crawler'] as const;
       st = chooseChassis(st, options[Math.floor(rng.next() * 3) % 3]) ?? st;
+    }
+    if (st.round === 3 && kind === 'skilled' && st.build.chassis === 'standard') {
+      const heavy = Object.values(st.build.loadout).filter((p) => p && HEAVY.includes(p)).length;
+      if (heavy >= 2) st = chooseChassis(st, 'crawler') ?? st;
     }
     reached = Math.max(reached, st.round);
     const build = overclock > 1 && st.round >= 2 ? { ...st.build, overclock } : st.build;

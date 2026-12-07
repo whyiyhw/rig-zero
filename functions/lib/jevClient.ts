@@ -1,21 +1,28 @@
 /**
- * Optional Jev opponent director (Batch 4A), served through OpenRouter's
- * OpenAI-compatible chat/completions.
+ * Optional Jev opponent director (Batch 4A), on TypeSafe's Jev decisions model
+ * (`typesafe/jev-1.14-20261014`) through OpenRouter's `/api/alpha/decisions`.
+ * Jev is not a chat model: it answers typed questions about a state. We ask two
+ * `choice` questions: which of the shortlisted opponents to field, and which
+ * intent label fits that pick.
  *
  * Contract:
- * - runs in the background (waitUntil), one outbound request per cache miss, at most four pre-filtered legal
- *   candidates, the model only picks one and names an intent;
- * - the pick must pass `isLegalBuildForRound`, otherwise it is discarded;
- * - every failure resolves to `null` plus a redacted reason enum. Nothing
- *   here logs or returns the key, the Authorization header, env, or the
- *   upstream body.
+ * - runs in the background (waitUntil), one outbound request per cache miss, at
+ *   most four pre-filtered legal candidates (the shortlist comes from
+ *   `@core/matchmaker`, lighter after a lost round);
+ * - the pick must pass `isLegalBuildForRound` and `isTameGhostBuild`, otherwise
+ *   it is discarded; a low-confidence answer is discarded too, and the caller
+ *   keeps its deterministic pick;
+ * - every failure resolves to `null` plus a redacted reason enum. Nothing here
+ *   logs or returns the key, the Authorization header, env, or the upstream body.
  */
 
 import { AI_INTENT_KEYS, type AiIntentKey } from '../../packages/core/src/clashTypes';
 import { decodeVsCode, isLegalBuildForRound } from '../../packages/core/src/codec';
 import type { GhostRecord } from '../../packages/core/src/contracts';
+import { ghostHeft } from '../../packages/core/src/matchmaker';
+import { isTameGhostBuild } from '../../packages/core/src/seedGhosts';
 
-export type JevFallbackReason = 'timeout' | 'http_error' | 'illegal_build' | 'disabled';
+export type JevFallbackReason = 'timeout' | 'http_error' | 'illegal_build' | 'low_confidence' | 'disabled';
 export type JevMode = 'matchmaker' | 'nemesis';
 
 export interface JevEnv {
@@ -39,16 +46,21 @@ export interface JevPick {
   readonly ghost: GhostRecord;
   readonly intentKey: AiIntentKey;
   readonly mode: JevMode;
+  /** Jev's own confidence in the opponent pick, 0..1. */
+  readonly confidence: number;
 }
 
-export const JEV_DEFAULT_URL = 'https://openrouter.ai/api/v1/chat/completions';
-export const JEV_DEFAULT_MODEL = 'minimax/minimax-m3.1-flash';
+export const JEV_DEFAULT_URL = 'https://openrouter.ai/api/alpha/decisions';
+export const JEV_DEFAULT_MODEL = 'typesafe/jev-1.14-20261014';
 export const JEV_DEFAULT_BG_TIMEOUT_MS = 5000;
 export const JEV_MIN_BG_TIMEOUT_MS = 1000;
 export const JEV_MAX_BG_TIMEOUT_MS = 8000;
 export const JEV_MAX_CANDIDATES = 4;
+/** Below this the opponent answer is treated as a shrug and the deterministic pick stands. */
+export const JEV_MIN_CONFIDENCE = 0.3;
 const JEV_REFERER = 'https://rig-zero.pages.dev';
 const JEV_TITLE = 'RIG-0';
+const INTEGRITY_CELLS = 2;
 
 /** Background (waitUntil) upstream budget; never sits on the player's critical path. */
 export function jevBgTimeoutMs(env: JevEnv): number {
@@ -71,25 +83,87 @@ export function logFallback(reason: JevFallbackReason): void {
   console.warn(`[jev] fallback:${reason}`);
 }
 
-const SYSTEM_PROMPT =
-  'You direct opponent selection for a toy-robot arena game. ' +
-  'Reply with one strict JSON object and nothing else: {"choice":"<candidate id>","intentKey":"<one of the allowed keys>"}. ' +
-  'Pick the candidate that is slightly stronger on paper than the player but leaves a counter-play opening, ' +
-  'and fits how tight the player integrity is.';
+// ---------------------------------------------------------------------------
+// Request shape
+// ---------------------------------------------------------------------------
 
-function describe(ghost: GhostRecord, id: string): Record<string, unknown> {
-  return { id, chassis: ghost.chassis, loadout: ghost.loadout, stars: ghost.stars, overclock: ghost.overclock };
+const INTENT_CRITERIA: Readonly<Record<AiIntentKey, string>> = {
+  anti_heavy: 'The pick is built to beat heavy, armoured machines (crawler hulls, anvils, magnets).',
+  anti_trickster: 'The pick is built to beat tricky machines (wedges, oil, thieves, mirrors).',
+  anti_overclock: 'The pick is built to punish a player who keeps cranking the overclock knob.',
+  anti_toybox: 'The pick is built to beat toy-part machines (springs, ducks, chickens, clocks).',
+  balanced_rival: 'The pick is a fair, even rival with no specific counter.',
+};
+
+const words = (id: string): string => id.replace(/_/g, ' ');
+
+/** One plain sentence per candidate: hull, parts, stars, knob, and its weight rank in the shortlist. */
+export function describeCandidate(ghost: GhostRecord, rank: number, of: number): string {
+  const parts = Object.entries(ghost.loadout)
+    .filter(([, part]) => !!part)
+    .map(([slot, part]) => {
+      const star = ghost.stars[slot as keyof typeof ghost.stars] ?? 1;
+      return star > 1 ? `${words(part as string)} Lv.${star}` : words(part as string);
+    });
+  const weight = rank === 1 ? 'lightest' : rank === of ? 'heaviest' : `weight ${rank} of ${of}`;
+  return `${words(ghost.chassis)} hull; ${parts.join(', ')}; overclock ${ghost.overclock.toFixed(2)}x; ${weight} of this shortlist.`;
 }
 
-function extractJsonObject(text: string): unknown {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
+function taskFor(mode: JevMode, summary: JevSummary): string {
+  const behind = summary.losses > 0;
+  const base =
+    'You choose the next opponent in a short toy-robot shoving game (six rounds, two integrity cells). ' +
+    'The player sees the opponent before building a counter. ';
+  const target = behind
+    ? 'The player has already lost a round: choose an opponent they can read and beat, lighter rather than heavier. '
+    : 'Choose an opponent slightly stronger on paper than the player, but with an obvious counter-play opening. ';
+  const nemesis = mode === 'nemesis' ? 'This is a grudge match: prefer the pick that best counters how the player has been building. ' : '';
+  return base + target + nemesis + 'Then label the intent of your pick.';
+}
+
+export function buildJevRequest(
+  model: string,
+  round: number,
+  mode: JevMode,
+  pool: readonly GhostRecord[],
+  summary: JevSummary,
+): { body: Record<string, unknown>; ids: string[] } {
+  const ids = pool.map((_, i) => `c${i + 1}`);
+  const byHeft = pool.map((g, i) => ({ i, h: ghostHeft(g) })).sort((a, b) => a.h - b.h);
+  const rankOf = new Map(byHeft.map((x, r) => [x.i, r + 1]));
+  const opponent: Record<string, string> = {};
+  pool.forEach((g, i) => {
+    opponent[ids[i]] = describeCandidate(g, rankOf.get(i) ?? 1, pool.length);
+  });
+  return {
+    ids,
+    body: {
+      model,
+      state: {
+        task: taskFor(mode, summary),
+        round,
+        roundsTotal: 6,
+        mode,
+        player: {
+          settledRounds: summary.settled,
+          lostRounds: summary.losses,
+          integrityLeft: Math.max(0, INTEGRITY_CELLS - summary.losses),
+          lastHull: summary.chassis,
+          dominantStyle: summary.dominant,
+          overclockHabit: summary.overclock,
+        },
+      },
+      questions: {
+        opponent: { type: 'choice', criteria: opponent },
+        intent: { type: 'choice', criteria: { ...INTENT_CRITERIA } },
+      },
+    },
+  };
+}
+
+interface ChoiceAnswer {
+  readonly choice?: unknown;
+  readonly confidence?: unknown;
 }
 
 function isTimeoutError(err: unknown): boolean {
@@ -98,7 +172,7 @@ function isTimeoutError(err: unknown): boolean {
 }
 
 /**
- * Ask Jev to pick one of `candidates` (already legal for `round`, at most four).
+ * Ask Jev to pick one of `candidates` (already legal for `round`, at most four used).
  * Returns the pick, or null plus a redacted reason via `onFallback`.
  */
 export async function pickWithJev(
@@ -121,36 +195,16 @@ export async function pickWithJev(
     return null;
   }
 
-  const ids = pool.map((_, i) => `c${i + 1}`);
-  const body = {
-    model: env.JEV_MODEL || JEV_DEFAULT_MODEL,
-    temperature: 0.2,
-    max_tokens: 120,
-    response_format: { type: 'json_object' },
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      {
-        role: 'user',
-        content: JSON.stringify({
-          mode,
-          round,
-          allowedIntentKeys: AI_INTENT_KEYS,
-          player: summary,
-          candidates: pool.map((g, i) => describe(g, ids[i])),
-        }),
-      },
-    ],
-  };
-
+  const { body, ids } = buildJevRequest(env.JEV_MODEL || JEV_DEFAULT_MODEL, round, mode, pool, summary);
   const ms = jevBgTimeoutMs(env);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => resolve('timeout'), ms);
   });
 
-  let text: string;
+  let answers: { opponent?: ChoiceAnswer; intent?: ChoiceAnswer } | null;
   try {
-    const request = (async (): Promise<string | 'http_error'> => {
+    const request = (async (): Promise<typeof answers | 'http_error'> => {
       const res = await fetchImpl(env.JEV_API_URL || JEV_DEFAULT_URL, {
         method: 'POST',
         signal: AbortSignal.timeout(ms),
@@ -163,9 +217,8 @@ export async function pickWithJev(
         body: JSON.stringify(body),
       });
       if (!res.ok) return 'http_error';
-      const json = (await res.json()) as { choices?: { message?: { content?: unknown } }[] } | null;
-      const content = json?.choices?.[0]?.message?.content;
-      return typeof content === 'string' ? content : '';
+      const json = (await res.json()) as { answers?: { opponent?: ChoiceAnswer; intent?: ChoiceAnswer } } | null;
+      return json && typeof json.answers === 'object' && json.answers !== null ? json.answers : null;
     })();
     // The race also covers a fetch that ignores its abort signal.
     const first = await Promise.race([request, deadline]);
@@ -174,15 +227,11 @@ export async function pickWithJev(
       onFallback('timeout');
       return null;
     }
-    if (first === 'http_error') {
+    if (first === 'http_error' || first === null) {
       onFallback('http_error');
       return null;
     }
-    text = first;
-    if (text.trim() === '') {
-      onFallback('http_error');
-      return null;
-    }
+    answers = first;
   } catch (err) {
     onFallback(isTimeoutError(err) ? 'timeout' : 'http_error');
     return null;
@@ -190,22 +239,28 @@ export async function pickWithJev(
     clearTimeout(timer);
   }
 
-  const parsed = extractJsonObject(text) as { choice?: unknown; intentKey?: unknown } | null;
-  if (!parsed || typeof parsed !== 'object') {
+  const opponent = answers?.opponent;
+  const intent = answers?.intent;
+  if (!opponent || !intent) {
     onFallback('http_error');
     return null;
   }
-  const index = typeof parsed?.choice === 'string' ? ids.indexOf(parsed.choice) : -1;
-  const intent = parsed?.intentKey;
-  const intentKey = (AI_INTENT_KEYS as readonly unknown[]).includes(intent) ? (intent as AiIntentKey) : null;
+  const index = typeof opponent.choice === 'string' ? ids.indexOf(opponent.choice) : -1;
+  const intentKey = (AI_INTENT_KEYS as readonly unknown[]).includes(intent.choice) ? (intent.choice as AiIntentKey) : null;
   if (index < 0 || !intentKey) {
     onFallback('illegal_build');
     return null;
   }
+  const confidence = typeof opponent.confidence === 'number' && Number.isFinite(opponent.confidence) ? opponent.confidence : 0;
+  if (confidence < JEV_MIN_CONFIDENCE) {
+    onFallback('low_confidence');
+    return null;
+  }
   const picked = pool[index];
-  if (!isLegalBuildForRound(decodeVsCode(picked.vsCode), round)) {
+  const decoded = decodeVsCode(picked.vsCode);
+  if (!decoded || !isLegalBuildForRound(decoded, round) || !isTameGhostBuild(decoded.build, round)) {
     onFallback('illegal_build');
     return null;
   }
-  return { ghost: picked, intentKey, mode };
+  return { ghost: picked, intentKey, mode, confidence };
 }
