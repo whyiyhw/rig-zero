@@ -607,6 +607,7 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
   crate(-12.8, 0, -2.6, 0.9, 0xb9a08f, 0x7b7f86);
   for (const p of props) {
     geos.push(p.geometry);
+    mats.push(p.material as THREE.Material);
   }
 
   // contact shadows
