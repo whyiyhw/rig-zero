@@ -46,7 +46,22 @@ export function renderPartCard(id: PartId, star: StarLevel, locale: Locale): str
   );
 }
 
-export function renderOpponentCard(name: string, build: MachineBuild, locale: Locale): string {
+/** Targeted opponent line (v0.4): the closed intent label and who picked it, from i18n only. */
+export function renderCounterLine(ai: { readonly provider?: string; readonly mode?: string; readonly intentKey?: string } | null | undefined, locale: Locale): string {
+  if (!ai || ai.mode !== 'counter') return '';
+  const D = MESSAGES[locale].difficulty;
+  const key = ai.intentKey as keyof typeof D.intent | undefined;
+  if (!key || !(key in D.intent)) return '';
+  const by = ai.provider === 'jev' ? D.byJev : D.bySim;
+  return `<div class="pb-note pb-foe-intent" data-intent="${esc(key)}" data-by="${esc(ai.provider ?? '')}">🎯 ${esc(D.intent[key])} · ${esc(by)}</div>`;
+}
+
+export function renderOpponentCard(
+  name: string,
+  build: MachineBuild,
+  locale: Locale,
+  ai: { readonly provider?: string; readonly mode?: string; readonly intentKey?: string } | null = null,
+): string {
   const M = MESSAGES[locale];
   const rows = installedParts(build)
     .map((p) => {
@@ -63,6 +78,7 @@ export function renderOpponentCard(name: string, build: MachineBuild, locale: Lo
     `<div class="pb-modal__card" role="dialog" aria-modal="true">` +
     `<div class="pb-modal__head"><div class="pb-modal__title">${esc(M.info.opponentTitle)} · ${esc(name)}</div>` +
     `<button class="pb-btn" type="button" data-act="closeOverlay">${esc(M.codex.close)}</button></div>` +
+    renderCounterLine(ai, locale) +
     `<div class="pb-note">${esc(M.chassis[build.chassis].name)} · ${esc(M.chassis[build.chassis].desc)} · ${esc(M.info.opponentOc)} ×${build.overclock.toFixed(2)}</div>` +
     `<div class="pb-grid">${rows}</div></div>`
   );

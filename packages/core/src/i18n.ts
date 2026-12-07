@@ -384,6 +384,23 @@ export interface ClashMessages {
     readonly badgeMatch: string;
     readonly badgeNemesis: string;
   } & Readonly<Record<AiIntentKey, string>>;
+  /** Opponent difficulty of free play (v0.4): normal = the usual pick, targeted = counters your build. */
+  readonly difficulty: {
+    readonly label: string;
+    readonly normal: string;
+    readonly targeted: string;
+    readonly normalNote: string;
+    readonly targetedNote: string;
+    /** Menu toggle, `{mode}` = normal / targeted. */
+    readonly menuItem: string;
+    /** Notice after switching mid-run. */
+    readonly fromNextRound: string;
+    /** Notice when a targeted opponent arrives, `{intent}` = one `intent` line. */
+    readonly arrived: string;
+    readonly byJev: string;
+    readonly bySim: string;
+    readonly intent: Readonly<Record<AiIntentKey, string>>;
+  };
 }
 
 const ZH_MESSAGES: ClashMessages = {
@@ -950,9 +967,30 @@ const ZH_MESSAGES: ClashMessages = {
       badgeNemesis: '⚡ JEV 宿敌',
       anti_heavy: '针对重甲',
       anti_trickster: '针对奇袭',
+      anti_thermo: '针对火力',
       anti_overclock: '针对超频',
       anti_toybox: '针对玩具',
       balanced_rival: '势均力敌',
+    },
+    difficulty: {
+      label: '对手',
+      normal: '普通',
+      targeted: '🎯 针对',
+      normalNote: '对手从对手池里随机挑选',
+      targetedNote: '对手会研究你上一轮的配装，挑克制你的那台',
+      menuItem: '对手：{mode}',
+      fromNextRound: '从下一轮起生效',
+      arrived: '🎯 对手研究了你的配装：{intent}',
+      byJev: 'JEV 选定',
+      bySim: '推演选定',
+      intent: {
+        anti_heavy: '针对你的重装',
+        anti_trickster: '针对你的鬼手奇袭',
+        anti_thermo: '针对你的火箭爆破',
+        anti_overclock: '针对你的高超频',
+        anti_toybox: '针对你的玩具',
+        balanced_rival: '研究过你的配装',
+      },
     },
 };
 
@@ -1520,9 +1558,30 @@ const EN_MESSAGES: ClashMessages = {
       badgeNemesis: '⚡ JEV NEMESIS',
       anti_heavy: 'Anti-Heavy',
       anti_trickster: 'Anti-Trick',
+      anti_thermo: 'Anti-Fire',
       anti_overclock: 'Anti-OC',
       anti_toybox: 'Anti-Toy',
       balanced_rival: 'Even Match',
+    },
+    difficulty: {
+      label: 'Opponents',
+      normal: 'Normal',
+      targeted: '🎯 Targeted',
+      normalNote: 'Opponents are picked at random from the pool',
+      targetedNote: 'Opponents study your last build and pick the machine that counters it',
+      menuItem: 'Opponents: {mode}',
+      fromNextRound: 'Takes effect from the next round',
+      arrived: '🎯 Your opponent studied your build: {intent}',
+      byJev: 'picked by JEV',
+      bySim: 'picked by simulation',
+      intent: {
+        anti_heavy: 'Counters your heavy build',
+        anti_trickster: 'Counters your tricks',
+        anti_thermo: 'Counters your rockets and blasts',
+        anti_overclock: 'Punishes your high overclock',
+        anti_toybox: 'Counters your toys',
+        balanced_rival: 'Studied your build',
+      },
     },
 };
 

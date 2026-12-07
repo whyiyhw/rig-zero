@@ -52,6 +52,8 @@ export interface BrawlerHudActions {
   onPostgame?(act: PostgameAct, arg: string): void;
   /** Menu: start today's challenge. */
   onDaily?(): void;
+  /** Menu: flip the opponent difficulty (normal / targeted) of free play. */
+  onToggleDifficulty?(): void;
 }
 
 export interface BrawlerHudOptions {
@@ -111,6 +113,8 @@ export interface HudViewExtras {
   readonly mode?: { readonly kind: 'daily' } | { readonly kind: 'overload'; readonly level: number } | null;
   /** Bumped by the entry on every new run: per-run HUD memory (the impact "a -> b" delta) starts over. */
   readonly runId?: number;
+  /** Opponent difficulty of free play (v0.4); null on a daily (no toggle there). */
+  readonly difficulty?: 'normal' | 'targeted' | null;
 }
 
 export type HudView = 'prep' | 'battle';
@@ -149,9 +153,11 @@ export function renderTopCard(state: HudState, locale: Locale): string {
     ? `<span class="pb-badge pb-badge--ai" data-ai="${esc(ai.mode ?? '')}" title="${esc(aiIntentText(locale, ai))}">${esc(aiBadgeText(locale, ai))}</span>`
     : '';
   const prep = viewOfPhase(state.phase) === 'prep';
+  // A targeted opponent (v0.4) swaps the crossed swords for a target mark: same width, no new chip.
+  const targeted = ai?.mode === 'counter';
   const foe = state.opponent
     ? prep && state.intel
-      ? `<button class="pb-foe" type="button" data-act="opponent" aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">⚔</span><span class="pb-foe__name">${esc(shortName(state.opponent))}</span></button>`
+      ? `<button class="pb-foe${targeted ? ' pb-foe--counter' : ''}" type="button" data-act="opponent"${targeted ? ` data-intent="${esc(ai?.intentKey ?? '')}"` : ''} aria-label="${esc(M.info.opponentTitle)}"><span aria-hidden="true">${targeted ? '🎯' : '⚔'}</span><span class="pb-foe__name">${esc(shortName(state.opponent))}</span></button>`
       : `<span class="pb-foe pb-foe--static"><span class="pb-foe__name">${esc(state.opponent)}</span></span>`
     : '';
   // The run's kind rides on the round badge ("2/6" + level or daily tag): no extra chip, so the top bar
@@ -229,23 +235,37 @@ export function renderMuteButton(locale: Locale, muted: boolean): string {
 }
 
 /** Right end of the top bar: language, sound, then (prep page only) the menu. */
-export function renderUtilRow(locale: Locale, view: HudView = 'prep', muted = false, menuOpen = false, langOpen = false): string {
+export function renderUtilRow(
+  locale: Locale,
+  view: HudView = 'prep',
+  muted = false,
+  menuOpen = false,
+  langOpen = false,
+  difficulty: 'normal' | 'targeted' | null = null,
+): string {
   const M = MESSAGES[locale];
   const menu =
     view === 'battle'
       ? ''
       : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
-        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale)}</div></div>`;
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, difficulty)}</div></div>`;
   return renderLangButton(locale, langOpen) + renderMuteButton(locale, muted) + menu;
 }
 
-export function renderActions(locale: Locale): string {
+/** Menu items; `difficulty` (free play only) adds the opponent toggle, null hides it (daily). */
+export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' | null = null): string {
   const M = MESSAGES[locale];
+  const D = M.difficulty;
+  const diff = difficulty
+    ? `<button class="pb-btn pb-btn--difficulty" type="button" data-act="difficulty" data-difficulty="${difficulty}" aria-pressed="${difficulty === 'targeted'}">` +
+      `${esc(formatMessage(D.menuItem, { mode: difficulty === 'targeted' ? D.targeted : D.normal }))}</button>`
+    : '';
   return (
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
     `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
     `<button class="pb-btn pb-btn--daily" type="button" data-act="daily">${esc(M.postgame.daily)}</button>` +
+    diff +
     `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
   );
 }
@@ -653,7 +673,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     const s = state;
     if (s) muted = s.muted;
     const M0 = MESSAGES[locale];
-    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen));
+    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen, (s as (HudState & HudViewExtras) | null)?.difficulty ?? null));
     put(langEl, langOpen ? renderLangSheet(locale) : '');
     langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
     if (!s) return;
@@ -781,7 +801,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         : overlay === 'chassis'
           ? renderChassisPicker(s, locale)
           : overlay === 'opponent' && s.intel
-            ? renderOpponentCard(s.intel.name, s.intel.build, locale)
+            ? renderOpponentCard(s.intel.name, s.intel.build, locale, readAiTag(s.intel))
             : overlay === 'part' && detail
               ? `<div class="pb-modal__card">${renderPartCard(detail.part, detail.star, locale)}<button class="pb-btn" type="button" data-act="closeOverlay">${esc(M0.codex.close)}</button></div>`
               : '',
@@ -859,6 +879,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         menuOpen = false;
         paint();
         actions.onDaily?.();
+        break;
+      case 'difficulty':
+        actions.onToggleDifficulty?.();
         break;
       case 'refit':
         overlay = 'chassis';

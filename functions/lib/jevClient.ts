@@ -16,14 +16,15 @@
  *   logs or returns the key, the Authorization header, env, or the upstream body.
  */
 
-import { AI_INTENT_KEYS, type AiIntentKey } from '../../packages/core/src/clashTypes';
+import { AI_INTENT_KEYS, type AiIntentKey, type MachineBuild } from '../../packages/core/src/clashTypes';
+import { PART_SPECS } from '../../packages/core/src/parts';
 import { decodeVsCode, isLegalBuildForRound } from '../../packages/core/src/codec';
 import type { GhostRecord } from '../../packages/core/src/contracts';
 import { ghostHeft } from '../../packages/core/src/matchmaker';
 import { isTameGhostBuild } from '../../packages/core/src/seedGhosts';
 
 export type JevFallbackReason = 'timeout' | 'http_error' | 'illegal_build' | 'low_confidence' | 'disabled';
-export type JevMode = 'matchmaker' | 'nemesis';
+export type JevMode = 'matchmaker' | 'nemesis' | 'counter';
 
 export interface JevEnv {
   readonly JEV_API_KEY?: string;
@@ -90,6 +91,7 @@ export function logFallback(reason: JevFallbackReason): void {
 const INTENT_CRITERIA: Readonly<Record<AiIntentKey, string>> = {
   anti_heavy: 'The pick is built to beat heavy, armoured machines (crawler hulls, anvils, magnets).',
   anti_trickster: 'The pick is built to beat tricky machines (wedges, oil, thieves, mirrors).',
+  anti_thermo: 'The pick is built to beat rocket and blast machines (rockets, gas canisters, bombs, fireworks).',
   anti_overclock: 'The pick is built to punish a player who keeps cranking the overclock knob.',
   anti_toybox: 'The pick is built to beat toy-part machines (springs, ducks, chickens, clocks).',
   balanced_rival: 'The pick is a fair, even rival with no specific counter.',
@@ -117,7 +119,7 @@ function taskFor(mode: JevMode, summary: JevSummary): string {
   const target = behind
     ? 'The player has already lost a round: choose an opponent they can read and beat, lighter rather than heavier. '
     : 'Choose an opponent slightly stronger on paper than the player, but with an obvious counter-play opening. ';
-  const nemesis = mode === 'nemesis' ? 'This is a grudge match: prefer the pick that best counters how the player has been building. ' : '';
+  const nemesis = mode !== 'matchmaker' ? 'This is a grudge match: prefer the pick that best counters how the player has been building. ' : '';
   return base + target + nemesis + 'Then label the intent of your pick.';
 }
 
@@ -166,9 +168,61 @@ interface ChoiceAnswer {
   readonly confidence?: unknown;
 }
 
+type JevAnswers = { opponent?: ChoiceAnswer; intent?: ChoiceAnswer };
+
 function isTimeoutError(err: unknown): boolean {
   const name = (err as { name?: string } | null)?.name;
   return name === 'TimeoutError' || name === 'AbortError';
+}
+
+/** One decisions call; null (plus a redacted reason) on timeout, HTTP error or an unreadable body. */
+async function askJev(
+  env: JevEnv,
+  key: string,
+  body: Record<string, unknown>,
+  ms: number,
+  onFallback: (reason: JevFallbackReason) => void,
+  fetchImpl: typeof fetch,
+): Promise<JevAnswers | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), ms);
+  });
+  try {
+    const request = (async (): Promise<JevAnswers | null | 'http_error'> => {
+      const res = await fetchImpl(env.JEV_API_URL || JEV_DEFAULT_URL, {
+        method: 'POST',
+        signal: AbortSignal.timeout(ms),
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${key}`,
+          'HTTP-Referer': JEV_REFERER,
+          'X-Title': JEV_TITLE,
+        },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return 'http_error';
+      const json = (await res.json()) as { answers?: JevAnswers } | null;
+      return json && typeof json.answers === 'object' && json.answers !== null ? json.answers : null;
+    })();
+    // The race also covers a fetch that ignores its abort signal.
+    const first = await Promise.race([request, deadline]);
+    if (first === 'timeout') {
+      request.catch(() => undefined);
+      onFallback('timeout');
+      return null;
+    }
+    if (first === 'http_error' || first === null) {
+      onFallback('http_error');
+      return null;
+    }
+    return first;
+  } catch (err) {
+    onFallback(isTimeoutError(err) ? 'timeout' : 'http_error');
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -196,48 +250,8 @@ export async function pickWithJev(
   }
 
   const { body, ids } = buildJevRequest(env.JEV_MODEL || JEV_DEFAULT_MODEL, round, mode, pool, summary);
-  const ms = jevBgTimeoutMs(env);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => resolve('timeout'), ms);
-  });
-
-  let answers: { opponent?: ChoiceAnswer; intent?: ChoiceAnswer } | null;
-  try {
-    const request = (async (): Promise<typeof answers | 'http_error'> => {
-      const res = await fetchImpl(env.JEV_API_URL || JEV_DEFAULT_URL, {
-        method: 'POST',
-        signal: AbortSignal.timeout(ms),
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${key}`,
-          'HTTP-Referer': JEV_REFERER,
-          'X-Title': JEV_TITLE,
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) return 'http_error';
-      const json = (await res.json()) as { answers?: { opponent?: ChoiceAnswer; intent?: ChoiceAnswer } } | null;
-      return json && typeof json.answers === 'object' && json.answers !== null ? json.answers : null;
-    })();
-    // The race also covers a fetch that ignores its abort signal.
-    const first = await Promise.race([request, deadline]);
-    if (first === 'timeout') {
-      request.catch(() => undefined);
-      onFallback('timeout');
-      return null;
-    }
-    if (first === 'http_error' || first === null) {
-      onFallback('http_error');
-      return null;
-    }
-    answers = first;
-  } catch (err) {
-    onFallback(isTimeoutError(err) ? 'timeout' : 'http_error');
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  const answers = await askJev(env, key, body, jevBgTimeoutMs(env), onFallback, fetchImpl);
+  if (!answers) return null;
 
   const opponent = answers?.opponent;
   const intent = answers?.intent;
@@ -263,4 +277,133 @@ export async function pickWithJev(
     return null;
   }
   return { ghost: picked, intentKey, mode, confidence };
+}
+
+// ---------------------------------------------------------------------------
+// Targeted difficulty (v0.4): Jev picks the counter from the client's simulated shortlist
+// ---------------------------------------------------------------------------
+
+/** Foreground budget of a targeted pick: the player is building meanwhile, the client waits ~3.5s. */
+export const JEV_COUNTER_TIMEOUT_MS = 2500;
+
+export interface CounterCandidate {
+  readonly ghost: GhostRecord;
+  /** Player win rate against it in the client's simulation (0..1), when given. */
+  readonly winRate?: number;
+}
+
+export interface CounterPlayer {
+  /** Settled rounds, oldest first: the build the player launched with and whether it won. */
+  readonly rounds: readonly { readonly round: number; readonly won: boolean; readonly build: MachineBuild }[];
+}
+
+export interface CounterPick {
+  readonly index: number;
+  readonly intentKey: AiIntentKey;
+  readonly confidence: number;
+}
+
+/** Plain words for one of the player's settled builds. */
+export function describeBuild(build: MachineBuild): string {
+  const parts = Object.entries(build.loadout)
+    .filter(([, part]) => !!part)
+    .map(([slot, part]) => {
+      const star = build.stars[slot as keyof typeof build.stars] ?? 1;
+      const syn = PART_SPECS[part as keyof typeof PART_SPECS]?.synergy;
+      return `${words(part as string)}${star > 1 ? ` Lv.${star}` : ''}${syn ? ` (${syn})` : ''}`;
+    });
+  return `${words(build.chassis)} hull; ${parts.length > 0 ? parts.join(', ') : 'no parts'}; overclock ${build.overclock.toFixed(2)}x.`;
+}
+
+export function buildCounterRequest(
+  model: string,
+  round: number,
+  candidates: readonly CounterCandidate[],
+  player: CounterPlayer,
+  intents: readonly AiIntentKey[],
+): { body: Record<string, unknown>; ids: string[]; intents: AiIntentKey[] } {
+  const ids = candidates.map((_, i) => `c${i + 1}`);
+  const opponent: Record<string, string> = {};
+  candidates.forEach((c, i) => {
+    const sim = typeof c.winRate === 'number' ? ` In simulation the player's last build wins ${Math.round(c.winRate * 100)}% against it.` : '';
+    const g = c.ghost;
+    opponent[ids[i]] = `${describeBuild({ chassis: g.chassis, loadout: g.loadout, stars: g.stars, overclock: g.overclock })}${sim}`;
+  });
+  const allowed = intents.filter((k, i) => (AI_INTENT_KEYS as readonly string[]).includes(k) && intents.indexOf(k) === i);
+  const intent: Record<string, string> = {};
+  for (const k of allowed) intent[k] = INTENT_CRITERIA[k];
+  const losses = player.rounds.filter((r) => !r.won).length;
+  return {
+    ids,
+    intents: allowed,
+    body: {
+      model,
+      state: {
+        task:
+          'You choose the next opponent in a short toy-robot shoving game (six rounds, two integrity cells). ' +
+          'The player picked the hard "targeted" difficulty: choose the opponent that best counters how the player has been building. ' +
+          'Lower player win rates in simulation are better counters, but the player still adds one part this round after seeing the opponent, ' +
+          'so prefer a counter that leaves an opening over one that is simply the heaviest. Then label which habit of the player your pick punishes.',
+        round,
+        roundsTotal: 6,
+        player: {
+          settledRounds: player.rounds.map((r) => ({ round: r.round, won: r.won, build: describeBuild(r.build) })),
+          lostRounds: losses,
+          integrityLeft: Math.max(0, INTEGRITY_CELLS - losses),
+        },
+      },
+      questions: {
+        opponent: { type: 'choice', criteria: opponent },
+        intent: { type: 'choice', criteria: intent },
+      },
+    },
+  };
+}
+
+/**
+ * Ask Jev which of the (validated, fair) `candidates` counters the player best and why, the "why"
+ * from `intents` only. Null plus a redacted reason on any failure; the caller then keeps the
+ * simulation's first pick.
+ */
+export async function pickCounterWithJev(
+  env: JevEnv,
+  round: number,
+  candidates: readonly CounterCandidate[],
+  player: CounterPlayer,
+  intents: readonly AiIntentKey[],
+  onFallback: (reason: JevFallbackReason) => void = logFallback,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = JEV_COUNTER_TIMEOUT_MS,
+): Promise<CounterPick | null> {
+  const key = env.JEV_API_KEY;
+  const pool = candidates.slice(0, JEV_MAX_CANDIDATES);
+  if (!key || pool.length === 0) {
+    onFallback('disabled');
+    return null;
+  }
+  const req = buildCounterRequest(env.JEV_MODEL || JEV_DEFAULT_MODEL, round, pool, player, intents);
+  if (req.intents.length === 0) {
+    onFallback('disabled');
+    return null;
+  }
+  const answers = await askJev(env, key, req.body, timeoutMs, onFallback, fetchImpl);
+  if (!answers) return null;
+  const opponent = answers.opponent;
+  const intent = answers.intent;
+  if (!opponent || !intent) {
+    onFallback('http_error');
+    return null;
+  }
+  const index = typeof opponent.choice === 'string' ? req.ids.indexOf(opponent.choice) : -1;
+  const intentKey = (req.intents as readonly unknown[]).includes(intent.choice) ? (intent.choice as AiIntentKey) : null;
+  if (index < 0 || !intentKey) {
+    onFallback('illegal_build');
+    return null;
+  }
+  const confidence = typeof opponent.confidence === 'number' && Number.isFinite(opponent.confidence) ? opponent.confidence : 0;
+  if (confidence < JEV_MIN_CONFIDENCE) {
+    onFallback('low_confidence');
+    return null;
+  }
+  return { index, intentKey, confidence };
 }

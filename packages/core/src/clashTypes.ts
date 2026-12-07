@@ -155,7 +155,7 @@ export type RoundStatus = 'pending' | 'active' | 'won' | 'avenged' | 'failed';
 export type GhostSource = 'kv' | 'empty' | 'unbound' | 'disabled' | 'jev';
 
 /** Closed set of tactical intents a Jev opponent can carry on `AiTag.intentKey`. */
-export const AI_INTENT_KEYS = ['anti_heavy', 'anti_trickster', 'anti_overclock', 'anti_toybox', 'balanced_rival'] as const;
+export const AI_INTENT_KEYS = ['anti_heavy', 'anti_trickster', 'anti_thermo', 'anti_overclock', 'anti_toybox', 'balanced_rival'] as const;
 export type AiIntentKey = (typeof AI_INTENT_KEYS)[number];
 
 export type ClashConfig = {

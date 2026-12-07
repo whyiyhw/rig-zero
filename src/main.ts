@@ -95,12 +95,22 @@ import {
   type MetaProgress,
   type PlayMode,
   type PostgameView,
+  COUNTER_K,
+  counterCandidates,
+  counterIntent,
+  isCounterRound,
+  scoreCounter,
+  sortCounterScores,
+  type CounterScore,
+  type Difficulty,
 } from '@core/index';
 import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
 import { createBrawlerHud, type HudViewExtras } from '@ui/brawlerHud';
-import { fetchGhostFeed, submitGhost } from '@ui/ghostClient';
+import { fetchGhostFeed, seedGhostsForRound, submitGhost } from '@ui/ghostClient';
+import { requestCounter } from '@ui/counterClient';
+import { readDifficulty, writeDifficulty } from '@ui/difficultyPref';
 import { createGarageStore } from '@ui/garageStorage';
 import { createLocaleStore } from '@ui/locale';
 import { watchFrame } from '@ui/orientation';
@@ -268,6 +278,8 @@ function bootstrap(): void {
   let mode: PlayMode = 'free';
   /** Overload level of the current (or next) free run. */
   let level = 0;
+  /** Opponent difficulty of free play (v0.4); the daily ignores it. Survives a reload. */
+  let difficulty: Difficulty = readDifficulty();
   /** Day of the current daily challenge (UTC+8 date key). */
   let dailyDay = '';
   let postgame: PostgameView | null = null;
@@ -278,6 +290,8 @@ function bootstrap(): void {
   const localHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
   const statsOn = !q.testMode || (localHost && new URLSearchParams(q.search).get('stats') === '1');
   const statsOpts = { search: statsOn ? '' : q.search };
+  // Targeted picks ask /api/counter; under ?test=1 only a localhost e2e with `counter=1` (stubbed) does.
+  const counterLive = !q.testMode || (localHost && new URLSearchParams(q.search).get('counter') === '1');
 
   /** A daily is the plain run of the day for everyone; free play takes the level and the unlocked parts. */
   const draftFor = (): DraftState =>
@@ -378,6 +392,53 @@ function bootstrap(): void {
   const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null =>
     pickFromPool(pool, draft.seed, round, lossesBefore(draft.history, round));
 
+  /** Settled rounds of this run as the counter endpoint wants them (last five launches). */
+  const settledLaunches = (round: number): { round: number; won: boolean; vsCode: string }[] =>
+    run.clashes.filter((c) => c.round < round).slice(-5).map((c) => ({ round: c.round, won: c.won, vsCode: c.player }));
+
+  const targetedRound = (round: number): boolean => mode === 'free' && difficulty === 'targeted' && isCounterRound(round);
+
+  /**
+   * Targeted pick (v0.4): rank the round's pool against the player's last launched build (yielding
+   * between clashes so a phone never drops a frame), field the best counter at once (the sim pick),
+   * then let Jev choose among the top `COUNTER_K` and swap only while the round is untouched.
+   * False when there is nothing to counter yet (no launch) or no fair candidate: the caller keeps the
+   * normal pick.
+   */
+  const pickTargeted = async (round: number, pool: readonly GhostRecord[], untouched: () => boolean): Promise<boolean> => {
+    const history = settledLaunches(round);
+    const last = history.length > 0 ? decodeVsCode(history[history.length - 1].vsCode) : null;
+    if (!last) return false;
+    const candidates = counterCandidates([...pool, ...seedGhostsForRound(round).filter((g) => g.round === round)], round, lossesBefore(draft.history, round));
+    if (candidates.length === 0) return false;
+    const scores: CounterScore[] = [];
+    for (const g of candidates) {
+      scores.push(scoreCounter(g, last.build, round, draft.overload ?? 0));
+      await timeout(0);
+      if (!untouched()) return true;
+    }
+    const ranked = sortCounterScores(scores);
+    const field = (g: GhostRecord, aiTag: AiTag): void => {
+      ghostByRound.set(round, { record: { ...g, aiTag } });
+      if (uiPhase === 'build' || uiPhase === 'repair') refresh();
+      else render();
+      const M = MESSAGES[localeStore.get()].difficulty;
+      const key = aiTag.intentKey as keyof typeof M.intent;
+      if (M.intent[key]) showNotice(formatMessage(M.arrived, { intent: M.intent[key] }));
+    };
+    field(ranked[0].ghost, { provider: 'sim', mode: 'counter', intentKey: counterIntent(last.build) });
+    const top = ranked.slice(0, COUNTER_K);
+    const answer = await requestCounter(
+      { round, history, candidates: top.map((c) => ({ name: c.ghost.name, vsCode: c.ghost.vsCode, winRate: c.winRate })) },
+      { live: counterLive },
+    );
+    if (!answer || !untouched()) return true;
+    const chosen = top[answer.index];
+    if (!chosen || chosen.ghost.vsCode !== answer.vsCode) return true;
+    field(chosen.ghost, { provider: 'jev', mode: 'counter', intentKey: answer.intent });
+    return true;
+  };
+
   const ensureGhost = (round: number): Promise<void> => {
     // The daily never asks the ghost feed: its opponents are fixed for the day.
     if (mode === 'daily' || round < 2 || round >= ROUND_COUNT) return Promise.resolve();
@@ -389,6 +450,11 @@ function bootstrap(): void {
       const options = q.testMode ? { search: q.search } : { search: q.search, historySummary: historySummary() };
       const feed = await fetchGhostFeed(round, options);
       if (myRun !== runId) return;
+      const tokenAtFetch = clashToken;
+      const untouched = (): boolean => myRun === runId && draft.round === round && !launchedThisRound && clashToken === tokenAtFetch;
+      // Targeted difficulty: the counter replaces the normal pick (and the background Jev re-read).
+      if (targetedRound(round) && (await pickTargeted(round, feed.ghosts, untouched))) return;
+      if (myRun !== runId) return;
       const record = pickGhost(feed.ghosts, round);
       if (record) ghostByRound.set(round, { record });
       if (uiPhase === 'build' || uiPhase === 'repair') refresh();
@@ -398,8 +464,6 @@ function bootstrap(): void {
       // Detached, so the launch grace in requestLaunch never waits on it.
       // Only when the server answered (kv/empty); any launch since then (clashToken moved) freezes the opponent.
       if (q.testMode || (feed.source !== 'kv' && feed.source !== 'empty')) return;
-      const tokenAtFetch = clashToken;
-      const untouched = (): boolean => myRun === runId && draft.round === round && !launchedThisRound && clashToken === tokenAtFetch;
       void (async () => {
         await timeout(JEV_REFETCH_MS);
         if (!untouched()) return;
