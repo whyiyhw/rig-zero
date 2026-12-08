@@ -112,7 +112,7 @@ async function armBattleProbe(page) {
       return [r.left, r.top, r.right, r.bottom];
     };
     const workshop = [['strip', '.pb-strip'], ['slider', '.pb-oc'], ['chips', '.pb-chips'], ['prediction', '.pb-pred'], ['startBar', '.pb-bar'], ['menu', '.pb-menu'], ['slotTag', '.pb-slottag-host']];
-    const P = (window.__rigBattle = { on: true, viewAt: -1, t0: performance.now(), frames: 0, deckFrames: 0, workshop: {}, noHp: 0, noSound: 0, noLang: 0, s: [], overlaps: {} });
+    const P = (window.__rigBattle = { on: true, viewAt: -1, firstHitAt: -1, t0: performance.now(), frames: 0, deckFrames: 0, workshop: {}, noHp: 0, noSound: 0, noLang: 0, s: [], overlaps: {} });
     const tick = () => {
       if (!P.on) return;
       const t = performance.now() - P.t0;
@@ -131,6 +131,8 @@ async function armBattleProbe(page) {
       if (!shown(q('.pb-util-row [data-act="langmenu"]'))) P.noLang++;
       const m = T.getScreenPoints().machines;
       if (m) P.s.push({ t, p: [m.player.l, m.player.t, m.player.r, m.player.b], g: m.target ? [m.target.l, m.target.t, m.target.r, m.target.b] : null });
+      // first contact = the first sampled frame the two boxes touch; the page waits on this for its screenshot
+      if (m && m.target && P.firstHitAt < 0 && m.target.l <= m.player.r + 1) P.firstHitAt = t;
       const pieces = [['top', '.pb-hud-stack'], ['hp', '.pb-vs'], ['readout', '.pb-ticker']]
         .map(([n, sel]) => [n, q(sel)])
         .concat([...document.querySelectorAll('.pb-event')].map((e) => ['event', e]))
@@ -622,8 +624,12 @@ async function run(label, viewport, touch) {
   await shot('02a-transition');
   check(`${label}: tapping start switches to battle page`, await waitFor(async () => (await view()) === 'battle', 5000));
   check(`${label}: battle page is upright (no rotation)`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
-  await sleep(1400);
   await topbarChecks('battle');
+  // launch state: the workshop has folded away, the fight is still an approach
+  await shot('02-launch');
+  // the first hit: wait for the probe's contact frame, then capture the page at that moment
+  check(`${label}: first hit inside the frame`, await waitFor(() => page.evaluate(() => (window.__rigBattle?.firstHitAt ?? -1) >= 0), 6000));
+  await shot('02b-first-hit');
   await tapDom('.pb-util-row [data-act="mute"]');
   check(`${label}: battle: the same sound icon mutes`, await mutedNow());
   await tapDom('.pb-util-row [data-act="mute"]');
@@ -794,7 +800,8 @@ async function runSideways() {
   check(`${label}: battle carries on after turning the phone sideways`, await waitForFn(async () => (await view()) === 'battle', 5000));
   check(`${label}: still nothing rotated`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
   check(`${label}: battle ends -> result panel`, await waitForFn(async () => (await st()).phase === 'roundEnd', 20000));
-  await battlePageChecks(page, label, 'turned sideways', viewport, false);
+  // the viewport was turned mid-fight, so its framing samples mix two sizes: read the HUD inventory only
+  await battlePageChecks(page, label, 'turned sideways', { width: 844, height: 390 }, false);
   await sleep(1300);
   await topbarCheck(page, `${label} 03-result-r1`);
   await page.screenshot({ path: `${OUT}/${label}-03-result-r1.png` });
@@ -890,6 +897,7 @@ async function runLoop(label, viewport, viaShareSheet) {
         if (!repairSeen) {
           repairSeen = true;
           await workshopLeftovers(page, tag, 'repair bench after a lost round');
+          await shot('pg-01b-repair-bench');
         }
         await tapSel('.pb-bar__go');
         continue;
