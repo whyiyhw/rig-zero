@@ -637,6 +637,205 @@ async function run(label, viewport, touch) {
 }
 
 /**
+ * HOW TO PLAY (c_hw34rj's successor, c_hlxrcx): the three-screen tour opens by itself on a machine
+ * that has never read it, is skippable, never comes back once read or skipped, is not modal to the
+ * launch key, keeps the rig and the start button visible, and stays one tap away in the menu. A
+ * plain `?test=1` run never sees it (the older flows above prove that); this run opts in with
+ * `&onboarding=1` so the real store can be exercised, then checks the first-time tips.
+ */
+async function runTour(label, viewport, touch) {
+  if (ONLY.length && !ONLY.includes(label)) return;
+  const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+  const view = () => page.evaluate(() => window.__RIG0_TEST__.getView());
+  const tapSel = async (sel) => {
+    const el = page.locator(sel).first();
+    if (touch) {
+      const b = await el.boundingBox();
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    } else await el.click();
+    await sleep(250);
+  };
+  const waitFor = async (fn, ms = 20000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await sleep(120);
+    }
+    return false;
+  };
+  const shot = async (n) => {
+    await topbarCheck(page, `${label} ${n}`);
+    await page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  };
+  const tourState = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('.pb-tour__card');
+      const panel = document.querySelector('.pb-tour');
+      if (!card || !panel || getComputedStyle(panel).display === 'none') return null;
+      const slots = Object.values(window.__RIG0_TEST__.getScreenPoints().slots);
+      const r = card.getBoundingClientRect();
+      const bar = document.querySelector('.pb-bar').getBoundingClientRect();
+      const top = document.querySelector('.pb-hud-stack').getBoundingClientRect();
+      const lowestRing = Math.max(...slots.map((q) => q.y));
+      return {
+        screen: Number(card.dataset.screen),
+        step: card.querySelector('.pb-tour__step').textContent.trim(),
+        title: card.querySelector('.pb-tour__title').textContent.trim(),
+        bullets: card.querySelectorAll('.pb-tour__lines li').length,
+        dots: card.querySelectorAll('.pb-tour__dot').length,
+        next: card.querySelector('[data-role="tour-next"]').textContent.trim(),
+        hasSkip: !!card.querySelector('[data-act="tourSkip"]'),
+        box: { l: r.left, t: r.top, r: r.right, b: r.bottom },
+        /** The card sits under the top bar, clear of the start button and above every socket ring. */
+        // under the top bar and clear of the start button and of every socket ring
+        clear: r.top >= top.bottom - 0.5 && r.bottom <= bar.top - 0.5 && r.bottom <= Math.min(...slots.map((q) => q.y)),
+      };
+    });
+
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&onboarding=1`);
+  await page.evaluate(() => localStorage.removeItem('rig0.onboarding.v1'));
+  await page.reload();
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1500);
+  let t = await tourState();
+  check(`${label}-tour: opens by itself on the first prep page`, !!t && t.screen === 1, JSON.stringify(t && t.box));
+  check(
+    `${label}-tour: screen 1 of 3, three bullets, dots for every screen, Next + Skip`,
+    !!t && t.step.includes('1') && t.bullets === 3 && t.dots === 3 && t.hasSkip,
+    t && JSON.stringify({ step: t.step, bullets: t.bullets, next: t.next }),
+  );
+  await shot('tour-01');
+  await tapSel('[data-role="tour-next"]');
+  t = await tourState();
+  check(`${label}-tour: screen 2 is the integrity rule, worded as "losing is not the end"`, !!t && t.screen === 2 && /输了不是结束/.test(t.title), t && t.title);
+  await shot('tour-02');
+  await tapSel('[data-role="tour-next"]');
+  t = await tourState();
+  check(`${label}-tour: screen 3 is reading the foe, ending with the way back to the tour`, !!t && t.screen === 3 && /看对手/.test(t.title), t && t.title);
+  check(`${label}-tour: the last button is the way in, not another Next`, !!t && t.next === '开始装机', t && t.next);
+  await shot('tour-03');
+  // the panel is docked, not modal over the page: the rig, the belt and the start button stay clear
+  const docked = await page.evaluate(() => {
+    const card = document.querySelector('.pb-tour__card').getBoundingClientRect();
+    const bar = document.querySelector('.pb-bar').getBoundingClientRect();
+    const top = document.querySelector('.pb-hud-stack').getBoundingClientRect();
+    const slots = Object.values(window.__RIG0_TEST__.getScreenPoints().slots);
+    const parts = Object.values(window.__RIG0_TEST__.getScreenPoints().parts);
+    const lowestRing = Math.max(...slots.map((q) => q.y));
+    const belt = parts.map((q) => ({ x: q.x, y: q.y }));
+    return {
+      clear: card.top >= top.bottom - 0.5 && card.bottom <= bar.top - 0.5,
+      aboveRings: card.bottom <= lowestRing,
+      beltClear: belt.every((q) => q.y > card.bottom),
+      modal: window.__RIG0_TEST__.isModalOpen(),
+      inView: card.left >= 0 && card.right <= innerWidth + 0.5 && card.top >= 0 && card.bottom <= innerHeight,
+
+    };
+  });
+  check(
+    `${label}-tour: the card covers neither the rig, nor the belt, nor the start button`,
+    docked.clear && docked.aboveRings && docked.beltClear && docked.inView,
+    JSON.stringify(docked),
+  );
+  check(`${label}-tour: it never locks the launch key (it is an explanation, not a modal to the game)`, !docked.modal);
+  // the way in closes it for good
+  await tapSel('[data-role="tour-next"]');
+  check(`${label}-tour: "Start building" closes it`, !(await tourState()));
+  await page.reload();
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  check(`${label}-tour: after it is read once it never opens by itself again`, !(await tourState()));
+  // ... and stays one tap away in the menu
+  await tapSel('[data-act="menu"]');
+  check(`${label}-tour: the menu carries a How to play entry`, (await page.locator('.pb-menu__panel [data-act="tour"]').innerText()).trim() === '玩法说明');
+  await tapSel('.pb-menu__panel [data-act="tour"]');
+  t = await tourState();
+  check(`${label}-tour: the menu entry reopens it at screen 1`, !!t && t.screen === 1);
+  await shot('tour-04-menu');
+  // a language switch while it is open redraws it in place, still open and still on screen 1
+  await page.locator('.pb-lang').click();
+  await page.locator('.pb-lang__item[data-arg="en"]').click();
+  await sleep(300);
+  t = await tourState();
+  check(
+    `${label}-tour: switching to English redraws the open card, nothing left in Chinese`,
+    !!t && t.title === 'Pick one, fit it, pull the lever' && t.hasSkip && t.next === 'Next',
+    t && t.title,
+  );
+  await shot('tour-04b-en');
+  // skip is the other way out of the first screen; then nothing comes back
+  await tapSel('[data-act="tourSkip"]');
+  check(`${label}-tour: Skip folds it away too`, !(await tourState()));
+  await page.locator('.pb-lang').click();
+  await page.locator('.pb-lang__item[data-arg="zh"]').click();
+  await sleep(300);
+  await page.reload();
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  check(`${label}-tour: skipped once, it does not come back either`, !(await tourState()));
+
+  // ---- the first-time tips: the knob at round 2, once, clear of the rig and the start button ----
+  await page.evaluate(() => localStorage.removeItem('rig0.onboarding.v1'));
+  await page.reload();
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  await tapSel('[data-act="tourSkip"]');
+  const tipState = () =>
+    page.evaluate(() => {
+      const tip = document.querySelector('.pb-tip');
+      if (!tip || getComputedStyle(tip).display === 'none') return null;
+      const r = tip.getBoundingClientRect();
+      const bar = document.querySelector('.pb-bar').getBoundingClientRect();
+      const top = document.querySelector('.pb-hud-stack').getBoundingClientRect();
+      const slots = Object.values(window.__RIG0_TEST__.getScreenPoints().slots);
+      return {
+        text: tip.innerText.trim(),
+        btn: tip.querySelector('.pb-tip__btn').textContent.trim(),
+        box: { t: r.top, b: r.bottom },
+        clear: r.top >= top.bottom - 0.5 && r.bottom <= bar.top - 0.5 && r.bottom <= Math.min(...slots.map((q) => q.y)) + 0.5,
+      };
+    });
+  let tip = await tipState();
+  tip && check(`${label}-tip: nothing is explained on round 1`, false, tip.text);
+  // play round 1 out to round 2's prep page
+  {
+    let s = await st();
+    let p = await pts();
+    const uid = s.conveyor[0].uid;
+    if (touch) { const b = p.parts[uid]; await page.touchscreen.tap(b.x, b.y); } else await page.mouse.click(p.parts[uid].x, p.parts[uid].y);
+    await sleep(300);
+    await tapSel('.pb-strip__go');
+    await page.locator('.pb-bar__go').click({ noWaitAfter: true }).catch(() => tapSel('.pb-bar__go'));
+    await waitFor(async () => (await view()) === 'battle', 6000);
+    await waitFor(async () => (await st()).phase === 'roundEnd', 40000);
+    await tapSel('[data-act="returnPrep"]');
+    await waitFor(async () => (await view()) === 'prep' && (await st()).round === 2, 6000);
+    await sleep(900);
+  }
+  tip = await tipState();
+  check(
+    `${label}-tip: round 2 explains the knob once, weighing both sides`,
+    !!tip && /超频/.test(tip.text) && /超临界/.test(tip.text) && /可以试试/.test(tip.text) && tip.btn === '知道了',
+    tip && tip.text,
+  );
+  check(`${label}-tip: the tip sits clear of the rig and the start button`, !!tip && tip.clear, tip && JSON.stringify(tip.box));
+  await shot('tip-01-overclock');
+  await tapSel('.pb-tip__btn');
+  check(`${label}-tip: dismissing it takes it away, and it does not come back`, !(await tipState()));
+  check(`${label}-tip: the round-2 advice and the older hints are still on the strip`, (await page.locator('.pb-strip__say[data-brief]').count()) === 1);
+  check(`${label}-tour: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+}
+
+/**
  * A phone turned on its side mid-battle (844x390, nothing rotated by the app): the battle plays on in
  * the short-landscape layout with the result panel docked right, clear of the machine; back on the
  * prep page a cover asks for the phone upright, and goes away when it is.
@@ -965,6 +1164,8 @@ try {
   await run('desktop', { width: 1280, height: 800 }, false);
   await run('m390', { width: 390, height: 844 }, true);
   await run('m360', { width: 360, height: 740 }, true);
+  await runTour('tour390', { width: 390, height: 844 }, true);
+  await runTour('tourdesk', { width: 1280, height: 800 }, false);
   await runSideways();
   await runLoop('m390', { width: 390, height: 844 }, true);
   await runLoop('m360', { width: 360, height: 740 }, false);
