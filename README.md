@@ -42,6 +42,8 @@ bash scripts/deploy-cf.sh
 
 构建并发布到 Cloudflare Pages（`rig-zero`）。`public/_redirects` 将旧原型地址 `/proto-a`、`/proto-b` 301 到首页；旧版本与原型保存在 git 标签 `archive/v1-and-protos`。
 
+`wrangler` v4 已写入 `devDependencies`：查 D1 / 部署等操作一律用 `npx wrangler`（装了本地依赖后直接走 `./node_modules/.bin/wrangler`，不再弹安装提示）。
+
 ### Cloudflare Pages 可选环境变量（`/api/ghosts`）
 
 KV 绑定 `RIG0_GHOSTS` 与非密钥变量写在仓库根 `wrangler.toml`；`wrangler pages deploy` 在仓库根执行时会自动带上 `functions/`。密钥只用 `wrangler pages secret put` 注入，绝不进仓库或前端。
