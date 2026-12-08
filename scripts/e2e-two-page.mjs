@@ -840,11 +840,11 @@ function boardName(clientId) {
 }
 const TEST_CLIENT_ID = '00000000-0000-4000-8000-000000000000';
 
-async function runLoop(label, viewport, viaShareSheet) {
+async function runLoop(label, viewport, viaShareSheet, dsf = 2) {
   const tag = `${label}-pg`;
   if (ONLY.length && !ONLY.includes(tag)) return;
   const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: dsf });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
   // A phone with a share sheet (records what it was handed) or one without (clipboard fallback).
   await ctx.addInitScript((sheet) => {
@@ -1103,6 +1103,9 @@ try {
   await run('m390', { width: 390, height: 844 }, true);
   await run('m360', { width: 360, height: 740 }, true);
   await runSideways();
+  // 1440x900 belt loop: the repair bench after a lost round has no screenshot path in the free run
+  // (seed 7 clears round 1), so the five-state set is completed here.
+  await runLoop('d1440', { width: 1440, height: 900 }, false, 1);
   await runLoop('m390', { width: 390, height: 844 }, true);
   await runLoop('m360', { width: 360, height: 740 }, false);
 } catch (e) {
