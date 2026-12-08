@@ -7,7 +7,7 @@
  * Exit code: 0 only when every check passed (and the script did not crash).
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { chromium } from 'playwright';
 
@@ -45,6 +45,15 @@ const check = (name, ok, extra = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
   if (!ok) failures++;
 };
+
+/** The version the game has to show: the single source in core, read side by side with CHANGELOG.md. */
+function expectedVersion() {
+  const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+  return {
+    version: /\{ version: '([^']+)'/.exec(readRepo('packages/core/src/version.ts'))?.[1],
+    logged: /^## .*?\bv(\d+(?:\.\d+)*)/m.exec(readRepo('CHANGELOG.md'))?.[1],
+  };
+}
 
 const ONLY = (process.env.E2E_ONLY || '').split(',').filter(Boolean);
 
@@ -276,6 +285,40 @@ async function run(label, viewport, touch) {
     await drag(p.parts[uid], { x: aim.x, y: aim.y + p.dragLift }, beforeRelease);
   }
   const loadoutCount = async () => Object.keys((await st()).build.loadout).length;
+  /** A real tap at a screen point: mouse on the desktop, touch on phones. */
+  const tapPoint = async (x, y) => {
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await sleep(250);
+  };
+  /** What the release-notes sheet shows; null while it is closed. */
+  const sheetState = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('[data-role="changelog"].pb-modal--open .pb-modal__card');
+      if (!card) return null;
+      const rels = [...card.querySelectorAll('.pb-rel')];
+      const r = card.getBoundingClientRect();
+      return {
+        title: card.querySelector('.pb-modal__title').textContent,
+        text: card.textContent,
+        first: rels[0]?.dataset.version ?? '',
+        current: rels.filter((x) => x.classList.contains('pb-rel--current')).map((x) => x.dataset.version),
+        dated: rels.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.querySelector('.pb-rel__date').textContent)),
+        counts: rels.map((x) => x.querySelectorAll('li').length),
+        left: r.left,
+        right: r.right,
+        vw: innerWidth,
+      };
+    });
+  const modalOpen = () => page.evaluate(() => window.__RIG0_TEST__.isModalOpen());
+  const brief = (s) => JSON.stringify(s && { title: s.title, first: s.first, current: s.current, dated: s.dated, counts: s.counts });
+  /** A screen point on the open sheet's backdrop (outside its card), read from the live layout. */
+  const backdropPoint = () =>
+    page.evaluate(() => {
+      const modal = document.querySelector('[data-role="changelog"].pb-modal--open');
+      const cands = [[innerWidth / 2, 54], [3, innerHeight / 2], [innerWidth - 3, innerHeight / 2], [innerWidth / 2, innerHeight - 3]];
+      return modal ? (cands.find(([x, y]) => document.elementFromPoint(x, y) === modal) ?? null) : null;
+    });
 
   // Verdict camera: the machine that was knocked about is whole inside the free part of the canvas
   // (below the top bar, clear of the result panel) and at least 25% of that free height.
@@ -367,6 +410,7 @@ async function run(label, viewport, touch) {
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
   check(`${label}: starts on prep page`, (await view()) === 'prep');
+  check(`${label}: starts with no pop-up (the release notes never open by themselves)`, !(await modalOpen()) && (await page.locator('[data-role="changelog"].pb-modal--open').count()) === 0);
   check(`${label}: nothing is rotated`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
   await topbarChecks('prep');
 
@@ -384,6 +428,80 @@ async function run(label, viewport, touch) {
   check(`${label}: menu has no mute item (single entry)`, (await page.locator('.pb-menu__panel [data-act="mute"]').count()) === 0);
   await shot('09-menu');
   await tapDom('[data-act="menu"]');
+
+  // ---- release notes: one quiet version line under the menu buttons; the sheet opens only on demand ----
+  const ver = expectedVersion();
+  check(`${label}: the version the game shows is the newest one logged in CHANGELOG.md`, !!ver.version && ver.version === ver.logged, JSON.stringify(ver));
+  await tapDom('[data-act="menu"]');
+  {
+    const m = await page.evaluate(() => {
+      const p = document.querySelector('.pb-menu__panel');
+      const b = p.getBoundingClientRect();
+      const lines = [...p.querySelectorAll('[data-role="version"]')];
+      const v = lines[0].getBoundingClientRect();
+      const btns = [...p.querySelectorAll('.pb-btn')];
+      const last = btns[btns.length - 1].getBoundingClientRect();
+      const hit = document.elementFromPoint((v.left + v.right) / 2, (v.top + v.bottom) / 2);
+      return {
+        text: lines.map((x) => x.textContent.trim()),
+        under: v.left >= b.left && v.right <= b.right + 0.5 && v.top >= last.bottom,
+        bottom: b.bottom,
+        vh: innerHeight,
+        acts: btns.map((x) => x.dataset.act),
+        ownTap: !!hit && !!hit.closest('.pb-menu__ver'),
+      };
+    });
+    check(`${label}: menu shows the version once, as a small line under its last button, inside the viewport`, m.text.length === 1 && m.text[0] === `版本 ${ver.version}` && m.under && m.bottom <= m.vh && m.ownTap, JSON.stringify(m));
+    check(`${label}: the menu offers the release notes entry once, after Restart`, m.acts.filter((a) => a === 'changelog').length === 1 && m.acts.indexOf('changelog') > m.acts.indexOf('restart') && (await page.locator('.pb-menu__panel [data-act="changelog"]').innerText()).trim() === '版本记录', m.acts.join(','));
+  }
+  await tapDom('.pb-menu__panel [data-act="changelog"]');
+  let sheet = await sheetState();
+  check(`${label}: release notes sheet opens from the menu, the menu folds away, the page is locked`, !!sheet && (await modalOpen()) && !(await page.locator('.pb-menu__panel').isVisible()), brief(sheet));
+  check(
+    `${label}: sheet lists the running version first (tagged current); every entry has a date and 2-4 notes`,
+    !!sheet && sheet.title === '版本记录' && sheet.first === ver.version && sheet.current.join() === ver.version && sheet.dated && sheet.counts.length >= 4 && sheet.counts.every((n) => n >= 2 && n <= 4),
+    brief(sheet),
+  );
+  check(`${label}: sheet fits the viewport width`, !!sheet && sheet.left >= -0.5 && sheet.right <= sheet.vw + 0.5, JSON.stringify(sheet && { l: sheet.left, r: sheet.right, vw: sheet.vw }));
+  await shot('18-release-notes');
+  // a language switch while the sheet is open redraws it in place, and it stays open
+  await page.locator('.pb-lang').click();
+  await page.locator('.pb-lang__item[data-arg="en"]').click();
+  await sleep(300);
+  sheet = await sheetState();
+  check(
+    `${label}: language switch redraws the open sheet in English, nothing is left in Chinese`,
+    !!sheet && (await modalOpen()) && sheet.title === 'Release notes' && sheet.first === ver.version && !/[\u4e00-\u9fff]/.test(sheet.text),
+    sheet ? sheet.title : 'closed',
+  );
+  await shot('18b-release-notes-en');
+  await tapDom('[data-role="changelog"] [data-act="close"]');
+  check(`${label}: the close button closes the sheet`, !(await modalOpen()) && (await sheetState()) === null);
+  await tapDom('[data-act="menu"]');
+  {
+    const t = await page.evaluate(() => ({
+      ver: [...document.querySelectorAll('.pb-menu__ver')].map((x) => x.textContent.trim()),
+      entry: document.querySelector('.pb-menu__panel [data-act="changelog"]')?.textContent.trim(),
+      labels: [...document.querySelectorAll('.pb-menu__panel .pb-btn')].map((x) => x.textContent.trim()),
+    }));
+    check(`${label}: English menu names the entry and the version in English`, t.ver.length === 1 && t.ver[0] === `Version ${ver.version}` && t.entry === 'Release notes' && !/[\u4e00-\u9fff]/.test(t.labels.join(' ')), JSON.stringify(t));
+  }
+  await shot('09b-menu-en');
+  await tapDom('[data-act="menu"]');
+  await page.locator('.pb-lang').click();
+  await page.locator('.pb-lang__item[data-arg="zh"]').click();
+  await sleep(300);
+  // a tap outside the card closes the sheet too; then the prep page is free to play on
+  await tapDom('[data-act="menu"]');
+  await tapDom('.pb-menu__panel [data-act="changelog"]');
+  check(`${label}: sheet reopens after being closed`, (await modalOpen()) && (await sheetState()) !== null);
+  const outside = await backdropPoint();
+  if (outside) await tapPoint(outside[0], outside[1]);
+  check(
+    `${label}: a tap outside the sheet closes it; nothing is left open on the prep page`,
+    !!outside && !(await modalOpen()) && (await sheetState()) === null && !(await page.locator('.pb-menu__panel').isVisible()) && (await view()) === 'prep',
+    outside ? `tap ${outside.join(',')}` : 'no backdrop point found',
+  );
 
   // ---- language list ----
   await page.locator('.pb-lang').click();

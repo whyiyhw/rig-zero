@@ -111,10 +111,15 @@ export const BRAWLER_CSS = `
 .pb-garage-card { cursor: pointer; text-align: left; font-family: inherit; color: inherit; }
 .pb-empty { border: 2px dashed #141416; border-radius: 8px; padding: 14px; font-size: 12px; font-weight: 700; line-height: 1.6; background: #fff; overflow-wrap: anywhere; }
 .pb-cert__photo--empty { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; font-weight: 800; color: #3a3d43; padding: 8px; }
+.pb-badge-card { flex-direction: row; align-items: center; gap: 10px; }
+.pb-badge-card__icon { width: 56px; height: 56px; flex: none; object-fit: contain; display: block; filter: drop-shadow(1.5px 1.5px 0 rgba(20, 20, 22, 0.35)); }
+.pb-badge-card__body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .pb-badge-card--on { background: #fff6c8; border-color: #b88700; }
 .pb-badge-card--off { background: #e6e6e2; color: #43454b; }
+.pb-badge-card--off .pb-badge-card__icon { filter: grayscale(1) opacity(0.45); }
 .pb-toasts { position: fixed; bottom: 8px; left: 8px; right: 8px; z-index: 120; display: flex; flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; pointer-events: none; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
-.pb-toast { pointer-events: none; display: inline-flex; flex-direction: row; align-items: baseline; gap: 6px; background: rgba(30, 31, 34, 0.94); color: #ededeb; border: 2px solid #ffd000; border-radius: 999px; padding: 3px 10px; box-shadow: 2px 2px 0 #141416; font-weight: 800; font-size: 11px; overflow-wrap: anywhere; }
+.pb-toast { pointer-events: none; display: inline-flex; flex-direction: row; align-items: center; gap: 6px; background: rgba(30, 31, 34, 0.94); color: #ededeb; border: 2px solid #ffd000; border-radius: 999px; padding: 3px 10px 3px 6px; box-shadow: 2px 2px 0 #141416; font-weight: 800; font-size: 11px; overflow-wrap: anywhere; }
+.pb-toast__icon { width: 24px; height: 24px; flex: none; object-fit: contain; display: block; }
 .pb-toast__tag { color: #ffd000; font-size: 11px; letter-spacing: 0.04em; }
 .pb-toast__name { font-size: 12px; font-weight: 900; }
 .pb-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -321,4 +326,17 @@ export const BRAWLER_CSS = `
 .pb-pg__row:last-child { border-bottom: none; }
 .pb-pg__row.is-me { background: #fff1a8; font-weight: 900; }
 .pb-pg__row b { font-weight: 900; }
+
+/* ---- release notes: one quiet version line under the menu buttons; the sheet opens on demand ---- */
+.pb-menu__ver { padding-top: 6px; border-top: 1.5px dashed #b9b9b2; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; color: #5a5c60; text-align: right; white-space: nowrap; }
+.pb-modal--rel { z-index: 60; }
+.pb-rel { display: flex; flex-direction: column; gap: 5px; border: 2px solid #141416; border-radius: 8px; background: #fff; padding: 8px 10px; }
+.pb-rel--current { background: #fff6c8; }
+.pb-rel__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pb-rel__v { font-size: 14px; font-weight: 900; }
+.pb-rel__date { font-size: 12px; font-weight: 800; color: #5a5c60; }
+.pb-rel__now { font-size: 11px; font-weight: 900; border: 2px solid #141416; border-radius: 4px; padding: 0 5px; background: #22e568; }
+.pb-rel__list { list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 700; line-height: 1.5; color: #1e1f22; }
+.pb-rel__list li { position: relative; padding-left: 13px; overflow-wrap: anywhere; }
+.pb-rel__list li::before { content: ''; position: absolute; left: 1px; top: 0.5em; width: 6px; height: 6px; background: #ff5a1f; }
 `;

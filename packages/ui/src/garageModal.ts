@@ -131,6 +131,11 @@ export function renderGarageDetail(view: GarageView, locale: Locale): string {
   );
 }
 
+/** Local static WebP sticker URL for a QC badge. */
+export function badgeIconUrl(id: AchievementId): string {
+  return `/badges/${id}.webp`;
+}
+
 export function renderBadgeWall(owned: readonly AchievementId[], locale: Locale): string {
   const G = MESSAGES[locale].garage;
   const A = MESSAGES[locale].achievements;
@@ -141,9 +146,12 @@ export function renderBadgeWall(owned: readonly AchievementId[], locale: Locale)
     const state = has ? G.badgeUnlocked : preview ? G.badgePreview : G.badgeLocked;
     return (
       `<div class="pb-entry pb-badge-card${has ? ' pb-badge-card--on' : ' pb-badge-card--off'}${preview ? ' pb-badge-card--preview' : ''}" data-badge="${id}" data-state="${has ? 'unlocked' : 'locked'}">` +
+      `<img class="pb-badge-card__icon" src="${esc(badgeIconUrl(id))}" alt="" aria-hidden="true" width="56" height="56" loading="lazy" decoding="async" />` +
+      `<div class="pb-badge-card__body">` +
       `<span class="pb-entry__name">${esc(A[id].name)}</span>` +
       `<span>${esc(A[id].desc)}</span>` +
       `<span class="pb-origin ${has ? 'pb-origin--tripo' : 'pb-origin--procedural'}">${esc(state)}</span>` +
+      `</div>` +
       `</div>`
     );
   }).join('');
@@ -168,7 +176,11 @@ export function renderToastsHtml(ids: readonly AchievementId[], locale: Locale):
   return ids
     .map(
       (id) =>
-        `<div class="pb-toast" role="status" data-toast="${id}"><span class="pb-toast__tag">${esc(G.toastTitle)}</span><span class="pb-toast__name">${esc(MESSAGES[locale].achievements[id].name)}</span></div>`,
+        `<div class="pb-toast" role="status" data-toast="${id}">` +
+        `<img class="pb-toast__icon" src="${esc(badgeIconUrl(id))}" alt="" aria-hidden="true" width="24" height="24" decoding="async" />` +
+        `<span class="pb-toast__tag">${esc(G.toastTitle)}</span>` +
+        `<span class="pb-toast__name">${esc(MESSAGES[locale].achievements[id].name)}</span>` +
+        `</div>`,
     )
     .join('');
 }

@@ -27,6 +27,7 @@ import type {
 } from './clashTypes';
 import type { OverloadRule } from './overload';
 import type { UnlockCondition } from './postgame';
+import type { ReleaseId } from './version';
 
 /** Fallback for unknown `?lang=` codes and the default for first-time visitors. */
 export const DEFAULT_LOCALE_CODE = 'zh';
@@ -51,6 +52,11 @@ export interface SynergyText {
 export interface ChassisText {
   readonly name: string;
   readonly desc: string;
+}
+
+/** What a player notices in one release: two to four lines, no engineering detail (that is CHANGELOG.md). */
+export interface ReleaseNotes {
+  readonly changes: readonly [string, string, ...string[]];
 }
 
 export interface ClashMessages {
@@ -381,6 +387,27 @@ export interface ClashMessages {
     readonly backFree: string;
     readonly dailyAgain: string;
     readonly close: string;
+  };
+  /**
+   * Release notes: the version line at the bottom of the menu and the sheet behind its entry. Each
+   * release lists only what a player can see or feel in it; engineering detail stays in CHANGELOG.md.
+   */
+  readonly changelog: {
+    /** Menu entry that opens the sheet. */
+    readonly menu: string;
+    readonly title: string;
+    readonly subtitle: string;
+    /** Quiet line at the bottom of the menu panel. */
+    readonly versionLine: string;
+    /** One line under the sheet's title. */
+    readonly note: string;
+    /** Tag on the entry of the version being played. */
+    readonly current: string;
+    readonly close: string;
+    /** Version as printed on an entry of the sheet. */
+    readonly versionTag: string;
+    /** Keyed by version (`RELEASES`); the typecheck fails on an entry that is missing or left over. */
+    readonly releases: Readonly<Record<ReleaseId, ReleaseNotes>>;
   };
   /** Jev AI opponent badge and the 5 tactical intent labels (Batch 4A). */
   readonly ai: {
@@ -950,6 +977,58 @@ const ZH_MESSAGES: ClashMessages = {
       backFree: '回到自由模式',
       dailyAgain: '再挑战一次',
       close: '收起',
+    },
+    changelog: {
+      menu: '版本记录',
+      title: '版本记录',
+      subtitle: 'SERVICE LOG',
+      versionLine: '版本 {v}',
+      note: '从新到旧，只记玩家看得到、感觉得到的变化。',
+      current: '当前版本',
+      close: '关闭',
+      versionTag: 'v{v}',
+      releases: {
+        '0.4.1': {
+          changes: [
+            '撞击更带劲：击爆时碎片、火星与飞胎四溅，重击伴随闪帧与速度线',
+            '车间会震动：重击震倒背景的木箱与油桶，红区超频和决胜时警报灯闪烁',
+            '手机对战镜头拉近、轨道下移；零件触发标签收窄，不再遮挡撞击点',
+            '对战血条带掉血拖尾，左上角新增累计冲击；出厂证改按「印章 → 定妆照 → 结算」排列',
+          ],
+        },
+        '0.3.1': {
+          changes: [
+            '决胜慢镜：出界或击毁的瞬间镜头慢放并推近，看清最后一击',
+            '零件触发标注：关键零件生效时在原位弹出名字，一眼看出是谁触发的',
+            '车间布景上新：背景墙、地面标尺与分道线，车底有柔和阴影',
+            '底盘表情灯随冲刺、受击与胜负变化；新增随战况起伏的配乐',
+          ],
+        },
+        '0.3': {
+          changes: [
+            '通关后继续挑战：过载 1–5 级，每级多一条规则，通关一级解锁下一级',
+            '局外解锁 3 个新零件：碰碰车保险杠、喷气旱冰鞋、派对喇叭',
+            '今日挑战：☰ 菜单与结算页可进，全天所有人打同一局，带每日排行榜',
+            '一键分享战报：一行 ✅/❌，加过关数与得分',
+          ],
+        },
+        '0.2.3': {
+          changes: [
+            '全程竖屏游玩；手机横放时提示「竖起手机」',
+            '零件拖进槽位圈就能装上，圈的颜色说明是装入、升星还是替换',
+            '按钮写明目标槽，如「装到尾舱并开战」；本轮装上的零件可以卸下',
+            '顶栏新增音效开关，刷新后保持',
+          ],
+        },
+        '0.2.2': {
+          changes: [
+            '第 2、3 轮对手变轻，更容易过关；打输过一轮后，后面的对手会挑轻的',
+            '选零件前能看属性：先点一下预览，再点一次或按「安装」确认',
+            '备战与对战拆成两页：拉杆后进入全屏对战，打完手动「回到备战」',
+            '顶栏新增语言入口，中文 / English 随时切换',
+          ],
+        },
+      },
     },
     ai: {
       badgeMatch: '⚡ JEV AI',
@@ -1523,6 +1602,58 @@ const EN_MESSAGES: ClashMessages = {
       backFree: 'Back to free play',
       dailyAgain: 'Try again',
       close: 'Hide',
+    },
+    changelog: {
+      menu: 'Release notes',
+      title: 'Release notes',
+      subtitle: 'SERVICE LOG',
+      versionLine: 'Version {v}',
+      note: 'Newest first. Only what you can see and feel in the game.',
+      current: 'Current version',
+      close: 'Close',
+      versionTag: 'v{v}',
+      releases: {
+        '0.4.1': {
+          changes: [
+            'Harder-hitting crashes: breaks spray debris, sparks and flying wheels; heavy hits flash the screen with speed lines',
+            'The workshop reacts: heavy hits topple the crates and drums, and warning lights flash on red-zone overclocks and the final blow',
+            'Closer battle camera on phones, track set lower; part-trigger labels are compact and never cover the point of contact',
+            'Battle health bars trail their damage, total impact reads out top-left; the certificate now runs stamp, photo, then results',
+          ],
+        },
+        '0.3.1': {
+          changes: [
+            'Slow-motion finish: a knock-out or a broken core gets a brief slow-mo and a camera push-in',
+            'Part-trigger labels: a key part shows its name right where it fires, so you see what did what',
+            'Workshop set dressing: back wall, floor markings and lane lines, with a soft shadow under each machine',
+            'LED faces react to sprints, hits and results; new music that follows the fight',
+          ],
+        },
+        '0.3': {
+          changes: [
+            'Keep going after a clear: Overload levels 1-5, one extra rule each; clear one to unlock the next',
+            '3 new parts to unlock outside a run: Bumper Pad, Jet Skates and Party Horn',
+            'Daily challenge from the menu and the results page: everyone plays the same run, with a daily board',
+            'Share your result: one line of ticks and crosses, rounds cleared and your score',
+          ],
+        },
+        '0.2.3': {
+          changes: [
+            'Played upright throughout; a phone on its side is asked to turn back',
+            'Drop a part inside a socket ring to install it; ring colours say install, star up or replace',
+            'Buttons name the target socket before you commit; this round\'s pick can be taken off',
+            'Sound toggle in the top bar, remembered after a reload',
+          ],
+        },
+        '0.2.2': {
+          changes: [
+            'Lighter opponents in rounds 2 and 3, so the early run is kinder; after a loss, later foes come from the lighter half',
+            'See a part\'s stats before you commit: first tap previews, a second tap (or Install) confirms',
+            'Prep and battle are two pages: pull the lever for a full-screen clash, then return to prep by hand',
+            'Language button in the top bar: switch between Chinese and English any time',
+          ],
+        },
+      },
     },
     ai: {
       badgeMatch: '⚡ JEV AI',

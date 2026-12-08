@@ -15,6 +15,7 @@ import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
 import type { ThreatKey, AdviceReason } from '@core/guidance';
 import type { SlotId, WinReason } from '@core/clashTypes';
 import { createCertificateModal, type CertificateModal, type PostgameAct } from './certificateModal';
+import { createChangelogModal, type ChangelogModal } from './changelogModal';
 import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
@@ -22,6 +23,7 @@ import { getLocale, setLocale as setSharedLocale } from './locale';
 import { renderOpponentCard, renderPartCard, type PreviewCardData } from './partInfo';
 import { actionOf, ensureStyles, esc, isTextFieldFocused, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
+import { VERSION } from '@core/version';
 
 export interface BrawlerHudActions {
   onToggleMute?(): void;
@@ -242,7 +244,7 @@ export function renderUtilRow(locale: Locale, view: HudView = 'prep', muted = fa
     view === 'battle'
       ? ''
       : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
-        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale)}</div></div>`;
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale)}${renderMenuVersion(locale)}</div></div>`;
   return renderLangButton(locale, langOpen) + renderMuteButton(locale, muted) + menu;
 }
 
@@ -253,8 +255,14 @@ export function renderActions(locale: Locale): string {
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
     `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
     `<button class="pb-btn pb-btn--daily" type="button" data-act="daily">${esc(M.postgame.daily)}</button>` +
-    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>`
+    `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>` +
+    `<button class="pb-btn" type="button" data-act="changelog">${esc(M.changelog.menu)}</button>`
   );
+}
+
+/** The only place the version shows: one quiet line under the menu's buttons (no top-bar button, no pop-up). */
+export function renderMenuVersion(locale: Locale): string {
+  return `<div class="pb-menu__ver" data-role="version">${esc(formatMessage(MESSAGES[locale].changelog.versionLine, { v: VERSION }))}</div>`;
 }
 
 /** Predicted impact chip (+ the -> delta after an install) and the active synergy tags, beside the machine. */
@@ -533,6 +541,8 @@ export interface BrawlerHud extends HudController {
   readonly codex: CodexModal;
   readonly certificate: CertificateModal;
   readonly garage: GarageModal;
+  /** Release notes sheet; opened only from the menu's entry. */
+  readonly changelog: ChangelogModal;
   getLocale(): Locale;
   getView(): HudView;
   /** `mounted`: the part sits on the machine; `undoable` = this round's pick (offer "Take off"). */
@@ -647,6 +657,8 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     getProgress: options.getCodexProgress ?? (() => EMPTY_CODEX),
     getUnlockedParts: options.getUnlockedParts,
   });
+  // Closed until the menu's entry is tapped: nothing about the version ever opens by itself.
+  const changelog = createChangelogModal(root, { locale });
   const garage = createGarageModal(root, {
     locale,
     getEntries: () => [],
@@ -813,6 +825,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     codex.setLocale(next);
     garage.setLocale(next);
     certificate.setLocale(next);
+    changelog.setLocale(next);
     if (ticker.style.display !== 'none') tickerLabel.textContent = MESSAGES[locale].info.totalImpact;
     paint();
   };
@@ -878,6 +891,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         menuOpen = false;
         paint();
         actions.onDaily?.();
+        break;
+      case 'changelog':
+        menuOpen = false;
+        paint();
+        changelog.open();
         break;
       case 'refit':
         overlay = 'chassis';
@@ -1066,6 +1084,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     codex,
     certificate,
     garage,
+    changelog,
     getLocale: () => locale,
     getView: () => view ?? 'prep',
     showPartInfo(part, star = 1, mounted) {
@@ -1084,6 +1103,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         codex.setLocale(locale);
         garage.setLocale(locale);
         certificate.setLocale(locale);
+        changelog.setLocale(locale);
       }
       paint();
     },
@@ -1165,7 +1185,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       }, 1500);
       popTimers.add(t);
     },
-    isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || overlay !== null || isTextFieldFocused(doc),
+    isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || changelog.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
       if (predTimer) clearTimeout(predTimer);
@@ -1176,10 +1196,12 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       popTimers.clear();
       certificate.hide();
       codex.close();
+      changelog.close();
       garage.dispose();
       root.remove();
       codex.element.remove();
       certificate.element.remove();
+      changelog.element.remove();
     },
   };
 }
