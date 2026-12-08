@@ -3,9 +3,9 @@
  * suggestion the second round makes against the opponent's one visible threat (`adviseOffer`).
  * Pure functions over draft state; they never mutate it and never touch the rules.
  */
-import { SLOT_IDS, type MachineBuild, type PartId, type SlotId, type StarLevel } from './clashTypes';
+import { SLOT_IDS, type ChassisId, type MachineBuild, type PartId, type SlotId, type StarLevel, type WinReason } from './clashTypes';
 import type { DraftState } from './draft';
-import { PART_SPECS, installedParts, partMaxHp, partMass, partPower, partThrust, suggestSlot } from './parts';
+import { OVERCLOCK_YELLOW_MIN, PART_SPECS, installedParts, massOfBuild, partMaxHp, partMass, partPower, partThrust, suggestSlot } from './parts';
 
 export interface InstallPreview {
   readonly uid: string;
@@ -149,6 +149,28 @@ export function describeDrop(
 
 export type ThreatKey = 'lift' | 'blast' | 'speed' | 'punch' | 'plain';
 export type AdviceReason = 'mass' | 'hp' | 'power';
+
+/** The four threat classes that carry a counter line (a `plain` build carries none of them). */
+export const THREAT_CLASSES = ['lift', 'blast', 'speed', 'punch'] as const;
+export type ThreatClass = (typeof THREAT_CLASSES)[number];
+
+/** The parts that make a machine a threat of one kind (the four classes `threatOf` reads). */
+const LIFT_PARTS: readonly PartId[] = ['spring', 'wedge', 'suction_grapple'];
+const BLAST_PARTS: readonly PartId[] = ['bomb', 'microwave_core'];
+const PUNCH_PARTS: readonly PartId[] = ['anvil', 'buzzsaw', 'inflatable_hammer'];
+
+/** The one threat class a single part stands for; `plain` = it is not a threat on its own. */
+export function threatOfPart(part: PartId): ThreatKey {
+  if (LIFT_PARTS.includes(part)) return 'lift';
+  if (BLAST_PARTS.includes(part)) return 'blast';
+  if (PUNCH_PARTS.includes(part)) return 'punch';
+  return 'plain';
+}
+
+/** `speed` has no single part: it is the whole machine running hot, so it only reads off a build. */
+export function threatClassOf(threat: ThreatKey): ThreatClass | null {
+  return threat === 'plain' ? null : threat;
+}
 
 export interface OfferAdvice {
   readonly threat: ThreatKey;
