@@ -297,6 +297,21 @@ async function run(label, viewport, touch) {
   await sleep(1200);
   check(`${label}: starts on prep page`, (await view()) === 'prep');
   check(`${label}: starts with no pop-up (the release notes never open by themselves)`, !(await modalOpen()) && (await page.locator('[data-role="changelog"].pb-modal--open').count()) === 0);
+  /**
+   * A plain `?test=1` run is never taught: the first-run card and the first-time tips are off, so the
+   * older flows keep their exact screens and a test page writes nothing into a real player's store.
+   * (The opt-in page `&onboarding=1` is what runTour() exercises below.)
+   */
+  const taught = () =>
+    page.evaluate(() => {
+      const shown = (el) => !!el && getComputedStyle(el).display !== 'none';
+      return {
+        tour: shown(document.querySelector('.pb-tour--open')),
+        tip: shown(document.querySelector('.pb-tip')),
+      };
+    });
+  const quiet = await taught();
+  check(`${label}: ?test=1 is never taught (no first-run card, no first-time tip)`, !quiet.tour && !quiet.tip, JSON.stringify(quiet));
   check(`${label}: nothing is rotated`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
   await topbarChecks('prep');
 
@@ -533,6 +548,10 @@ async function run(label, viewport, touch) {
   await layoutChecks('R2');
   await topbarChecks('R2 prep (with opponent)');
   await shot('04-prep-r2');
+  {
+    const later = await taught();
+    check(`${label}: a plain ?test=1 run stays untaught on round 2 as well`, !later.tour && !later.tip, JSON.stringify(later));
+  }
   check(`${label}: R2 briefing names one threat and one recommendation`, (await page.locator('.pb-strip__say[data-brief] .pb-strip__rec').count()) === 1);
   await press(p.parts[s.conveyor[0].uid], 700);
   check(`${label}: long-press on a belt card previews (and does not install)`, (await page.locator('.pb-strip__row2 .pb-schip').count()) === 4 && Object.keys((await st()).build.loadout).length === 1);
@@ -760,10 +779,13 @@ async function runTour(label, viewport, touch) {
   t = await tourState();
   check(`${label}-tour: the menu entry reopens it at screen 1`, !!t && t.screen === 1);
   await shot('tour-04-menu');
-  // a language switch while it is open redraws it in place, still open and still on screen 1
+  // a language switch while it is open redraws it in place: the list opens over the card and,
+  // once a language is picked, the list goes away and the card is back on screen 1, in English
   await page.locator('.pb-lang').click();
+  check(`${label}-tour: the language list opens over the card, which keeps its place`, !!(await tourState()) && (await page.locator('.pb-lang__sheet--open').count()) === 1);
   await page.locator('.pb-lang__item[data-arg="en"]').click();
   await sleep(300);
+  check(`${label}-tour: picking a language folds the list and uncovers the card again`, (await page.locator('.pb-lang__sheet--open').count()) === 0);
   t = await tourState();
   check(
     `${label}-tour: switching to English redraws the open card, nothing left in Chinese`,
@@ -828,6 +850,17 @@ async function runTour(label, viewport, touch) {
   );
   check(`${label}-tip: the tip sits clear of the rig and the start button`, !!tip && tip.clear, tip && JSON.stringify(tip.box));
   await shot('tip-01-overclock');
+  // the same note in English: one line, one button, same wording of a trade - not an order
+  await page.locator('.pb-lang').click();
+  await page.locator('.pb-lang__item[data-arg="en"]').click();
+  await sleep(300);
+  tip = await tipState();
+  check(
+    `${label}-tip: in English it still weighs both sides, in one line, clear of the rig and the start button`,
+    !!tip && /knob/.test(tip.text) && /supercritical/.test(tip.text) && /\btry\b/i.test(tip.text) && !/[\u4e00-\u9fff]/.test(tip.text) && tip.btn === 'Got it' && tip.clear,
+    tip && tip.text,
+  );
+  await shot('tip-02-overclock-en');
   await tapSel('.pb-tip__btn');
   check(`${label}-tip: dismissing it takes it away, and it does not come back`, !(await tipState()));
   check(`${label}-tip: the round-2 advice and the older hints are still on the strip`, (await page.locator('.pb-strip__say[data-brief]').count()) === 1);

@@ -602,7 +602,7 @@ const ZH_MESSAGES: ClashMessages = {
         },
         {
           title: '输了不是结束',
-          lines: ['完整性 {cells} 格：每输一次掉 1 格，进维修台', '把零件装回去就能复仇重战，修好继续往下打', '格子掉光才会报废，重新开机就从头再来'],
+          lines: ['{rounds} 轮打满就是出厂，每赢一轮推进一步', '输了不结束：完整性 {cells} 格，每输一次掉 1 格进维修台', '把零件装回去就能复仇重战；格子掉光才会报废'],
         },
         {
           title: '看对手，再调整',
@@ -1258,7 +1258,7 @@ const EN_MESSAGES: ClashMessages = {
         },
         {
           title: 'Losing is not the end',
-          lines: ['Integrity: {cells} cells. Every loss costs one and opens the repair bench', 'Put parts back and rematch - clear the round and the run goes on', 'Only when every cell is gone is the run scrapped; restart and build again'],
+          lines: ['{rounds} rounds cleared is how the run ships; a win moves you on', 'A loss is not the end: {cells} integrity cells; each loss costs one and opens the repair bench', 'Put parts back and rematch; the run is scrapped only when every cell is gone'],
         },
         {
           title: 'Read the foe, then tune',

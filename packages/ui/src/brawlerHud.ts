@@ -813,15 +813,18 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     }
     lastPred = j;
     put(pred, prep ? renderPred(s, locale, predDelta) : '');
-    // the tour owns the strip between the top bar and the rig while it is up: the chip steps aside
-    pred.style.display = prep && !onboarding.isOpen() ? 'flex' : 'none';
 
-    // the first-run tour: prep page only, never while a sheet already owns the page
+    // the first-run tour: prep page only, never while a sheet already owns the page. Opening it
+    // happens before the chip's own display is decided, so the very first paint never leaves the
+    // impact chip beside the card for a frame. (A sheet opened *after* it - the language list - is
+    // drawn above it and is not a reason to fold the card: the reader keeps their place.)
     if (s.phase === 'build' && seenStore.allowed && !seen.tour && !onboarding.isOpen() && !langOpen && !codex.isOpen() && !garage.isOpen() && !changelog.isOpen() && !certificate.isOpen() && !overlay) {
       onboarding.open();
     } else if (!prep && onboarding.isOpen()) {
       onboarding.hide();
     }
+    // the tour owns the strip between the top bar and the rig while it is up: the chip steps aside
+    pred.style.display = prep && !onboarding.isOpen() ? 'flex' : 'none';
     // one-shot tips: under the top bar, clear of the machine and the start button, and never under
     // the tour (the tour owns that strip until it is read)
     const tipMarkup = prep && seenStore.allowed && !onboarding.isOpen() ? renderTip(tipNow(s), locale) : '';

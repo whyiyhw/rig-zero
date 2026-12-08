@@ -15,6 +15,7 @@
 
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
 import { INTEGRITY_CELLS } from '@core/draft';
+import { ROUND_COUNT } from '@core/parts';
 import { actionOf, ensureStyles, esc, type HostElement } from './uiKit';
 
 export type TourEnd = 'skip' | 'done';
@@ -49,8 +50,9 @@ export function renderOnboardingHtml(locale: Locale, step: number): string {
   const O = MESSAGES[locale].onboarding;
   const i = Math.min(TOUR_SCREENS, Math.max(1, Math.trunc(step) || 1)) - 1;
   const screen = O.screens[i];
-  // the integrity screens quote the real number of cells, never a literal typed into the text
-  const lines = screen.lines.map((line) => formatMessage(line, { cells: INTEGRITY_CELLS }));
+  // the integrity screens quote the real numbers (cells from the draft rules, rounds from the run
+  // length), never a literal typed into the text: changing the rules moves the words with it
+  const lines = screen.lines.map((line) => formatMessage(line, { cells: INTEGRITY_CELLS, rounds: ROUND_COUNT }));
   const dots = O.screens
     .map((_, n) => `<span class="pb-tour__dot${n === i ? ' is-on' : ''}" data-screen="${n + 1}" aria-hidden="true"></span>`)
     .join('');

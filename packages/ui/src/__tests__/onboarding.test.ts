@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatMessage, LOCALE_REGISTRY, MESSAGES, type Locale } from '@core/i18n';
 import { INTEGRITY_CELLS } from '@core/draft';
+import { ROUND_COUNT } from '@core/parts';
 import type { HudState } from '@core/contracts';
 import { createBrawlerHud, renderActions, renderTip, type HudViewExtras } from '../brawlerHud';
 import { esc } from '../uiKit';
@@ -163,7 +164,7 @@ describe('the tour markup', () => {
         expect(one.match(/<li>/g)).toHaveLength(3);
         expect(one).toContain(O.screens[step - 1].title);
         expect(one).toContain(`pb-tour__step`);
-        expect(one).toContain(esc(formatMessage(O.screens[step - 1].lines[0], { cells: INTEGRITY_CELLS })));
+        expect(one).toContain(esc(formatMessage(O.screens[step - 1].lines[0], { cells: INTEGRITY_CELLS, rounds: ROUND_COUNT })));
       }
       // the first screen can be left at once; the last one is the way in
       expect(renderOnboardingHtml(code, 1)).toContain(`data-act="tourSkip"`);
@@ -181,6 +182,10 @@ describe('the tour markup', () => {
       const forbidden =
         code === 'zh' ? /图鉴|排行榜|解锁|过载|骰子|抽卡/ : /\b(codex|leaderboard|board|unlock|overload|gacha)\b/i;
       expect(text).not.toMatch(forbidden);
+      // numbers are never typed into the prose: the screen that names the run length and the
+      // integrity cells quotes them from the rules, so a rule change moves the words with it
+      expect(text).toContain('{rounds}');
+      expect(text).toContain('{cells}');
     }
   });
 });

@@ -329,7 +329,11 @@ export const BRAWLER_CSS = `
    start button stay visible and tappable, and only taps that land on the card are taken. Its
    height is capped short of the machine top on a 360x740 phone (200px), with the body scrolling
    inside and the two buttons pinned at the bottom so neither Next nor Skip can ever be pushed out. */
-.pb-tour { position: fixed; top: 54px; left: 8px; right: 8px; margin: 0 auto; width: min(560px, calc(100cqw - 16px)); max-height: min(200px, 27cqh); display: none; pointer-events: auto; z-index: 62; background: #ededeb; border: 3px solid #141416; border-radius: 12px; box-shadow: 5px 5px 0 #141416; padding: 8px 10px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #1e1f22; }
+/* Stacking: under every sheet (a modal's backdrop at 50, the codex / notes at 60, the language
+   list at 130) and over the HUD chrome it must not be confused with (strip / knob / chips 13-16).
+   A sheet opened while the card is up therefore covers it cleanly, and closing that sheet puts the
+   reader back where they were - the card is never a modal and never hides behind the page. */
+.pb-tour { position: fixed; top: 54px; left: 8px; right: 8px; margin: 0 auto; width: min(560px, calc(100cqw - 16px)); max-height: min(200px, 27cqh); display: none; pointer-events: auto; z-index: 45; background: #ededeb; border: 3px solid #141416; border-radius: 12px; box-shadow: 5px 5px 0 #141416; padding: 8px 10px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #1e1f22; }
 .pb-tour--open { display: flex; flex-direction: column; overflow: hidden; }
 .pb-tour *, .pb-tip * { box-sizing: border-box; margin: 0; padding: 0; }
 .pb-tour__card { display: flex; flex-direction: column; gap: 5px; min-height: 0; flex: 1 1 auto; }
