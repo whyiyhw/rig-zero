@@ -60,6 +60,12 @@ export interface ReleaseNotes {
   readonly changes: readonly [string, string, ...string[]];
 }
 
+/** One screen of the first-run tour: a headline and up to 3 short bullets. */
+export interface OnboardingScreen {
+  readonly title: string;
+  readonly lines: readonly [string, string, string];
+}
+
 export interface ClashMessages {
   readonly meta: {
     readonly title: string;
@@ -193,6 +199,33 @@ export interface ClashMessages {
     readonly bounty: string;
     readonly finalRound: string;
     readonly spaceLocked: string;
+  };
+  /** One-shot explanations of a mechanic the first time it shows up (weighed wording, never orders). */
+  readonly tips: {
+    /** Round 2, the knob's first appearance: what it buys, and what the red zone can cost. */
+    readonly overclock: string;
+    /** The first repair bench: the whole rule, read once (`{left}` / `{cells}`). */
+    readonly repairFull: string;
+    /** Later repairs: one compact line; the whole rule stays one tap away. */
+    readonly repairShort: string;
+    /** Round 3, the first bounty choice: the risk and the reward. */
+    readonly bounty: string;
+    /** Dismiss a tip. */
+    readonly dismiss: string;
+  };
+  /** The first-run explainer: 3 screens, the menu entry that reopens it, and its own controls. */
+  readonly onboarding: {
+    /** Menu entry: the tour stays one tap away for anyone who missed it. */
+    readonly menu: string;
+    readonly title: string;
+    readonly subtitle: string;
+    /** Under the screens: `{n}` of `{total}`. */
+    readonly step: string;
+    readonly next: string;
+    readonly back: string;
+    readonly skip: string;
+    readonly done: string;
+    readonly screens: readonly [OnboardingScreen, OnboardingScreen, OnboardingScreen];
   };
   readonly banner: {
     readonly clear: string;
@@ -591,6 +624,37 @@ const ZH_MESSAGES: ClashMessages = {
       bounty: '常规班次还是越级悬赏 · 点开悬赏看敌方图标与弱点',
       finalRound: '终局 · 调好配装与超频，拉杆',
       spaceLocked: '弹窗打开时无法用空格发车',
+    },
+    tips: {
+      overclock: '可以试试拧超频：档位越高撞击越狠，但拧进超临界区，发车时零件可能被震脱',
+      repairFull: '完整性还剩 {left} / {cells} 格：把零件装回去就能重战，修好继续往下打；格子掉光才会报废',
+      repairShort: '维修台：重洗传送带或换槽后，拉杆即可重战',
+      bounty: '可以试试越级悬赏：对手更重，但赢了会掉紫金零件和一个扩展槽',
+      dismiss: '知道了',
+    },
+    onboarding: {
+      menu: '玩法说明',
+      title: 'RIG-0 玩法说明',
+      subtitle: 'HOW TO PLAY',
+      step: '第 {n} / {total} 屏',
+      next: '下一屏',
+      back: '上一屏',
+      skip: '跳过',
+      done: '开始装机',
+      screens: [
+        {
+          title: '三选一 · 装上车 · 拉杆对撞',
+          lines: ['① 传送带三选一，拖进槽位装上车', '② 装好后拉红杆，两车在单轨上迎面撞', '③ 重量、推力、耐久决定谁被撞出轨道'],
+        },
+        {
+          title: '输了不是结束',
+          lines: ['{rounds} 轮打满就是出厂，每赢一轮推进一步', '输了不结束：完整性 {cells} 格，每输一次掉 1 格进维修台', '把零件装回去就能复仇重战；格子掉光才会报废'],
+        },
+        {
+          title: '看对手，再调整',
+          lines: ['第 2 轮起：先看对手的主要威胁，再挑零件', '第 3 轮起：常规班次，或越级悬赏换个更重的对手', '随时点 ☰ →「玩法说明」回看整套说明'],
+        },
+      ],
     },
     banner: {
       clear: '第 {n} 轮 通过',
@@ -1295,6 +1359,37 @@ const EN_MESSAGES: ClashMessages = {
       bounty: 'Regular shift or the bounty - open the card for the enemy icons and weakness',
       finalRound: 'Final round - tune the build and the knob, then pull',
       spaceLocked: 'Launch key is locked while a panel is open',
+    },
+    tips: {
+      overclock: 'Try turning the knob up: a higher detent hits harder, but a launch out of the supercritical zone can shake a part loose',
+      repairFull: 'Integrity left: {left} of {cells}. Put parts back and rematch - clearing the round moves you on; only when every cell is gone is the run scrapped',
+      repairShort: 'Repair bench: reshuffle the belt or swap a part, then pull the lever to rematch',
+      bounty: 'Try the bounty: a heavier opponent, but a win drops purple-gold parts and an extension slot',
+      dismiss: 'Got it',
+    },
+    onboarding: {
+      menu: 'How to play',
+      title: 'How RIG-0 works',
+      subtitle: 'HOW TO PLAY',
+      step: 'Screen {n} of {total}',
+      next: 'Next',
+      back: 'Back',
+      skip: 'Skip',
+      done: 'Start building',
+      screens: [
+        {
+          title: 'Pick one, fit it, pull the lever',
+          lines: ['① Pick 1 of the 3 parts on the belt and fit it to a socket', '② Done fitting? Pull the red lever: the two machines meet head-on', '③ Weight, thrust and durability decide who leaves the rail'],
+        },
+        {
+          title: 'Losing is not the end',
+          lines: ['{rounds} rounds cleared is how the run ships; a win moves you on', 'A loss is not the end: {cells} integrity cells; each loss costs one and opens the repair bench', 'Put parts back and rematch; the run is scrapped only when every cell is gone'],
+        },
+        {
+          title: 'Read the foe, then tune',
+          lines: ['From round 2: look at the foe\'s main threat before you pick', 'From round 3: take the regular shift, or the bounty for a heavier foe', 'Any time: ☰ then How to play to reread every screen'],
+        },
+      ],
     },
     banner: {
       clear: 'ROUND {n} CLEAR',

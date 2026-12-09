@@ -31,6 +31,7 @@ import type {
   ClashScreenPoints,
   PortraitParams,
   SceneCallbacks,
+  ScreenBox,
   ScreenPoint,
   InspectTarget,
 } from '@core/contracts';
@@ -467,19 +468,26 @@ export function createClashScene(
   /** The machine the verdict is about (the player on a wall round). */
   const settleCar = (side: Side): CarView => (side === 'player' || enemy.root.visible ? carOf(side) : player);
   /** What should be seen around it: the rail it stood on or flew off, what is left of the wall. */
+  /** A wall round's target: the blocks still standing on the rail, right of the player's box; null = none. */
+  function standingWall(a: WorldBox): WorldBox | null {
+    let b: WorldBox | null = null;
+    for (const rec of blocks.values()) {
+      const o = rec.obj.position;
+      if (o.y < -0.2 || o.y > 3 || o.x < a.x0 || o.x > TRACK_END + 1) continue;
+      b = b
+        ? { x0: Math.min(b.x0, o.x - 0.3), x1: Math.max(b.x1, o.x + 0.3), y0: Math.min(b.y0, o.y - 0.25), y1: Math.max(b.y1, o.y + 0.42) }
+        : { x0: o.x - 0.3, x1: o.x + 0.3, y0: o.y - 0.25, y1: o.y + 0.42 };
+    }
+    return b;
+  }
+  /** What the player's machine is up against: the opposing machine, or (wall round) what is still standing of the wall. */
+  function targetBox(playerBox: WorldBox): WorldBox | null {
+    return enemy.root.visible ? carBox(enemy) : standingWall(playerBox);
+  }
   /** Both machines (a wall round: the player and the standing wall) as one world box, for the battle camera. */
   function pairBox(): WorldBox {
     const a = carBox(player);
-    let b: WorldBox | null = enemy.root.visible ? carBox(enemy) : null;
-    if (!b) {
-      for (const rec of blocks.values()) {
-        const o = rec.obj.position;
-        if (o.y < -0.2 || o.y > 3 || o.x < a.x0 || o.x > TRACK_END + 1) continue;
-        b = b
-          ? { x0: Math.min(b.x0, o.x - 0.3), x1: Math.max(b.x1, o.x + 0.3), y0: Math.min(b.y0, o.y - 0.25), y1: Math.max(b.y1, o.y + 0.42) }
-          : { x0: o.x - 0.3, x1: o.x + 0.3, y0: o.y - 0.25, y1: o.y + 0.42 };
-      }
-    }
+    const b = targetBox(a);
     if (!b) return a;
     return { x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: Math.min(a.y0, b.y0, 0), y1: Math.max(a.y1, b.y1) };
   }
@@ -1848,9 +1856,38 @@ export function createClashScene(
     slotFlash = 0.7;
   }
 
+  /** Canvas-px box around a rail-plane world box, its corners projected half a machine's depth either way. */
+  function screenBoxOf(b: WorldBox): ScreenBox {
+    let l = Infinity;
+    let t = Infinity;
+    let r = -Infinity;
+    let bottom = -Infinity;
+    for (const x of [b.x0, b.x1])
+      for (const y of [b.y0, b.y1])
+        for (const z of [-0.5, 0.5]) {
+          const p = projectToCanvasPx(stageCam, new THREE.Vector3(x, y, z), W, stageHeight());
+          l = Math.min(l, p.x);
+          r = Math.max(r, p.x);
+          t = Math.min(t, p.y);
+          bottom = Math.max(bottom, p.y);
+        }
+    return { l, t, r, b: bottom };
+  }
+
   function getScreenPoints(): ClashScreenPoints {
     const d = deck.getPoints();
-    return { lever: d.lever, knob: d.knob, parts: d.parts, slots: slotScreenPoints(), slotRadius: slotRadiusPx(), dragLift: GHOST_LIFT_PX };
+    const base = { lever: d.lever, knob: d.knob, parts: d.parts, slots: slotScreenPoints(), slotRadius: slotRadiusPx(), dragLift: GHOST_LIFT_PX };
+    if (mode !== 'clash') return { ...base, machines: null };
+    const playerBox = carBox(player);
+    const target = targetBox(playerBox);
+    return {
+      ...base,
+      machines: {
+        player: screenBoxOf(playerBox),
+        target: target ? screenBoxOf(target) : null,
+        view: { l: battleInsets.left, t: battleInsets.top, r: W - battleInsets.right, b: H - battleInsets.bottom },
+      },
+    };
   }
 
   function dispose(): void {

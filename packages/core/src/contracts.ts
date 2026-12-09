@@ -112,6 +112,14 @@ export interface ScreenPoint {
   readonly y: number;
 }
 
+/** An axis-aligned box in canvas CSS pixels (origin top-left): left, top, right, bottom. */
+export interface ScreenBox {
+  readonly l: number;
+  readonly t: number;
+  readonly r: number;
+  readonly b: number;
+}
+
 /** One item on the 3-pick-1 conveyor. */
 export interface ConveyorOfferView {
   readonly uid: string;
@@ -241,6 +249,12 @@ export interface ClashScreenPoints {
   readonly slotRadius?: number;
   /** A dragged card floats this many px above the finger; its centre is what has to enter a ring. */
   readonly dragLift?: number;
+  /**
+   * Battle page only (null on the prep page): where the battle camera has put the player's machine
+   * and its target (the opposing machine, or what is still standing of the wall), and `view`, the
+   * part of the canvas it keeps clear of the DOM. Read-only, for the e2e framing checks.
+   */
+  readonly machines?: { readonly player: ScreenBox; readonly target: ScreenBox | null; readonly view: ScreenBox } | null;
 }
 
 export interface ClashSceneHandle {
