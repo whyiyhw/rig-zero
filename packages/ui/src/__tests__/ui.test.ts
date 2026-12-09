@@ -942,6 +942,56 @@ describe('garageModal', () => {
   });
 });
 
+// ------------------------------------------------------- two pages: prep / battle
+describe('battle page information row', () => {
+  const rule = (sel: string): string => new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(BRAWLER_CSS)?.[1] ?? '';
+  it('the cumulative readout and the key events lie in one flex row: the events get the width that is left', () => {
+    const { root } = makeHud();
+    const row = byClass(root, 'pb-btop');
+    expect(row.children.map((c) => c.className)).toEqual(['pb-ticker', 'pb-events']);
+    expect(rule('.pb-btop')).toContain('display: flex');
+    expect(rule('.pb-btop')).toContain('pointer-events: none');
+    expect(rule('.pb-ticker')).toContain('flex: none');
+    expect(rule('.pb-ticker')).toContain('white-space: nowrap');
+    expect(rule('.pb-events')).toContain('min-width: 0');
+    // a line wider than its share wraps instead of running on over the readout
+    expect(rule('.pb-event')).toContain('white-space: normal');
+    expect(rule('.pb-event')).toContain('max-width: 100%');
+    // neither piece is pinned to a screen edge any more: pinned to opposite edges is how the two met on a phone
+    for (const sel of ['.pb-ticker', '.pb-events']) expect(rule(sel)).not.toMatch(/left: 50%|left: 10px/);
+  });
+  it('a phone on its side drops the events to the bottom centre, clear of the readout', () => {
+    expect(BRAWLER_CSS).toMatch(/\[data-frame="landscape-short"\] \.pb-hud--battle \.pb-events \{[^}]*position: fixed[^}]*bottom: 12px/);
+  });
+  it('back on the prep page nothing of the fight is showing: no readout, no impact number, no event line', () => {
+    vi.useFakeTimers();
+    try {
+      const { hud, root } = makeHud();
+      hud.render(hudState({ phase: 'clash' }));
+      hud.setTicker(5, 4321);
+      hud.pushEvent('a part shook loose');
+      hud.popup('4321 J', 200, 300);
+      expect(byClass(root, 'pb-ticker').style.display).toBe('flex');
+      expect(byClass(root, 'pb-events').style.display).toBe('flex');
+      expect(byClass(root, 'pb-pops').children).toHaveLength(1);
+      // the round is lost: the verdict waits for the player, then the repair bench comes back
+      hud.render(hudState({ phase: 'roundEnd', banner: { kind: 'repair', text: 'lost' } }));
+      expect(byClass(root, 'pb-events').style.display).toBe('none');
+      hud.hideTicker(true);
+      hud.render(hudState({ phase: 'repair', integrity: 1 }));
+      const ticker = byClass(root, 'pb-ticker');
+      expect(ticker.style.display).toBe('none');
+      expect(ticker.children.map((c) => c.textContent)).toEqual(['', '', '']);
+      // the floating impact numbers are cleared with it (the fake DOM keeps the nodes, so read the markup)
+      expect(byClass(root, 'pb-pops').innerHTML).toBe('');
+      expect(byClass(root, 'pb-events').style.display).toBe('none');
+      expect(BRAWLER_CSS).toMatch(/\.pb-hud--prep \.pb-ticker \{ display: none !important; \}/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('garage in the hud and the codex', () => {
   const makeHud2 = (extra = {}) => {
     const { el, host } = mount();

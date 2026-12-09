@@ -592,7 +592,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   top.appendChild(topCard);
   const util = makeIn(stack, 'pb-util-row');
   const pred = make('pb-pred');
-  const ticker = make('pb-ticker');
+  // The battle page's one information row under the HP bars: the cumulative readout on the left, the
+  // key events centred in the width that is left. Laid out as one flex row, so a long event line can
+  // never run into the readout (on a phone the two met whenever a part shook loose).
+  const battleRow = make('pb-btop');
+  const ticker = makeIn(battleRow, 'pb-ticker');
   const combo = doc.createElement('span');
   combo.className = 'pb-ticker__combo';
   const joules = doc.createElement('span');
@@ -624,7 +628,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const slotTag = make('pb-slottag-host');
   const slotChips = make('pb-slotchips');
   const vs = make('pb-vs');
-  const events = make('pb-events');
+  const events = makeIn(battleRow, 'pb-events');
   const result = make('pb-result');
   const bar = make('pb-bar');
   const wipe = make('pb-wipe');

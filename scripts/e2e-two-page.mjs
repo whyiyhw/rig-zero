@@ -94,6 +94,122 @@ async function topbarCheck(page, name) {
   });
   check(`${name}: top bar pieces never overlap, every button takes its own tap`, r === null || (r.overlaps.length === 0 && r.missed.length === 0), JSON.stringify(r));
 }
+
+// ---- two pages, one fight (c_imzw53): what the battle page may and may not show ------------------
+/**
+ * Armed before the launch tap, read after the round. Every animation frame of the fight the page
+ * notes what is showing (the read-only bridge says how much room the scene gives the candidate
+ * deck), where the battle camera put the two machines, and whether two pieces of the battle HUD
+ * sit on top of each other. Only `window.__RIG0_TEST__` is read; core is never called.
+ */
+async function armBattleProbe(page) {
+  await page.evaluate(() => {
+    const T = window.__RIG0_TEST__;
+    const q = (s) => document.querySelector(s);
+    const shown = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.right, r.bottom];
+    };
+    const workshop = [['strip', '.pb-strip'], ['slider', '.pb-oc'], ['chips', '.pb-chips'], ['prediction', '.pb-pred'], ['startBar', '.pb-bar'], ['menu', '.pb-menu'], ['slotTag', '.pb-slottag-host']];
+    const P = (window.__rigBattle = { on: true, viewAt: -1, firstHitAt: -1, t0: performance.now(), frames: 0, deckFrames: 0, workshop: {}, noHp: 0, noSound: 0, noLang: 0, s: [], overlaps: {} });
+    const tick = () => {
+      if (!P.on) return;
+      const t = performance.now() - P.t0;
+      if (T.getView() !== 'battle') {
+        if (P.viewAt >= 0) return void (P.on = false);
+        return requestAnimationFrame(tick);
+      }
+      if (P.viewAt < 0) P.viewAt = t;
+      if (T.getStatus().phase !== 'clash') return void (P.on = false);
+      P.frames++;
+      // CSS px the scene keeps for the candidate deck + start bar: anything but 0 means the deck is still laid out
+      if (T.getConsoleHeight() !== 0) P.deckFrames++;
+      for (const [name, sel] of workshop) if (shown(q(sel))) P.workshop[name] = (P.workshop[name] || 0) + 1;
+      if (!shown(q('.pb-vs'))) P.noHp++;
+      if (!shown(q('.pb-util-row [data-act="mute"]'))) P.noSound++;
+      if (!shown(q('.pb-util-row [data-act="langmenu"]'))) P.noLang++;
+      const m = T.getScreenPoints().machines;
+      if (m) P.s.push({ t, p: [m.player.l, m.player.t, m.player.r, m.player.b], g: m.target ? [m.target.l, m.target.t, m.target.r, m.target.b] : null });
+      // first contact = the first sampled frame the two boxes touch; the page waits on this for its screenshot
+      if (m && m.target && P.firstHitAt < 0 && m.target.l <= m.player.r + 1) P.firstHitAt = t;
+      const pieces = [['top', '.pb-hud-stack'], ['hp', '.pb-vs'], ['readout', '.pb-ticker']]
+        .map(([n, sel]) => [n, q(sel)])
+        .concat([...document.querySelectorAll('.pb-event')].map((e) => ['event', e]))
+        .filter(([, el]) => shown(el))
+        .map(([n, el]) => ({ n, b: box(el) }));
+      for (let i = 0; i < pieces.length; i++)
+        for (let j = i + 1; j < pieces.length; j++) {
+          const a = pieces[i];
+          const c = pieces[j];
+          if (a.n === 'event' && c.n === 'event') continue; // the event lines stack, they never sit side by side
+          if (Math.min(a.b[2], c.b[2]) - Math.max(a.b[0], c.b[0]) > 1 && Math.min(a.b[3], c.b[3]) - Math.max(a.b[1], c.b[1]) > 1) {
+            const k = [a.n, c.n].sort().join(' x ');
+            P.overlaps[k] = (P.overlaps[k] || 0) + 1;
+          }
+        }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+/**
+ * The fight just played, read back once its result panel is up. `framing` is skipped on a page that
+ * was turned mid-fight: its samples would mix two viewports.
+ */
+async function battlePageChecks(page, label, tag, viewport, framing = true) {
+  const P = await page.evaluate(() => {
+    const p = window.__rigBattle;
+    if (p) p.on = false;
+    return p || null;
+  });
+  if (!P || P.viewAt < 0 || P.frames < 20) return check(`${label}: ${tag} battle probe recorded the fight`, false, JSON.stringify(P ? { frames: P.frames, viewAt: P.viewAt } : null));
+  const inventory = { frames: P.frames, deckFrames: P.deckFrames, workshop: P.workshop, noHp: P.noHp, noSound: P.noSound, noLang: P.noLang };
+  check(`${label}: ${tag} battle page shows none of the workshop (strip, slider, chips, prediction, start bar, menu) and lays out no deck`, P.deckFrames === 0 && Object.keys(P.workshop).length === 0, JSON.stringify(inventory));
+  check(`${label}: ${tag} battle page keeps both HP bars, sound and language through the whole fight`, P.noHp === 0 && P.noSound === 0 && P.noLang === 0, JSON.stringify(inventory));
+  const hits = Object.entries(P.overlaps);
+  check(`${label}: ${tag} battle HUD pieces never overlap (readout, events, HP bars, top bar)`, hits.length === 0, `${P.frames} frames ${hits.map(([k, v]) => `${k} x${v}`).join(' ')}`);
+  if (!framing) return;
+  const W = viewport.width;
+  const H = viewport.height;
+  const inFrame = (b) => !!b && b[0] >= 0 && b[1] >= 0 && b[2] <= W && b[3] <= H;
+  const ms = (x) => Math.round(x.t - P.viewAt);
+  // first contact = the first frame the two machines' boxes touch; everything before it is the approach
+  const contact = P.s.findIndex((x) => x.g && x.g[0] <= x.p[2] + 1);
+  const pre = P.s.slice(0, contact < 0 ? P.s.length : contact);
+  const firstIn = pre.findIndex((x) => inFrame(x.g) && inFrame(x.p));
+  const held = firstIn >= 0 && pre.slice(firstIn).every((x) => inFrame(x.g) && inFrame(x.p));
+  const heldFor = firstIn >= 0 ? ms(pre[pre.length - 1]) - ms(pre[firstIn]) : -1;
+  check(
+    `${label}: ${tag} the target is in frame before the first hit and both machines stay in frame until it`,
+    held && heldFor >= 400,
+    JSON.stringify({ frames: pre.length, inFrameAfterMs: firstIn >= 0 ? ms(pre[firstIn]) : null, heldForMs: heldFor, contactAfterMs: contact >= 0 ? ms(P.s[contact]) : null }),
+  );
+  const w = (b) => b[2] - b[0];
+  const closer = firstIn >= 0 && pre.length > firstIn + 2 ? w(pre[pre.length - 1].p) / Math.max(1, w(pre[firstIn].p)) : 0;
+  check(`${label}: ${tag} the camera closes in as the machines approach`, closer >= 1.25, `machine ${closer.toFixed(2)}x wider`);
+}
+/** Back at the workshop after a fight: the readout, the floating numbers, the event lines and the HP bars are gone. */
+async function workshopLeftovers(page, label, what) {
+  const r = await page.evaluate(() => {
+    const vis = (q) => [...document.querySelectorAll(q)].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length;
+    const t = document.querySelector('.pb-ticker');
+    return {
+      view: window.__RIG0_TEST__.getView(),
+      readout: t ? `${getComputedStyle(t).display}|${document.querySelector('.pb-ticker__combo')?.textContent ?? ''}${document.querySelector('.pb-ticker__joules')?.textContent ?? ''}` : 'none',
+      pops: vis('.pb-pop'),
+      events: vis('.pb-event'),
+      hpBars: vis('.pb-vs'),
+      deckPx: window.__RIG0_TEST__.getConsoleHeight(),
+      strip: vis('.pb-strip'),
+    };
+  });
+  check(
+    `${label}: ${what}: nothing of the fight is left (no combo readout, no impact number, no event line, no HP bars) and the workshop is back`,
+    r.view === 'prep' && r.readout === 'none|' && r.pops === 0 && r.events === 0 && r.hpBars === 0 && r.deckPx > 0 && r.strip === 1,
+    JSON.stringify(r),
+  );
+}
 async function run(label, viewport, touch) {
   if (ONLY.length && !ONLY.includes(label)) return;
   const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -502,19 +618,25 @@ async function run(label, viewport, touch) {
   }
 
   // ---- to the battle page: a short fade, no rotation ----
+  await armBattleProbe(page);
   await page.locator('.pb-bar__go').click({ noWaitAfter: true }).catch(async () => tapDom('.pb-bar__go'));
   await sleep(90);
   await shot('02a-transition');
   check(`${label}: tapping start switches to battle page`, await waitFor(async () => (await view()) === 'battle', 5000));
   check(`${label}: battle page is upright (no rotation)`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
-  await sleep(1400);
   await topbarChecks('battle');
+  // launch state: the workshop has folded away, the fight is still an approach
+  await shot('02-launch');
+  // the first hit: wait for the probe's contact frame, then capture the page at that moment
+  check(`${label}: first hit inside the frame`, await waitFor(() => page.evaluate(() => (window.__rigBattle?.firstHitAt ?? -1) >= 0), 6000));
+  await shot('02b-first-hit');
   await tapDom('.pb-util-row [data-act="mute"]');
   check(`${label}: battle: the same sound icon mutes`, await mutedNow());
   await tapDom('.pb-util-row [data-act="mute"]');
   check(`${label}: battle: and turns sound back on`, !(await mutedNow()));
   await shot('02-battle-r1');
   check(`${label}: battle ends -> result panel`, await waitFor(async () => (await st()).phase === 'roundEnd'));
+  await battlePageChecks(page, label, 'R1', viewport);
   await sleep(1300);
   await shot('03-result-r1');
   await settleChecks('R1');
@@ -525,6 +647,7 @@ async function run(label, viewport, touch) {
   await tapDom('[data-act="returnPrep"]');
   check(`${label}: back to prep`, await waitFor(async () => (await view()) === 'prep' && (await st()).round === 2, 5000));
   check(`${label}: last round's combo layer is cleared`, (await page.locator('.pb-ticker__combo').textContent()) === '' && (await page.locator('.pb-ticker__joules').textContent()) === '');
+  await workshopLeftovers(page, label, 'R2 prep after a cleared round');
   await sleep(900);
 
   // ---- Round 2 ----
@@ -612,6 +735,7 @@ async function run(label, viewport, touch) {
   s = await st();
   check(`${label}: second tap installs exactly at the shown target`, s.build.loadout[target] === part && Object.keys(s.build.loadout).length === 2, `${target} ${JSON.stringify(s.build.loadout)}`);
   await sleep(300);
+  await armBattleProbe(page);
   await tapDom('.pb-bar__go');
   await waitFor(async () => (await view()) === 'battle', 5000);
   await sleep(1200);
@@ -620,9 +744,11 @@ async function run(label, viewport, touch) {
   await sleep(1300);
   await shot('08-result-r2');
   await settleChecks('R2');
+  await battlePageChecks(page, label, 'R2', viewport);
   check(`${label}: result shows no stale combo / joule counter`, await page.evaluate(() => { const t = document.querySelector('.pb-ticker'); return !t || getComputedStyle(t).display === 'none'; }));
   await tapDom('[data-act="returnPrep"]');
   await waitFor(async () => (await view()) === 'prep');
+  await workshopLeftovers(page, label, 'R3 prep');
   await sleep(200);
   await shot('16-prep-r3');
   await tapDom('[data-act="menu"]');
@@ -668,11 +794,14 @@ async function runSideways() {
   await tap(p.parts[s.conveyor[0].uid].x, p.parts[s.conveyor[0].uid].y);
   await tapSel('.pb-strip__go');
   await sleep(1800);
+  await armBattleProbe(page);
   await tapSel('.pb-bar__go');
   await page.setViewportSize({ width: 844, height: 390 });
   check(`${label}: battle carries on after turning the phone sideways`, await waitForFn(async () => (await view()) === 'battle', 5000));
   check(`${label}: still nothing rotated`, await page.evaluate(() => [...document.querySelectorAll('body *')].every((el) => !/rotate/.test(el.style.transform || ''))));
   check(`${label}: battle ends -> result panel`, await waitForFn(async () => (await st()).phase === 'roundEnd', 20000));
+  // the viewport was turned mid-fight, so its framing samples mix two sizes: read the HUD inventory only
+  await battlePageChecks(page, label, 'turned sideways', { width: 844, height: 390 }, false);
   await sleep(1300);
   await topbarCheck(page, `${label} 03-result-r1`);
   await page.screenshot({ path: `${OUT}/${label}-03-result-r1.png` });
@@ -711,11 +840,11 @@ function boardName(clientId) {
 }
 const TEST_CLIENT_ID = '00000000-0000-4000-8000-000000000000';
 
-async function runLoop(label, viewport, viaShareSheet) {
+async function runLoop(label, viewport, viaShareSheet, dsf = 2) {
   const tag = `${label}-pg`;
   if (ONLY.length && !ONLY.includes(tag)) return;
   const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: dsf });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
   // A phone with a share sheet (records what it was handed) or one without (clipboard fallback).
   await ctx.addInitScript((sheet) => {
@@ -750,6 +879,7 @@ async function runLoop(label, viewport, viaShareSheet) {
   /** Plays the current run to its certificate: first card of every belt, never the knob or the bounty. */
   async function playToCertificate(beltParts) {
     const t0 = Date.now();
+    let repairSeen = false;
     while (Date.now() - t0 < 240000) {
       const s = await st();
       if (s.certificate) return true;
@@ -763,6 +893,12 @@ async function runLoop(label, viewport, viaShareSheet) {
         continue;
       }
       if (s.phase === 'repair') {
+        // the first lost round: the fight's readout and event lines must not have followed us here
+        if (!repairSeen) {
+          repairSeen = true;
+          await workshopLeftovers(page, tag, 'repair bench after a lost round');
+          await shot('pg-01b-repair-bench');
+        }
         await tapSel('.pb-bar__go');
         continue;
       }
@@ -963,9 +1099,13 @@ async function waitForFn(fn, ms) {
 
 try {
   await run('desktop', { width: 1280, height: 800 }, false);
+  await run('d1440', { width: 1440, height: 900 }, false);
   await run('m390', { width: 390, height: 844 }, true);
   await run('m360', { width: 360, height: 740 }, true);
   await runSideways();
+  // 1440x900 belt loop: the repair bench after a lost round has no screenshot path in the free run
+  // (seed 7 clears round 1), so the five-state set is completed here.
+  await runLoop('d1440', { width: 1440, height: 900 }, false, 1);
   await runLoop('m390', { width: 390, height: 844 }, true);
   await runLoop('m360', { width: 360, height: 740 }, false);
 } catch (e) {

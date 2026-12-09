@@ -58,7 +58,12 @@ export const BRAWLER_CSS = `
 .pb-btn--icon { padding: 0; width: 44px; }
 .pb-bounty__tag { background: #ff5a1f; color: #141416; border-radius: 4px; padding: 0 5px; }
 .pb-bounty__weak { border: 1px solid #ededeb; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
-.pb-ticker { position: absolute; top: 96px; left: 10px; display: none; flex-direction: row; align-items: center; gap: 6px; padding: 3px 8px; background: rgba(20, 21, 24, 0.9); border: 2px solid #141416; border-radius: 8px; box-shadow: 2px 2px 0 #141416; white-space: nowrap; }
+/* ---- battle page information row (under the HP bars) ----
+   The cumulative readout sits on the left and the key events are centred in the width that is left.
+   One flex row, so a long event line can never run into the readout (on a 360-390 px phone the two
+   met whenever a part shook loose); a line wider than its share wraps instead. */
+.pb-btop { position: fixed; top: 96px; left: 10px; right: 10px; display: flex; flex-direction: row; align-items: flex-start; gap: 8px; pointer-events: none; z-index: 12; }
+.pb-ticker { position: relative; flex: none; display: none; flex-direction: row; align-items: center; gap: 6px; padding: 3px 8px; background: rgba(20, 21, 24, 0.9); border: 2px solid #141416; border-radius: 8px; box-shadow: 2px 2px 0 #141416; white-space: nowrap; }
 .pb-ticker__label { order: -1; font-size: 10px; font-weight: 900; letter-spacing: 0.06em; color: #9ea3ad; }
 .pb-ticker__combo { font-size: clamp(16px, 3.2cqw, 22px); font-weight: 900; line-height: 1; color: #ff5a1f; }
 .pb-ticker__joules { font-size: clamp(14px, 2.8cqw, 19px); font-weight: 900; color: #22e568; }
@@ -161,7 +166,9 @@ export const BRAWLER_CSS = `
 .pb-upright__icon { width: 34px; height: 56px; border: 4px solid #ffd000; border-radius: 8px; }
 @media (pointer: coarse) { [data-frame="landscape-short"] .pb-hud--prep .pb-upright { display: flex; } }
 [data-frame="landscape-short"] .pb-hud--battle .pb-result { left: auto; top: 48px; right: 0; bottom: 0; width: min(300px, 38%); justify-content: center; border-top: 0; border-left: 3px solid #141416; overflow-y: auto; }
-[data-frame="landscape-short"] .pb-hud--battle .pb-events { top: auto; bottom: 12px; }
+/* phone on its side: the short height has no room for a second row under the HP bars, so the events
+   drop to the bottom centre and the readout keeps the top left */
+[data-frame="landscape-short"] .pb-hud--battle .pb-events { position: fixed; top: auto; bottom: 12px; left: 50%; right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100cqw - 24px); }
 [data-frame="landscape-short"] .pb-hud--battle .pb-vs { top: 52px; }
 [data-frame="landscape-short"] .pb-hud--battle .pb-vs__side { flex-basis: 200px; }
 .pb-hud--prep .pb-ticker { display: none !important; }
@@ -197,8 +204,8 @@ export const BRAWLER_CSS = `
 .pb-vs__trail { position: absolute; inset: 0 auto 0 0; background: #ffd000; transition: width 0.42s ease-out; }
 .pb-vs__bar i { position: relative; z-index: 1; display: block; height: 100%; background: #22e568; transition: width 0.12s linear; }
 .pb-vs__bar--foe i { background: #ff4040; }
-.pb-events { position: fixed; top: 96px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; z-index: 12; }
-.pb-event { background: #1e1f22; color: #ffd000; border: 2px solid #141416; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 800; width: max-content; max-width: 90cqw; }
+.pb-events { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.pb-event { background: #1e1f22; color: #ffd000; border: 2px solid #141416; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 800; text-align: center; width: max-content; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .pb-event--first { background: rgba(30, 31, 34, 0.82); color: #ededeb; }
 .pb-hud--prep .pb-vs, .pb-hud--prep .pb-events, .pb-hud--prep .pb-result { display: none !important; }
 .pb-hud--battle .pb-slottag-host { display: none !important; }

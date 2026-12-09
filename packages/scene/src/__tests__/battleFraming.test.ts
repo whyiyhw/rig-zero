@@ -20,11 +20,13 @@ function halfWidth(width: number, height: number, z: number): number {
 }
 
 describe('battle page framing', () => {
-  for (const [w, h] of [
+  const viewports = [
     [390, 844],
     [360, 740],
     [1280, 800],
-  ] as const) {
+    [1440, 900],
+  ] as const;
+  for (const [w, h] of viewports) {
     it(`${w}x${h}: both machines are inside the frame before the first hit`, () => {
       const spread = SPAWN_X * 2; // start of the clash: spawn points either side
       const f = computeFraming(w, h, 'clash', 0, spread, 0);
@@ -37,6 +39,13 @@ describe('battle page framing', () => {
       expect(halfWidth(w, h, near.z)).toBeGreaterThanOrEqual(1.5 / 2 + CAR_HALF);
     });
   }
+  it('every viewport: the frame at contact is less than half the launch frame (the camera follows the pair in)', () => {
+    for (const [w, h] of viewports) {
+      const launch = computeFraming(w, h, 'clash', 0, SPAWN_X * 2, 0);
+      const contact = computeFraming(w, h, 'clash', 0, 1.5, 1);
+      expect(contact.z / launch.z).toBeLessThan(0.5);
+    }
+  });
   it('portrait zooms in far more than before (span <= 4 m on contact)', () => {
     const f = computeFraming(390, 844, 'clash', 0, 1.5, 1);
     expect(halfWidth(390, 844, f.z) * 2).toBeLessThanOrEqual(4);
@@ -140,6 +149,7 @@ describe('battle page: both machines whole in frame (>= 4% spare each side)', ()
     { name: 'portrait 390x844', w: 390, h: 844, insets: { top: 120, right: 0, bottom: 0, left: 0 } },
     { name: 'portrait 360x740', w: 360, h: 740, insets: { top: 120, right: 0, bottom: 0, left: 0 } },
     { name: 'desktop 1280x800', w: 1280, h: 800, insets: { top: 100, right: 0, bottom: 0, left: 0 } },
+    { name: 'desktop 1440x900', w: 1440, h: 900, insets: { top: 100, right: 0, bottom: 0, left: 0 } },
   ];
   for (const c of cases) {
     for (const [label, px, ex, tighten] of [
