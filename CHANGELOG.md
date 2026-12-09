@@ -1,6 +1,6 @@
 # 更新日志（CHANGELOG）
 
-## 已上线 v0.4.2 · 2026-12-09（部署提交 待回填）
+## 已上线 v0.4.2 · 2026-12-09（部署提交 980d34c）
 - c_hlxrcx：首局玩法说明与情境提示。首局弹 3 屏说明（核心循环 / 输了不是结束、完整性进维修 / 看对手再调整），跳过一次即不再弹（`rig0.onboarding.v1`）；☰ 菜单常驻「玩法说明」；超频解锁轮、首次维修、首个悬赏轮各一次性提示（权衡式措辞），规则数字走 `{rounds}`/`{cells}` 占位符；引导层级 45，低于所有 sheet（约定写入 `docs/onboarding.md`）。
 - c_hw34rj：游戏内版本记录。菜单底部安静显示版本号，「版本记录」sheet 双语列出最近几版的玩家可感变化；`packages/core/src/version.ts` 为唯一版本源，单测把它钉到本文件最新版本标题。
 - 车库收藏墙与勋章提示换上 10 枚工业质检勋章贴纸（`public/badges/*.webp`）；`index.html` 加 OpenGraph / Twitter 卡片与 `public/og-cover.jpg` 封面。
