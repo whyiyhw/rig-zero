@@ -129,8 +129,9 @@ export function renderCodexHtml(locale: Locale, manifest: ManifestV2 = DEFAULT_M
     `<div class="pb-modal__card" role="dialog" aria-modal="true" aria-label="${esc(t.title)}">` +
     `<div class="pb-modal__head"><div><div class="pb-modal__title">${esc(t.title)}</div><div class="pb-modal__sub">${esc(t.subtitle)}</div></div>` +
     `<button class="pb-btn" type="button" data-act="close">${esc(t.close)}</button></div>` +
-    `<div class="pb-note">${esc(t.originNote)}</div>` +
     renderCodexBody(locale, manifest, progress, unlocked) +
+    // provenance of the 3D models: a footnote for the curious, not the first thing a player reads
+    `<div class="pb-note">${esc(t.originNote)}</div>` +
     `</div>`
   );
 }

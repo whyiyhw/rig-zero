@@ -151,6 +151,7 @@ export const BRAWLER_CSS = `
 .pb-result { position: fixed; left: 0; right: 0; bottom: 0; display: none; flex-direction: column; gap: 10px; padding: 12px; background: rgba(30, 31, 34, 0.95); border-top: 3px solid #141416; pointer-events: auto; z-index: 25; }
 .pb-result__text { font-size: 17px; font-weight: 900; text-align: center; color: #22e568; overflow-wrap: anywhere; }
 .pb-result__why { font-size: 13px; font-weight: 800; text-align: center; color: #ededeb; overflow-wrap: anywhere; }
+.pb-result__lesson { font-size: 13px; font-weight: 800; text-align: center; color: #ffd23f; line-height: 1.45; max-width: 560px; margin: 0 auto; overflow-wrap: anywhere; }
 .pb-result--scrap .pb-result__text { color: #ff4040; }
 .pb-result--repair .pb-result__text { color: #ffd000; }
 .pb-result .pb-bar__go { flex: none; min-height: 60px; }
@@ -381,4 +382,11 @@ export const BRAWLER_CSS = `
 .pb-rel__list { list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 700; line-height: 1.5; color: #1e1f22; }
 .pb-rel__list li { position: relative; padding-left: 13px; overflow-wrap: anywhere; }
 .pb-rel__list li::before { content: ''; position: absolute; left: 1px; top: 0.5em; width: 6px; height: 6px; background: #ff5a1f; }
+.pb-guide { display: flex; flex-direction: column; gap: 5px; border: 2px solid #141416; border-radius: 8px; background: #fff; padding: 8px 10px; }
+.pb-guide__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; font-weight: 700; line-height: 1.5; color: #1e1f22; }
+.pb-guide__list li { position: relative; padding-left: 13px; overflow-wrap: anywhere; }
+.pb-guide__list li::before { content: ''; position: absolute; left: 1px; top: 0.5em; width: 6px; height: 6px; background: #ff5a1f; }
+.pb-foe-how { display: flex; flex-direction: column; gap: 3px; border: 2px solid #141416; border-radius: 8px; background: #fff6c8; padding: 8px 10px; font-size: 13px; font-weight: 800; line-height: 1.45; overflow-wrap: anywhere; }
+.pb-foe-how__beat { color: #0b6b3a; }
+.pb-foe-how__weak { font-size: 12px; color: #3a3d43; }
 `;

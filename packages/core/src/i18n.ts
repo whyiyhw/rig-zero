@@ -213,6 +213,53 @@ export interface ClashMessages {
     /** Dismiss a tip. */
     readonly dismiss: string;
   };
+  /**
+   * Learning by playing: the one line after the first wall, and the opponent sheet's "how it wins /
+   * how to beat it" headline (built from `threat` and `brief`, so the codex and the diagnosis agree).
+   */
+  readonly learn: {
+    /** Result panel after round 1's wall: why it worked, and what round 2 will ask of you. */
+    readonly firstClear: string;
+    /** Opponent sheet, line 1: `{name}` = the trick class, `{what}` = the one-line threat. */
+    readonly foeTrick: string;
+    /** Opponent sheet, line 1 for a build with no trick: `{what}` = the plain line. */
+    readonly foePlain: string;
+    /** Opponent sheet, line 2: `{counter}` = what that trick fears. */
+    readonly foeBeat: string;
+    /** Opponent sheet, line 2 for a plain build. */
+    readonly foePlainBeat: string;
+    /** Opponent sheet, line 3: `{list}` = the weakness badges, spelled out. */
+    readonly foeWeak: string;
+  };
+  /** The field notes: a sheet in the menu that says how a round is won, not which button to press. */
+  readonly strategy: {
+    readonly menu: string;
+    readonly title: string;
+    readonly subtitle: string;
+    readonly close: string;
+    readonly winTitle: string;
+    readonly winLines: readonly string[];
+    readonly trickTitle: string;
+    /** One row per trick class: `{name}` — `{what}`; then what it fears: `{counter}`. */
+    readonly trickRow: string;
+    readonly cycleTitle: string;
+    /** `{a}` loses to `{b}` (names of synergies, from the counter table, each wrapped by `cycleName`). */
+    readonly cycleRow: string;
+    /** How one synergy name is set off in a counter row (`{n}`). */
+    readonly cycleName: string;
+    readonly cycleNote: string;
+    readonly knobTitle: string;
+    /** `{blue}` / `{yellow}` / `{red}` are filled from the knob constants. */
+    readonly knobLines: readonly string[];
+    readonly bountyTitle: string;
+    /** `{from}`-`{to}` = the bounty rounds, `{reward}` = the reward line. */
+    readonly bountyLines: readonly string[];
+    readonly loseTitle: string;
+    /** `{cells}` = the integrity cells. */
+    readonly loseLines: readonly string[];
+    /** Joins a list of names ("、" / ", "). */
+    readonly listSep: string;
+  };
   /** The first-run explainer: 3 screens, the menu entry that reopens it, and its own controls. */
   readonly onboarding: {
     /** Menu entry: the tour stays one tap away for anyone who missed it. */
@@ -586,7 +633,7 @@ const ZH_MESSAGES: ClashMessages = {
     guide: {
       card: '① 点亮着的火箭，先看它的属性',
       slot: '② 装到发亮的尾槽（也可以直接拖过去）',
-      lever: '③ 拉红杆，或按「开始对战」',
+      lever: '③ 按下方「开始对战」发车',
     },
     brief: {
       threat: {
@@ -618,19 +665,65 @@ const ZH_MESSAGES: ClashMessages = {
       },
     },
     hint: {
-      build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 拉红杆发车',
+      build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 按「开始对战」发车',
       repair: '返修台 · 可重洗传送带换掉 1 个旧件，或拖动已装零件换槽（目标有件则互换）、改超频档位 · 不会白送净零件 · 调好立刻复仇重战',
       refit: '底盘改装三选一 · 常规班次稳，越级悬赏险但奖励紫金零件与扩展槽',
       bounty: '常规班次还是越级悬赏 · 点开悬赏看敌方图标与弱点',
-      finalRound: '终局 · 调好配装与超频，拉杆',
+      finalRound: '终局 · 调好配装与超频，开始对战',
       spaceLocked: '弹窗打开时无法用空格发车',
     },
     tips: {
-      overclock: '可以试试拧超频：档位越高撞击越狠，但拧进超临界区，发车时零件可能被震脱',
+      overclock: '超频拧得越高撞得越狠；但从黄区起，发车时零件可能被震脱，拧进红色超临界区更容易掉',
       repairFull: '完整性还剩 {left} / {cells} 格：把零件装回去就能重战，修好继续往下打；格子掉光才会报废',
-      repairShort: '维修台：重洗传送带或换槽后，拉杆即可重战',
+      repairShort: '维修台：重洗传送带或换槽后，点「复仇重战」',
       bounty: '可以试试越级悬赏：对手更重，但赢了会掉紫金零件和一个扩展槽',
       dismiss: '知道了',
+    },
+    learn: {
+      firstClear: '撞穿了！从下一轮起是真对手：先点顶栏 ⚔ 看它怎么赢你，再挑克制它的零件',
+      foeTrick: '它的套路：{name}——{what}',
+      foePlain: '它的套路：{what}',
+      foeBeat: '怎么破：{counter}',
+      foePlainBeat: '怎么破：推力和耐久堆得比它高就行',
+      foeWeak: '它的弱点：{list}',
+    },
+    strategy: {
+      menu: '攻略',
+      title: '攻略',
+      subtitle: 'FIELD NOTES',
+      close: '关闭',
+      winTitle: '怎么赢一局',
+      winLines: [
+        '把对手顶出轨道，或打穿它的底盘，就赢；时限到了比双方剩下的耐久，打平算你赢',
+        '重量：越重越难被顶出轨道，但冲得慢',
+        '推力：冲得越猛撞得越狠，也能抢在时限前收工',
+        '耐久：越厚越扛打，能硬吃对手那一下',
+      ],
+      trickTitle: '四种套路，怎么破',
+      trickRow: '{name}：{what}。怕{counter}',
+      cycleTitle: '羁绊克制',
+      cycleRow: '{a} 怕 {b}',
+      cycleName: '「{n}」',
+      cycleNote: '同一羁绊装 2 件起效；对手预览和悬赏卡上的图标就是它押的羁绊',
+      knobTitle: '超频怎么拧',
+      knobLines: [
+        '蓝区（×{blue} 以内）：放心拧，撞得更狠，没有风险',
+        '黄区（×{yellow} 起）：更狠，但发车时零件可能被震脱',
+        '红区（×{red} 起）：震脱更频繁，还能破甲——要拼命时才用',
+      ],
+      bountyTitle: '悬赏接不接',
+      bountyLines: [
+        '第 {from}–{to} 轮可以选越级悬赏：对手比本轮该有的更重',
+        '{reward}',
+        '完整性只剩 1 格时，稳一点打常规班次',
+      ],
+      loseTitle: '输了怎么办',
+      loseLines: [
+        '完整性 {cells} 格：输一次掉 1 格，进返修台；格子掉光才报废',
+        '返修台会写这次输在哪、往哪调：重洗传送带换件、拖动零件换槽、改超频',
+        '调好点「复仇重战」，同一个对手再打一次',
+      ],
+      listSep: '、',
     },
     onboarding: {
       menu: '玩法说明',
@@ -643,8 +736,8 @@ const ZH_MESSAGES: ClashMessages = {
       done: '开始装机',
       screens: [
         {
-          title: '三选一 · 装上车 · 拉杆对撞',
-          lines: ['① 传送带三选一，拖进槽位装上车', '② 装好后拉红杆，两车在单轨上迎面撞', '③ 重量、推力、耐久决定谁被撞出轨道'],
+          title: '三选一 · 装上车 · 开战对撞',
+          lines: ['① 传送带三选一，拖进槽位装上车', '② 装好后按「开始对战」，两车在单轨上迎面撞', '③ 重量、推力、耐久决定谁被撞出轨道'],
         },
         {
           title: '输了不是结束',
@@ -1084,7 +1177,7 @@ const ZH_MESSAGES: ClashMessages = {
         out_of_bounds: '被撞出轨道',
         core_destroyed: '底盘击毁',
         mutual_destruction: '同归于尽，按剩余完整性裁决',
-        timeout: '超时判定',
+        timeout: '时限到，没撞出结果',
       },
     },
     ghost: {
@@ -1329,7 +1422,7 @@ const EN_MESSAGES: ClashMessages = {
     guide: {
       card: '1. Tap the glowing rocket to read its stats',
       slot: '2. Fit it into the glowing tail slot (or just drag it over)',
-      lever: '3. Pull the red lever, or press Start battle',
+      lever: '3. Press Start battle below',
     },
     brief: {
       threat: {
@@ -1361,19 +1454,65 @@ const EN_MESSAGES: ClashMessages = {
       },
     },
     hint: {
-      build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',
+      build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - press Start battle',
       repair: 'Repair bench - reshuffle the belt to swap out one old part, or drag an installed part to another slot (it swaps if occupied) and change the detent for free - no free extra parts - fix it and rematch right away',
       refit: 'Pick 1 of 3 chassis - the regular shift is safe, the bounty pays purple-gold parts and an extension slot',
       bounty: 'Regular shift or the bounty - open the card for the enemy icons and weakness',
-      finalRound: 'Final round - tune the build and the knob, then pull',
+      finalRound: 'Final round - tune the build and the knob, then start the battle',
       spaceLocked: 'Launch key is locked while a panel is open',
     },
     tips: {
-      overclock: 'Try turning the knob up: a higher detent hits harder, but a launch out of the supercritical zone can shake a part loose',
+      overclock: 'The higher the knob, the harder you hit - but from the yellow zone a launch can shake a part loose, and more often in the red supercritical zone',
       repairFull: 'Integrity left: {left} of {cells}. Put parts back and rematch - clearing the round moves you on; only when every cell is gone is the run scrapped',
-      repairShort: 'Repair bench: reshuffle the belt or swap a part, then pull the lever to rematch',
+      repairShort: 'Repair bench: reshuffle the belt or swap a part, then hit Rematch',
       bounty: 'Try the bounty: a heavier opponent, but a win drops purple-gold parts and an extension slot',
       dismiss: 'Got it',
+    },
+    learn: {
+      firstClear: 'Smashed through! Real opponents from the next round: tap ⚔ in the top bar to see how it beats you, then pick the part that answers it',
+      foeTrick: 'Its trick: {name} - {what}',
+      foePlain: 'Its trick: {what}',
+      foeBeat: 'How to beat it: {counter}',
+      foePlainBeat: 'How to beat it: just out-thrust and out-last it',
+      foeWeak: 'Weak to: {list}',
+    },
+    strategy: {
+      menu: 'Field notes',
+      title: 'Field notes',
+      subtitle: 'HOW TO WIN',
+      close: 'Close',
+      winTitle: 'How a round is won',
+      winLines: [
+        'Shove the foe off the rail or break its hull and you win; when the clock runs out, more durability left wins - and a tie goes to you',
+        'Weight: the heavier you are, the harder you are to shove off - but you charge slower',
+        'Thrust: the harder you charge, the harder you hit, and you finish before the clock does',
+        'Durability: the thicker you are, the more hits you can take head-on',
+      ],
+      trickTitle: 'Four tricks and their answers',
+      trickRow: '{name}: {what}. It fears {counter}',
+      cycleTitle: 'Synergy counters',
+      cycleRow: '{a} loses to {b}',
+      cycleName: '{n}',
+      cycleNote: 'A synergy wakes up at 2 matching parts; the icon on the opponent sheet and the bounty card is the synergy it leans on',
+      knobTitle: 'Turning the knob',
+      knobLines: [
+        'Blue zone (up to ×{blue}): turn freely - harder hits, no risk',
+        'Yellow zone (from ×{yellow}): harder still, but a launch can shake a part loose',
+        'Red zone (from ×{red}): parts shake loose more often, and hits pierce armour - only when you must go all out',
+      ],
+      bountyTitle: 'Take the bounty?',
+      bountyLines: [
+        'Rounds {from}-{to} offer a bounty: a heavier foe than the round calls for',
+        '{reward}',
+        'With 1 integrity cell left, the regular shift is the safer call',
+      ],
+      loseTitle: 'When you lose',
+      loseLines: [
+        '{cells} integrity cells: each loss costs one and sends you to the repair bench; only an empty bar scraps the machine',
+        'The bench says what went wrong and which way to adjust: reshuffle the belt, drag parts between slots, change the overclock',
+        'Then hit Rematch to face the same foe again',
+      ],
+      listSep: '/',
     },
     onboarding: {
       menu: 'How to play',
@@ -1386,8 +1525,8 @@ const EN_MESSAGES: ClashMessages = {
       done: 'Start building',
       screens: [
         {
-          title: 'Pick one, fit it, pull the lever',
-          lines: ['① Pick 1 of the 3 parts on the belt and fit it to a socket', '② Done fitting? Pull the red lever: the two machines meet head-on', '③ Weight, thrust and durability decide who leaves the rail'],
+          title: 'Pick one, fit it, fight',
+          lines: ['① Pick 1 of the 3 parts on the belt and fit it to a socket', '② Done fitting? Press Start battle: the two machines meet head-on', '③ Weight, thrust and durability decide who leaves the rail'],
         },
         {
           title: 'Losing is not the end',
@@ -1827,7 +1966,7 @@ const EN_MESSAGES: ClashMessages = {
         out_of_bounds: 'Shoved off the rail',
         core_destroyed: 'Chassis destroyed',
         mutual_destruction: 'Mutual destruction, judged on integrity',
-        timeout: 'Time limit',
+        timeout: 'Clock ran out, no knockout',
       },
     },
     ghost: {

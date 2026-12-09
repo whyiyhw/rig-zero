@@ -8,7 +8,7 @@ import { formatMessage, LOCALE_REGISTRY, MESSAGES, type Locale } from '@core/i18
 import { INTEGRITY_CELLS } from '@core/draft';
 import { ROUND_COUNT } from '@core/parts';
 import type { HudState } from '@core/contracts';
-import { createBrawlerHud, renderActions, renderTip, type HudViewExtras } from '../brawlerHud';
+import { createBrawlerHud, KNOB_TIP_LATE_ROUND, renderActions, renderTip, type HudViewExtras } from '../brawlerHud';
 import { esc } from '../uiKit';
 import { createOnboardingModal, renderOnboardingHtml, TOUR_SCREENS } from '../onboardingModal';
 import {
@@ -260,7 +260,8 @@ describe('the one-shot tips', () => {
     for (const code of codes) {
       const T = MESSAGES[code].tips;
       const weigh = code === 'zh' ? /可以试试/ : /\btry\b/i;
-      expect(T.overclock).toMatch(weigh);
+      // the knob tip shows on the first turn of the knob: it names the gain and the cost ("but")
+      expect(T.overclock).toMatch(code === 'zh' ? /越狠.*但/ : /harder.*\bbut\b/);
       expect(T.bounty).toMatch(weigh);
       expect(T.overclock).toMatch(code === 'zh' ? /超临界/ : /supercritical/);
       expect(T.overclock).toMatch(code === 'zh' ? /装|零件/ : /part/i);
@@ -314,23 +315,23 @@ function makeHud(seen: SeenStore) {
 }
 
 describe('the HUD carries the tour and the tips', () => {
-  it('opens the tour by itself on the first prep page and never puts a lawn over the taps', () => {
+  it('never opens the tour by itself: the first run teaches by playing, the tour is a menu entry', () => {
     const seen = testStore();
     const { hud, root } = makeHud(seen);
-    expect(hud.onboarding.isOpen()).toBe(false);
     hud.render(hudState({ phase: 'build', round: 1 }));
+    expect(hud.onboarding.isOpen()).toBe(false);
+    // opened from the menu it is a panel over the page, not a modal to the game
+    click(hud.element as unknown as FakeEl, 'menu');
+    click(hud.element as unknown as FakeEl, 'tour');
     expect(hud.onboarding.isOpen()).toBe(true);
-    // it is a panel over the page, not a modal to the game: the launch key keeps working
     expect(hud.isModalOpen()).toBe(false);
     expect((hud.onboarding.element as unknown as FakeEl).className).toContain('pb-tour--open');
     // the tip strip stays out of its way while it is up
     expect(byClass(root, 'pb-tip').style.display).toBe('none');
-    // closing it (skip) records it, and the next render does not reopen it
     click(hud.onboarding.element as unknown as FakeEl, 'tourSkip');
     expect(hud.onboarding.isOpen()).toBe(false);
     hud.render(hudState({ phase: 'build', round: 1 }));
     expect(hud.onboarding.isOpen()).toBe(false);
-    expect(seen.get().tour).toBe(true);
   });
   it('stays away on the battle page, and on a machine that has already read it', () => {
     const { hud } = makeHud(testStore({ tour: true, tips: [] }));
@@ -348,6 +349,8 @@ describe('the HUD carries the tour and the tips', () => {
     const seen = testStore();
     const { hud } = makeHud(seen);
     hud.render(hudState());
+    click(hud.element as unknown as FakeEl, 'menu');
+    click(hud.element as unknown as FakeEl, 'tour');
     expect(hud.onboarding.isOpen()).toBe(true);
     hud.render(hudState({ phase: 'clash' }));
     expect(hud.onboarding.isOpen()).toBe(false);
@@ -369,21 +372,48 @@ describe('the HUD carries the tour and the tips', () => {
     click(hud.onboarding.element as unknown as FakeEl, 'tourNext');
     expect(hud.onboarding.step()).toBe(2);
   });
-  it('the knob tip shows the round it unlocks, and once only', () => {
+  it('the knob tip waits for the first turn of the knob (round 2 belongs to the briefing), and shows once only', () => {
     const seen = testStore({ tour: true });
     const { hud, root } = makeHud(seen);
     hud.render(hudState({ round: 1, knobVisible: false }));
     expect(byClass(root, 'pb-tip').style.display).toBe('none');
-    hud.render(hudState({ round: 2, knobVisible: true }));
+    // round 2, knob untouched: nothing stacks on top of the briefing on the foe
+    hud.render(hudState({ round: 2, knobVisible: true, overclock: 1 }));
+    expect(byClass(root, 'pb-tip').style.display).toBe('none');
+    // the first turn of the knob is the moment it is explained
+    hud.render(hudState({ round: 2, knobVisible: true, overclock: 1.15 }));
     expect(byClass(root, 'pb-tip').style.display).toBe('flex');
     expect(html(root)).toContain(MESSAGES.zh.tips.overclock);
     click(root, 'tipDismiss', 'overclock');
     expect(byClass(root, 'pb-tip').style.display).toBe('none');
     expect(seen.get().tips).toContain('overclock');
     // round 3 keeps it away - its own first-time note is the bounty trade, not the knob again
-    hud.render(hudState({ round: 3, knobVisible: true }));
+    hud.render(hudState({ round: 3, knobVisible: true, overclock: 1.15 }));
     expect(html(root)).toContain(MESSAGES.zh.tips.bounty);
     expect(html(root)).not.toContain(MESSAGES.zh.tips.overclock);
+  });
+  it('a knob left alone is still explained once, from round 4', () => {
+    const { hud, root } = makeHud(testStore({ tour: true, tips: ['bounty'] }));
+    hud.render(hudState({ round: 3, knobVisible: true, overclock: 1 }));
+    expect(html(root)).not.toContain(MESSAGES.zh.tips.overclock);
+    hud.render(hudState({ round: KNOB_TIP_LATE_ROUND, knobVisible: true, overclock: 1 }));
+    expect(html(root)).toContain(MESSAGES.zh.tips.overclock);
+  });
+  it('the menu carries the field notes right after how-to-play, and they open as a sheet that locks the launch key', () => {
+    for (const code of codes) {
+      const acts = renderActions(code);
+      expect(acts.match(/data-act="strategy"/g)).toHaveLength(1);
+      expect(acts).toContain(MESSAGES[code].strategy.menu);
+      expect(acts.indexOf('data-act="tour"')).toBeLessThan(acts.indexOf('data-act="strategy"'));
+    }
+    const { hud } = makeHud(testStore({ tour: true }));
+    hud.render(hudState());
+    click(hud.element as unknown as FakeEl, 'menu');
+    click(hud.element as unknown as FakeEl, 'strategy');
+    expect(hud.strategy.isOpen()).toBe(true);
+    expect(hud.isModalOpen()).toBe(true);
+    click(hud.strategy.element as unknown as FakeEl, 'close');
+    expect(hud.strategy.isOpen()).toBe(false);
   });
   it('the repair rule is told in full the first time, then as a line that opens on demand', () => {
     const seen = testStore({ tour: true });

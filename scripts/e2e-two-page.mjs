@@ -682,6 +682,7 @@ async function run(label, viewport, touch) {
   check(`${label}: preview closes -> briefing returns`, (await page.locator('.pb-strip__say[data-brief]').count()) === 1);
   await tapDom('[data-act="opponent"]');
   check(`${label}: opponent preview lists parts with stats`, (await page.locator('.pb-foe-part .pb-stat').count()) >= 4);
+  check(`${label}: opponent preview leads with its trick and how to beat it`, (await page.locator('.pb-modal--open .pb-foe-how').count()) === 1);
   await shot('06-opponent');
   await tapDom('[data-act="closeOverlay"]');
   {
@@ -850,23 +851,28 @@ async function runTour(label, viewport, touch) {
   await page.reload();
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1500);
+  // the first run teaches by playing: no wall of text before the first part is picked
+  check(`${label}-tour: the first prep page opens on the game, not on a how-to-play card`, !(await tourState()));
+  check(`${label}-tour: round 1 still walks the first pick step by step`, (await page.locator('[data-guide]').count()) === 1);
+  // ... the tour is one tap away in the menu, next to the field notes
+  await tapSel('[data-act="menu"]');
+  check(`${label}-tour: the menu carries a How to play entry`, (await page.locator('.pb-menu__panel [data-act="tour"]').innerText()).trim() === '玩法说明');
+  check(`${label}-tour: the menu carries a Field notes entry`, (await page.locator('.pb-menu__panel [data-act="strategy"]').innerText()).trim() === '攻略');
+  await tapSel('.pb-menu__panel [data-act="tour"]');
   let t = await tourState();
-  check(`${label}-tour: opens by itself on the first prep page`, !!t && t.screen === 1, JSON.stringify(t && t.box));
   check(
     `${label}-tour: screen 1 of 3, three bullets, dots for every screen, Next + Skip`,
-    !!t && t.step.includes('1') && t.bullets === 3 && t.dots === 3 && t.hasSkip,
+    !!t && t.screen === 1 && t.step.includes('1') && t.bullets === 3 && t.dots === 3 && t.hasSkip,
     t && JSON.stringify({ step: t.step, bullets: t.bullets, next: t.next }),
   );
+  check(`${label}-tour: screen 1 names the real start button, not a lever that is not on screen`, !!t && /开战/.test(t.title) && !/拉杆|红杆/.test(await page.locator('.pb-tour__card').innerText()), t && t.title);
   await shot('tour-01');
   await tapSel('[data-role="tour-next"]');
   t = await tourState();
   check(`${label}-tour: screen 2 is the integrity rule, worded as "losing is not the end"`, !!t && t.screen === 2 && /输了不是结束/.test(t.title), t && t.title);
-  await shot('tour-02');
   await tapSel('[data-role="tour-next"]');
   t = await tourState();
-  check(`${label}-tour: screen 3 is reading the foe, ending with the way back to the tour`, !!t && t.screen === 3 && /看对手/.test(t.title), t && t.title);
-  check(`${label}-tour: the last button is the way in, not another Next`, !!t && t.next === '开始装机', t && t.next);
-  await shot('tour-03');
+  check(`${label}-tour: screen 3 is reading the foe`, !!t && t.screen === 3 && /看对手/.test(t.title), t && t.title);
   // the panel is docked, not modal over the page: the rig, the belt and the start button stay clear
   const docked = await page.evaluate(() => {
     const card = document.querySelector('.pb-tour__card').getBoundingClientRect();
@@ -882,7 +888,6 @@ async function runTour(label, viewport, touch) {
       beltClear: belt.every((q) => q.y > card.bottom),
       modal: window.__RIG0_TEST__.isModalOpen(),
       inView: card.left >= 0 && card.right <= innerWidth + 0.5 && card.top >= 0 && card.bottom <= innerHeight,
-
     };
   });
   check(
@@ -891,51 +896,79 @@ async function runTour(label, viewport, touch) {
     JSON.stringify(docked),
   );
   check(`${label}-tour: it never locks the launch key (it is an explanation, not a modal to the game)`, !docked.modal);
-  // the way in closes it for good
-  await tapSel('[data-role="tour-next"]');
-  check(`${label}-tour: "Start building" closes it`, !(await tourState()));
-  await page.reload();
-  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
-  await sleep(1200);
-  check(`${label}-tour: after it is read once it never opens by itself again`, !(await tourState()));
-  // ... and stays one tap away in the menu
-  await tapSel('[data-act="menu"]');
-  check(`${label}-tour: the menu carries a How to play entry`, (await page.locator('.pb-menu__panel [data-act="tour"]').innerText()).trim() === '玩法说明');
-  await tapSel('.pb-menu__panel [data-act="tour"]');
-  t = await tourState();
-  check(`${label}-tour: the menu entry reopens it at screen 1`, !!t && t.screen === 1);
-  await shot('tour-04-menu');
-  // a language switch while it is open redraws it in place: the list opens over the card and,
-  // once a language is picked, the list goes away and the card is back on screen 1, in English
+  // a language switch while it is open redraws it in place
   await page.locator('.pb-lang').click();
   check(`${label}-tour: the language list opens over the card, which keeps its place`, !!(await tourState()) && (await page.locator('.pb-lang__sheet--open').count()) === 1);
   await page.locator('.pb-lang__item[data-arg="en"]').click();
   await sleep(300);
   check(`${label}-tour: picking a language folds the list and uncovers the card again`, (await page.locator('.pb-lang__sheet--open').count()) === 0);
   t = await tourState();
-  check(
-    `${label}-tour: switching to English redraws the open card, nothing left in Chinese`,
-    !!t && t.title === 'Pick one, fit it, pull the lever' && t.hasSkip && t.next === 'Next',
-    t && t.title,
-  );
-  await shot('tour-04b-en');
-  // skip is the other way out of the first screen; then nothing comes back
+  {
+    const cardText = t ? await page.locator('.pb-tour__card').innerText() : '';
+    check(`${label}-tour: switching to English redraws the open card in place, nothing left in Chinese`, !!t && t.screen === 3 && t.title === 'Read the foe, then tune' && !/[\u4e00-\u9fff]/.test(cardText), t && t.title);
+  }
+  await tapSel('[data-act="tourBack"]');
+  await tapSel('[data-act="tourBack"]');
+  t = await tourState();
+  check(`${label}-tour: screen 1 in English names the start button too`, !!t && t.screen === 1 && t.title === 'Pick one, fit it, fight', t && t.title);
   await tapSel('[data-act="tourSkip"]');
-  check(`${label}-tour: Skip folds it away too`, !(await tourState()));
+  check(`${label}-tour: Skip folds it away`, !(await tourState()));
   await page.locator('.pb-lang').click();
   await page.locator('.pb-lang__item[data-arg="zh"]').click();
   await sleep(300);
   await page.reload();
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
-  check(`${label}-tour: skipped once, it does not come back either`, !(await tourState()));
+  check(`${label}-tour: it never comes back by itself`, !(await tourState()));
 
-  // ---- the first-time tips: the knob at round 2, once, clear of the rig and the start button ----
+  // ---- the field notes: one sheet in the menu that says how a round is won ----
+  const notesState = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('[data-role="strategy"].pb-modal--open .pb-modal__card');
+      if (!card) return null;
+      const r = card.getBoundingClientRect();
+      return {
+        sections: card.querySelectorAll('[data-section]').length,
+        text: card.innerText,
+        inView: r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5,
+        hScroll: document.documentElement.scrollWidth > innerWidth + 1,
+        modal: window.__RIG0_TEST__.isModalOpen(),
+      };
+    });
+  await tapSel('[data-act="menu"]');
+  await tapSel('.pb-menu__panel [data-act="strategy"]');
+  let notes = await notesState();
+  check(
+    `${label}-notes: the field notes open with six sections, in view, no sideways scroll`,
+    !!notes && notes.sections === 6 && notes.inView && !notes.hScroll,
+    notes && JSON.stringify({ sections: notes.sections, inView: notes.inView, hScroll: notes.hScroll }),
+  );
+  check(
+    `${label}-notes: they say how a round is won, the four tricks with their answers, the knob zones and the bounty`,
+    !!notes && /怎么赢一局/.test(notes.text) && /挑飞流/.test(notes.text) && /×1\.45/.test(notes.text) && /越级悬赏/.test(notes.text) && !/赌/.test(notes.text),
+  );
+  check(`${label}-notes: the sheet holds the launch key while it is open`, !!notes && notes.modal);
+  await shot('notes-01');
+  await page.locator('.pb-lang').click().catch(() => undefined);
+  if ((await page.locator('.pb-lang__sheet--open').count()) === 1) {
+    await page.locator('.pb-lang__item[data-arg="en"]').click();
+    await sleep(300);
+    notes = await notesState();
+    check(`${label}-notes: in English, nothing left in Chinese`, !!notes && /How a round is won/.test(notes.text) && !/[一-鿿]/.test(notes.text), notes && notes.text.slice(0, 80));
+    await shot('notes-02-en');
+    await page.locator('.pb-lang').click();
+    await page.locator('.pb-lang__item[data-arg="zh"]').click();
+    await sleep(300);
+  }
+  await page.locator('[data-role="strategy"] [data-act="close"]').click();
+  await sleep(250);
+  check(`${label}-notes: Close folds the sheet`, !(await notesState()));
+
+  // ---- teaching by playing: round 1 -> lesson -> round 2 briefing + the foe sheet -> the knob ----
   await page.evaluate(() => localStorage.removeItem('rig0.onboarding.v1'));
   await page.reload();
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
-  await tapSel('[data-act="tourSkip"]');
   const tipState = () =>
     page.evaluate(() => {
       const tip = document.querySelector('.pb-tip');
@@ -953,7 +986,6 @@ async function runTour(label, viewport, touch) {
     });
   let tip = await tipState();
   tip && check(`${label}-tip: nothing is explained on round 1`, false, tip.text);
-  // play round 1 out to round 2's prep page
   {
     let s = await st();
     let p = await pts();
@@ -964,32 +996,65 @@ async function runTour(label, viewport, touch) {
     await page.locator('.pb-bar__go').click({ noWaitAfter: true }).catch(() => tapSel('.pb-bar__go'));
     await waitFor(async () => (await view()) === 'battle', 6000);
     await waitFor(async () => (await st()).phase === 'roundEnd', 40000);
+    await waitFor(async () => (await page.locator('[data-role="lesson"]').count()) === 1, 4000);
+    const lesson = await page.evaluate(() => {
+      const el = document.querySelector('[data-role="lesson"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { text: el.textContent.trim(), inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= -0.5 && r.right <= innerWidth + 0.5 };
+    });
+    check(`${label}-lesson: after the wall, the result hands over the next idea (read the foe, then pick)`, !!lesson && /看它怎么赢你/.test(lesson.text) && lesson.inView, lesson && JSON.stringify(lesson));
+    await shot('lesson-01');
     await tapSel('[data-act="returnPrep"]');
     await waitFor(async () => (await view()) === 'prep' && (await st()).round === 2, 6000);
     await sleep(900);
   }
   tip = await tipState();
+  check(`${label}-tip: round 2 opens on the briefing alone - no knob tip stacked on it`, !tip && (await page.locator('.pb-strip__say[data-brief]').count()) === 1, tip && tip.text);
+  // the foe sheet leads with how it wins and how to beat it
+  await tapSel('[data-act="opponent"]');
+  const foe = await page.evaluate(() => {
+    const how = document.querySelector('.pb-foe-how');
+    const card = how && how.closest('.pb-modal__card');
+    const first = card && card.querySelector('.pb-foe-part');
+    return how
+      ? { text: how.innerText.trim(), first: !first || (how.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 }
+      : null;
+  });
+  check(`${label}-foe: the opponent sheet opens on its trick and the answer, before the part table`, !!foe && /它的套路/.test(foe.text) && /怎么破/.test(foe.text) && foe.first, foe && foe.text);
+  await shot('foe-01');
+  await tapSel('[data-act="closeOverlay"]');
+  // the first turn of the knob is the moment it is explained
+  {
+    const r = await page.locator('.pb-oc__range').boundingBox();
+    const y = r.y + r.height / 2;
+    await page.mouse.move(r.x + 18, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(r.x + 18 + ((r.width * 0.3) * i) / 8, y);
+    await page.mouse.up();
+    await sleep(400);
+  }
+  tip = await tipState();
   check(
-    `${label}-tip: round 2 explains the knob once, weighing both sides`,
-    !!tip && /超频/.test(tip.text) && /超临界/.test(tip.text) && /可以试试/.test(tip.text) && tip.btn === '知道了',
+    `${label}-tip: the first turn of the knob explains it once, weighing both sides`,
+    !!tip && /超频/.test(tip.text) && /超临界/.test(tip.text) && /越狠.*但/.test(tip.text) && tip.btn === '知道了',
     tip && tip.text,
   );
   check(`${label}-tip: the tip sits clear of the rig and the start button`, !!tip && tip.clear, tip && JSON.stringify(tip.box));
   await shot('tip-01-overclock');
-  // the same note in English: one line, one button, same wording of a trade - not an order
   await page.locator('.pb-lang').click();
   await page.locator('.pb-lang__item[data-arg="en"]').click();
   await sleep(300);
   tip = await tipState();
   check(
     `${label}-tip: in English it still weighs both sides, in one line, clear of the rig and the start button`,
-    !!tip && /knob/.test(tip.text) && /supercritical/.test(tip.text) && /\btry\b/i.test(tip.text) && !/[\u4e00-\u9fff]/.test(tip.text) && tip.btn === 'Got it' && tip.clear,
+    !!tip && /knob/.test(tip.text) && /supercritical/.test(tip.text) && /\bbut\b/.test(tip.text) && !/[一-鿿]/.test(tip.text) && tip.btn === 'Got it' && tip.clear,
     tip && tip.text,
   );
   await shot('tip-02-overclock-en');
   await tapSel('.pb-tip__btn');
   check(`${label}-tip: dismissing it takes it away, and it does not come back`, !(await tipState()));
-  check(`${label}-tip: the round-2 advice and the older hints are still on the strip`, (await page.locator('.pb-strip__say[data-brief]').count()) === 1);
+  check(`${label}-tip: the round-2 advice is still on the strip`, (await page.locator('.pb-strip__say[data-brief]').count()) === 1);
   check(`${label}-tour: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
 }

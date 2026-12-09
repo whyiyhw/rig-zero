@@ -17,6 +17,7 @@ import type { SlotId, WinReason } from '@core/clashTypes';
 import { renderDefeatDiagnosis, renderDefeatHint, type DefeatInput } from './postgamePanel';
 import { createCertificateModal, type CertificateModal, type PostgameAct } from './certificateModal';
 import { createChangelogModal, type ChangelogModal } from './changelogModal';
+import { createStrategyModal, type StrategyModal } from './strategyModal';
 import { createOnboardingModal, type OnboardingModal } from './onboardingModal';
 import { createSeenStore, TIP_IDS, type SeenStore, type TipId } from './onboardingPref';
 import { createCodexModal, type CodexModal } from './codexModal';
@@ -257,6 +258,7 @@ export function renderActions(locale: Locale): string {
   const M = MESSAGES[locale];
   return (
     `<button class="pb-btn" type="button" data-act="tour">${esc(M.onboarding.menu)}</button>` +
+    `<button class="pb-btn" type="button" data-act="strategy">${esc(M.strategy.menu)}</button>` +
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
     `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
@@ -565,6 +567,9 @@ export function renderPrepBar(state: HudState, locale: Locale): string {
   return `<button class="pb-bar__go${disabled ? ' pb-bar__go--locked' : ''}${x.guide === 'lever' ? ' pb-bar__go--guide' : ''}" type="button" data-act="start" aria-disabled="${disabled}">▶ ${esc(label)}</button>`;
 }
 
+/** Untouched by then, the knob gets its one-line explanation anyway. */
+export const KNOB_TIP_LATE_ROUND = 4;
+
 export function renderResult(state: HudState, locale: Locale): string {
   const M = MESSAGES[locale];
   const b = state.banner;
@@ -575,11 +580,14 @@ export function renderResult(state: HudState, locale: Locale): string {
   const reason = v ? M.certificate.reasons[v.reason] : '';
   // the wall needs no name: "wall cleared" says it all
   const why = v ? `<div class="pb-result__why">${esc(v.who === '' ? reason : `${v.who === null ? M.info.you : v.who} · ${reason}`)}</div>` : '';
+  // the wall taught the loop; this line hands the player the next idea: read the foe, then pick
+  const lesson =
+    b.kind === 'clear' && v?.reason === 'wall_cleared' && can ? `<div class="pb-result__lesson" data-role="lesson">${esc(M.learn.firstClear)}</div>` : '';
   const nextLabel =
     can && state.banner?.kind === 'clear' && typeof state.round === 'number' && state.round >= 2 && state.round <= ROUND_COUNT
       ? formatMessage(M.info.prepNextRound, { n: state.round })
       : M.info.backToPrep;
-  return `<div class="pb-result__text">${esc(b.text)}</div>` + why + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(nextLabel)}</button>` : '');
+  return `<div class="pb-result__text">${esc(b.text)}</div>` + why + lesson + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(nextLabel)}</button>` : '');
 }
 
 export function renderRepair(state: HudState, locale: Locale): string {
@@ -599,7 +607,9 @@ export interface BrawlerHud extends HudController {
   readonly garage: GarageModal;
   /** Release notes sheet; opened only from the menu's entry. */
   readonly changelog: ChangelogModal;
-  /** The three-screen "how to play": shown once by itself, then from the menu's entry. */
+  /** Field notes (how a round is won, tricks and counters); opened only from the menu's entry. */
+  readonly strategy: StrategyModal;
+  /** The three-screen "how to play": the menu's entry only - the first run teaches by playing. */
   readonly onboarding: OnboardingModal;
   getLocale(): Locale;
   getView(): HudView;
@@ -733,7 +743,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   });
   // Closed until the menu's entry is tapped: nothing about the version ever opens by itself.
   const changelog = createChangelogModal(root, { locale });
-  // One-shot: opened once by itself on a machine that has never read it, then only from the menu.
+  const strategy = createStrategyModal(root, { locale });
+  // Reference only: the first run teaches by playing (the round-1 steps, the round-1 lesson, the
+  // round-2 briefing, one-shot tips), so this opens from the menu's entry and never by itself.
   const onboarding = createOnboardingModal(root, {
     locale,
     onClose(how) {
@@ -863,15 +875,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     lastPred = j;
     put(pred, prep ? renderPred(s, locale, predDelta) : '');
 
-    // the first-run tour: prep page only, never while a sheet already owns the page. Opening it
-    // happens before the chip's own display is decided, so the very first paint never leaves the
-    // impact chip beside the card for a frame. (A sheet opened *after* it - the language list - is
-    // drawn above it and is not a reason to fold the card: the reader keeps their place.)
-    if (s.phase === 'build' && seenStore.allowed && !seen.tour && !onboarding.isOpen() && !langOpen && !codex.isOpen() && !garage.isOpen() && !changelog.isOpen() && !certificate.isOpen() && !overlay) {
-      onboarding.open();
-    } else if (!prep && onboarding.isOpen()) {
-      onboarding.hide();
-    }
+    // the tour (menu entry only) folds away when the page turns to the clash. (A sheet opened over
+    // it - the language list - is not a reason to fold the card: the reader keeps their place.)
+    if (!prep && onboarding.isOpen()) onboarding.hide();
     // the tour owns the strip between the top bar and the rig while it is up: the chip steps aside
     pred.style.display = prep && !onboarding.isOpen() ? 'flex' : 'none';
     // one-shot tips: under the top bar, clear of the machine and the start button, and never under
@@ -957,7 +963,10 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       if (tipClosed === 'repair') return null;
       return { kind: 'repair', full: !read('repair') || tipExpanded, left: s.integrity, cells: s.integrityMax };
     }
-    if (round === KNOB_UNLOCK_ROUND && x.knobVisible === true && !read('overclock') && tipClosed !== 'overclock') {
+    // The knob is explained the moment it is first turned (or, left alone, from KNOB_TIP_LATE_ROUND):
+    // round 2 already carries the briefing on the foe, and one new idea per screen is the rule.
+    const knobTouched = (x.overclock ?? OVERCLOCK_MIN) > OVERCLOCK_MIN;
+    if (round >= KNOB_UNLOCK_ROUND && x.knobVisible === true && (knobTouched || round >= KNOB_TIP_LATE_ROUND) && !read('overclock') && tipClosed !== 'overclock') {
       return { kind: 'overclock' };
     }
     if (round === BOUNTY_OPEN_ROUND && !s.bountyChosen && !read('bounty') && tipClosed !== 'bounty') return { kind: 'bounty' };
@@ -983,6 +992,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     garage.setLocale(next);
     certificate.setLocale(next);
     changelog.setLocale(next);
+    strategy.setLocale(next);
     onboarding.setLocale(next);
     if (ticker.style.display !== 'none') tickerLabel.textContent = MESSAGES[locale].info.totalImpact;
     paint();
@@ -1059,6 +1069,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         menuOpen = false;
         paint();
         onboarding.open();
+        break;
+      case 'strategy':
+        menuOpen = false;
+        paint();
+        strategy.open();
         break;
       case 'tipDismiss':
       case 'tipExpand': {
@@ -1262,6 +1277,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     certificate,
     garage,
     changelog,
+    strategy,
     onboarding,
     getLocale: () => locale,
     getView: () => view ?? 'prep',
@@ -1282,6 +1298,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         garage.setLocale(locale);
         certificate.setLocale(locale);
         changelog.setLocale(locale);
+        strategy.setLocale(locale);
         onboarding.setLocale(locale);
       }
       paint();
@@ -1364,7 +1381,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       }, 1500);
       popTimers.add(t);
     },
-    isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || changelog.isOpen() || overlay !== null || isTextFieldFocused(doc),
+    isModalOpen: () => langOpen || codex.isOpen() || garage.isOpen() || certificate.isOpen() || changelog.isOpen() || strategy.isOpen() || overlay !== null || isTextFieldFocused(doc),
     setLocale,
     dispose() {
       if (predTimer) clearTimeout(predTimer);
@@ -1376,12 +1393,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       certificate.hide();
       codex.close();
       changelog.close();
+      strategy.close();
       onboarding.hide();
       garage.dispose();
       root.remove();
       codex.element.remove();
       certificate.element.remove();
       changelog.element.remove();
+      strategy.element.remove();
       onboarding.element.remove();
     },
   };
