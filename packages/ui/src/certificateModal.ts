@@ -71,14 +71,12 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
     .map((s, i) => `<span class="pb-dot pb-dot--${s}" title="${esc(M.rounds[i] ?? '')}: ${esc(M.roundStatus[s])}"></span>`)
     .join('');
   const copyLabel = copy === 'copied' ? C.copied : copy === 'failed' ? C.copyFailed : C.copyLink;
-  // A finished run puts its after-the-run block (unlocks, daily result, play again) right under the
-  // stamp, so the next step is on screen without scrolling; the certificate body follows.
+  // Show results first (stamp + serial -> 4:3 photo -> stats -> unlocks/actions), matching a factory slip.
   const pg = p.postgame && !p.archived ? renderPostgame(p.postgame, p.locale) : '';
   return (
     `<div class="pb-modal__card" role="dialog" aria-modal="true" aria-label="${esc(v.title)}">` +
     `<div class="pb-modal__head"><span class="pb-cert__stamp${p.passed ? '' : ' pb-cert__stamp--scrap'}">${esc(v.title)}</span>` +
     `<span class="pb-modal__sub">${esc(C.serial)} ${esc(p.serial)}</span></div>` +
-    pg +
     (v.photo ? `<img class="pb-cert__photo" src="${esc(v.photo)}" alt="${esc(C.photoAlt)}" />` : `<div class="pb-cert__photo" role="img" aria-label="${esc(C.photoAlt)}"></div>`) +
     `<div class="pb-cert__name">${esc(C.model)}: ${esc(v.modelName)}</div>` +
     `<div class="pb-note">${esc(v.verdict)}${p.scrappedBy ? ` · ${esc(C.scrappedBy)}: ${esc(p.scrappedBy)}` : ''}</div>` +
@@ -91,6 +89,7 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
     `<div><dt>${esc(C.integrity)}</dt><dd>${esc(formatMessage('{n}', { n: p.integrityLeft }))}</dd></div>` +
     `</dl>` +
     `<div class="pb-dots" aria-label="${esc(C.rounds)}">${roundDots}</div>` +
+    pg +
     `<div class="pb-note">${esc(C.challengeCode)}: ${esc(p.vsCode)}</div>` +
     `<div class="pb-cert__link"><input readonly value="${esc(v.link)}" aria-label="${esc(C.challengeCode)}" />` +
     `<button class="pb-btn" type="button" data-act="copy">${esc(copyLabel)}</button></div>` +

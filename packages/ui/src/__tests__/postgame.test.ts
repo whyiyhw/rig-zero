@@ -43,8 +43,9 @@ describe('after-the-run block on the certificate', () => {
     expect(html).toContain('data-act="daily"');
     // the old restart button gives way to the block
     expect(html).not.toContain('data-act="restart"');
-    // the block sits above the certificate body
-    expect(html.indexOf('data-role="postgame"')).toBeLessThan(html.indexOf('pb-cert__photo'));
+    // the block sits below the certificate photo and stats (results first)
+    expect(html.indexOf('pb-cert__photo')).toBeLessThan(html.indexOf('pb-cert__stats'));
+    expect(html.indexOf('pb-cert__stats')).toBeLessThan(html.indexOf('data-role="postgame"'));
   });
 
   it('first run fell short (nothing unlocked yet): "play again" and today\'s challenge are both main buttons', () => {
@@ -171,6 +172,21 @@ describe('top bar and menu', () => {
   it('the menu offers today\'s challenge', () => {
     expect(renderActions('zh')).toContain('data-act="daily">今日挑战<');
     expect(renderActions('en')).toContain('Daily challenge');
+  });
+
+  it('roundEnd clear keeps the completed round on the top badge while result button names the next round', async () => {
+    const { renderResult } = await import('../brawlerHud');
+    const clearEnd = {
+      ...hud,
+      phase: 'roundEnd',
+      round: 3,
+      roundStatus: ['won', 'won', 'active', 'pending', 'pending', 'pending'],
+      banner: { kind: 'clear', text: '第 2 轮 通过' },
+      canReturn: true,
+    } as unknown as Parameters<typeof renderTopCard>[0];
+    expect(renderTopCard(clearEnd, 'zh')).toContain('>2/6<');
+    expect(renderResult(clearEnd, 'zh')).toContain('>准备第 3 轮<');
+    expect(renderResult(clearEnd, 'en')).toContain('>Prep Round 3<');
   });
 });
 

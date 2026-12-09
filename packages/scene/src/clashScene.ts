@@ -21,7 +21,7 @@ import {
   type StarLevel,
 } from '@core/clashTypes';
 import { CAR_HALF, CLASH_TICK_HZ, TRACK_END, TRACK_HALF } from '@core/clash';
-import { SLOT_OFFSETS } from '@core/parts';
+import { OVERCLOCK_RED_MIN, SLOT_OFFSETS } from '@core/parts';
 import { MESSAGES, formatMessage, type Locale } from '@core/i18n';
 import type {
   AssetLoadReport,
@@ -62,6 +62,11 @@ import {
 import { createConsoleDeck, zoneOf, type ConsoleDeck } from './consoleDeck';
 import { ClashVfx, type Anchor } from './clashVfx';
 import { createTextLabel, type TextLabel } from './labelTexture';
+import { DESK_LEVEL, createStageDressing } from './stageDressing';
+import { PartCallouts } from './partCallout';
+import { CalloutPlanner, slotOfPart, type CalloutPlan } from './calloutRules';
+import { LedFaceSet, expressionFor, type LedFace } from './ledFace';
+import { PlaybackClock, prefersReducedMotion } from './playbackClock';
 
 export interface ClashSceneOptions {
   readonly locale?: Locale;
@@ -164,6 +169,7 @@ interface CarView {
   chassisObj: THREE.Object3D | null;
   readonly parts: Map<SlotId, { key: string; obj: THREE.Object3D }>;
   spinners: THREE.Object3D[];
+  readonly face: LedFace;
 }
 
 const PIVOT_Y = 0.35;
@@ -245,17 +251,15 @@ export function createClashScene(
     stageOwned.push(m);
     return m;
   };
-  mkBox(2 * TRACK_END, 0.1, 1.7, PALETTE.charcoal, 0, -0.05, 0);
+  // the rail is a raised bed: a machine that leaves its end lands on the desk 0.35 m below
+  mkBox(2 * TRACK_END, -DESK_LEVEL, 1.7, 0x454952, 0, DESK_LEVEL / 2, 0);
   mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, 0.82);
   mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, -0.82);
   for (const s of [-1, 1]) {
     for (let i = 0; i < 4; i++) mkBox(0.12, 0.1, 1.7, i % 2 ? PALETTE.charcoal : PALETTE.safetyOrange, s * (TRACK_HALF + i * 0.12), 0.01, 0);
   }
-  const floor = mkBox(60, 0.1, 14, PALETTE.deskSurface, 0, -0.16, -2.5);
-  void floor;
-  mkBox(60, 10, 0.2, 0xe9e9e4, 0, 4.4, -4);
-  mkBox(60, 0.3, 0.3, PALETTE.calibYellow, 0, 0.35, -3.8);
-  for (let i = -3; i <= 3; i++) mkBox(0.5, 3.4, 0.1, i % 2 ? 0xdcdcd6 : 0xe1e1db, i * 4.2, 1.7, -3.85);
+  // workshop wall, floor, props and the machines' contact shadows
+  const dressing = createStageDressing(stage);
 
   // gantry (build mode only)
   const gantry = new THREE.Group();
@@ -332,6 +336,7 @@ export function createClashScene(
   let dimTarget = 0;
 
   // ---- cars / debris / wall -------------------------------------------
+  const faces = new LedFaceSet();
   const makeCar = (side: Side): CarView => {
     const root = new THREE.Group();
     const pivot = new THREE.Group();
@@ -342,7 +347,7 @@ export function createClashScene(
     pivot.add(inner);
     root.rotation.y = side === 'player' ? 0 : Math.PI;
     stage.add(root);
-    return { side, facing: side === 'player' ? 1 : -1, root, pivot, inner, chassisKey: null, chassisObj: null, parts: new Map(), spinners: [] };
+    return { side, facing: side === 'player' ? 1 : -1, root, pivot, inner, chassisKey: null, chassisObj: null, parts: new Map(), spinners: [], face: faces.create() };
   };
   const player = makeCar('player');
   const enemy = makeCar('enemy');
@@ -368,6 +373,8 @@ export function createClashScene(
       car.chassisObj = pool.acquire(ck);
       car.chassisKey = ck;
       car.inner.add(car.chassisObj);
+      // the enemy is mirrored (root turned half a circle): its camera-facing side is local -z
+      car.face.mount(car.inner, car.chassisObj, car.facing);
     }
     let changed = false;
     for (const slot of SLOT_IDS) {
@@ -406,6 +413,13 @@ export function createClashScene(
     };
   }
   const carOf = (side: Side): CarView => (side === 'player' ? player : enemy);
+  const callouts = new PartCallouts(stage, locale, (side, slot, out) => {
+    const car = carOf(side);
+    if (slot) {
+      const [dx, dy] = SLOT_OFFSETS[slot];
+      out.set(car.root.position.x + dx * car.facing, car.root.position.y + dy, 0);
+    } else out.set(car.root.position.x, car.root.position.y + 0.55, 0);
+  });
 
   // ---- render state ----------------------------------------------------
   type Mode = 'build' | 'clash';
@@ -419,6 +433,7 @@ export function createClashScene(
   const camFrom: Framing = computeFraming(W, Math.max(1, H - PREP_BAR_PX), 'build', 0, 0, 0, prepReserveAbove(1, false));
   const camNow = { x: camFrom.x, y: camFrom.y, z: camFrom.z, lookX: camFrom.lookX, lookY: camFrom.lookY };
   let kickAmt = 0;
+  let kickDir: 1 | -1 = 1;
   let slotFlash = 0;
   let hoverSlot: SlotId | null = null;
   let slotPulse: { slot: SlotId; t: number } | null = null;
@@ -492,7 +507,12 @@ export function createClashScene(
     }
     return { x0, x1, y0, y1 };
   }
-  let hitStop = 0;
+  /** Hit-stop and the verdict slow-motion: pacing only, the solver still steps whole ticks. */
+  const clock = new PlaybackClock();
+  /** Whose fall the slow-motion camera follows. */
+  let slowSide: Side = 'enemy';
+  /** The side the verdict went to (its LED face turns happy). */
+  let winnerSide: Side | null = null;
   let shakeT = 0;
 
   /** Canvas height the prep page works with: everything above the DOM start-battle bar. */
@@ -554,11 +574,15 @@ export function createClashScene(
     if (lastBuildLocale !== b.locale) {
       locale = b.locale;
       lastBuildLocale = b.locale;
+      callouts.setLocale(locale);
     }
     mode = 'build';
     stopRun(false);
     clearBattlefield();
+    winnerSide = null;
+    player.face.reset();
     player.root.position.set(0, 0, 0);
+    player.inner.position.y = -PIVOT_Y;
     player.pivot.rotation.z = 0;
     player.root.scale.setScalar(1);
     enemy.root.visible = false;
@@ -594,6 +618,12 @@ export function createClashScene(
 
   function clearBattlefield(): void {
     vfx.clear();
+    callouts.clear();
+    dressing.resetProps();
+    impactFlashLeft = 0;
+    impactOverlay.visible = false;
+    player.inner.position.y = -PIVOT_Y;
+    enemy.inner.position.y = -PIVOT_Y;
     for (const d of debris.values()) pool.release(d.key, d.obj);
     debris.clear();
     for (const bl of blocks.values()) pool.release(bl.key, bl.obj);
@@ -603,10 +633,10 @@ export function createClashScene(
   // ---- clash playback --------------------------------------------------
   interface Run {
     clash: Clash;
-    acc: number;
     doneFired: boolean;
   }
   let run: Run | null = null;
+  let lastSnap: ClashSnapshot | null = null;
 
   function stopRun(emitSilence: boolean): void {
     if (run && emitSilence) callbacks.onRoar(0, 0);
@@ -627,8 +657,16 @@ export function createClashScene(
     contactT = 0;
     gantry.visible = false;
     dimTarget = 0;
-    run = { clash, acc: 0, doneFired: false };
-    applySnapshot(clash.getSnapshot());
+    clock.reset();
+    planner.reset();
+    lastSnap = null;
+    winnerSide = null;
+    player.face.reset();
+    enemy.face.reset();
+    run = { clash, doneFired: false };
+    const initial = clash.getSnapshot();
+    lastSnap = initial;
+    applySnapshot(initial);
     // The glide into the battle shot starts where the prep page left the player's machine: the
     // camera first looks at it at its spawn point (same size, centred), then widens to the pair.
     const sx = player.root.position.x;
@@ -653,7 +691,8 @@ export function createClashScene(
       }
       syncCar(car, snap.chassis, parts);
       car.root.visible = true;
-      car.root.position.set(snap.x, snap.y, 0);
+      // a machine that left the rail keeps falling in the simulation; on screen it lands on the desk
+      car.root.position.set(snap.x, snap.out ? Math.max(snap.y, DESK_LEVEL) : snap.y, 0);
       car.pivot.rotation.z = snap.pitch;
       const squash = 1 + Math.min(0.12, snap.hitFlash * 0.08);
       car.root.scale.set(squash, 2 - squash, 1);
@@ -718,11 +757,12 @@ export function createClashScene(
     callbacks.onAudio(cue, intensity, step);
   }
 
-  function handleEvent(ev: ClashEvent, snap: ClashSnapshot): void {
+  function handleEvent(ev: ClashEvent, snap: ClashSnapshot, prevSnap: ClashSnapshot | null): void {
     const pc = carOf('player');
     const ec = carOf('enemy');
     const pos = (side: Side): THREE.Vector3 => carAnchor(carOf(side))();
     const dirOf = (side: Side): 1 | -1 => carOf(side).facing;
+    const reduced = prefersReducedMotion();
     let side: Side = 'player';
     let at: ScreenPoint = toScreen(pc.root.position.x, 0.6);
     const point = (x: number, y: number): void => {
@@ -734,7 +774,10 @@ export function createClashScene(
         side = ev.car;
         const p = slotWorld(carOf(ev.car).root.position, ev.slot, dirOf(ev.car));
         vfx.partBurst(p.x, p.y);
+        vfx.addDamageSmoke(carAnchor(carOf(ev.car), ev.slot), 2.2);
         audio('break', 0.5);
+        kick(0.35, -dirOf(ev.car));
+        dressing.jolt(p.x, 0.35, reduced);
         point(p.x, p.y);
         break;
       }
@@ -756,6 +799,9 @@ export function createClashScene(
       case 'oil_ignite': {
         side = ev.car;
         vfx.burn(carAnchor(carOf(ev.car)), 1.6);
+        for (const z of snap.oil) {
+          if (z.lit) vfx.oilFlameWall(z.x0, z.x1, 1.4);
+        }
         audio('ignition', 0.8);
         const p = pos(ev.car);
         point(p.x, p.y);
@@ -791,17 +837,24 @@ export function createClashScene(
         const k = Math.min(1, ev.energy / 1200);
         audio('hit', k, ev.combo);
         for (const t of ev.tags) {
+          if (t === 'anvil') vfx.anvilSmash(ev.x, ev.y);
+          else if (t === 'quack') vfx.quackBurst(ev.x, ev.y);
+          else if (t === 'hammer') vfx.hammerBonk(ev.x, ev.y);
           const cue = TAG_CUE[t];
           if (cue) audio(cue, Math.max(0.5, k));
         }
-        kick(Math.min(1, 0.25 + k));
-        if (ev.crit || ev.energy > 600) hitStop = 0.11;
+        kick(Math.min(1, 0.38 + k * 0.68), ev.playerDealt >= ev.enemyDealt ? 1 : -1);
+        dressing.jolt(ev.x, Math.min(1, 0.42 + k * 0.58), reduced);
+        if (ev.crit || ev.energy > 450) triggerImpactFrame(ev.crit ? 0.92 : 0.65, ev.crit ? 0xffd000 : 0xffffff);
+        if (ev.crit || ev.energy > 500) clock.hitStop(0.11);
         break;
       }
       case 'reflect': {
         side = ev.car;
         const p = pos(ev.car);
-        vfx.reflectFlare(p.x, p.y + 0.1, dirOf(ev.car));
+        const other: Side = ev.car === 'player' ? 'enemy' : 'player';
+        const tx = enemy.root.visible ? pos(other).x : p.x + dirOf(ev.car) * 3;
+        vfx.reflectFlare(p.x, p.y + 0.1, dirOf(ev.car), tx);
         audio('mirror', Math.min(1, ev.amount / 40 + 0.4));
         point(p.x, p.y);
         break;
@@ -809,8 +862,10 @@ export function createClashScene(
       case 'lift': {
         side = ev.car;
         const p = pos(ev.target);
-        vfx.dust(p.x, 0.1, 10);
+        vfx.liftBurst(p.x, p.y, dirOf(ev.car), ev.part, ev.vy);
         audio('spring', Math.min(1, ev.vy / 7 + 0.3));
+        kick(0.34, dirOf(ev.car));
+        dressing.jolt(p.x, 0.36, reduced);
         point(p.x, p.y);
         break;
       }
@@ -866,9 +921,10 @@ export function createClashScene(
       case 'stall': {
         side = ev.car;
         const p = pos(ev.car);
-        if (ev.cause === 'nitro') vfx.freezeRing(p.x, p.y);
-        else if (ev.cause === 'microwave') vfx.shockwave(p.x, p.y, 0.9, 0xff7a1a);
-        else if (ev.cause === 'hammer') vfx.impact(p.x, p.y + 0.4, 200, false);
+        const other: Side = ev.car === 'player' ? 'enemy' : 'player';
+        if (ev.cause === 'nitro') vfx.cryoFreeze(p.x, p.y, carAnchor(carOf(ev.car)));
+        else if (ev.cause === 'microwave') vfx.microwaveZap(pos(other), carAnchor(carOf(ev.car)));
+        else if (ev.cause === 'hammer') vfx.hammerBonk(p.x, p.y + 0.4, carAnchor(carOf(ev.car)));
         else vfx.dust(p.x, 0.1, 6);
         audio(ev.cause === 'hammer' ? 'hammer' : ev.cause === 'microwave' ? 'weld' : ev.cause === 'nitro' ? 'watch' : 'locked', 0.6);
         point(p.x, p.y);
@@ -902,23 +958,29 @@ export function createClashScene(
         vfx.wallBreak(ev.x, ev.y);
         audio('wall', Math.min(1, ev.joules / 800 + 0.3), ev.combo);
         point(ev.x, ev.y);
-        kick(0.3);
+        kick(0.45, 1);
+        dressing.jolt(ev.x, 0.45, reduced);
         break;
       }
       case 'break': {
         side = ev.car;
         const p = slotWorld(carOf(ev.car).root.position, ev.slot, dirOf(ev.car));
         vfx.partBurst(p.x, p.y, ev.cause === 'burn' ? 0xff5a1f : 0xffd000);
+        vfx.addDamageSmoke(carAnchor(carOf(ev.car), ev.slot), 2.2);
         audio(ev.cause === 'bomb' ? 'bomb' : ev.cause === 'saw' ? 'saw' : ev.cause === 'slam' ? 'slam' : 'break', 0.7);
+        kick(0.32, -dirOf(ev.car));
+        dressing.jolt(p.x, 0.3, reduced);
         point(p.x, p.y);
         break;
       }
       case 'second_slam': {
         side = ev.car;
-        vfx.shockwave(ev.x, 0.3, 1.2, 0xffffff);
+        vfx.secondSlam(ev.x, 0.1, ev.joules);
         audio('slam', Math.min(1, ev.joules / 800 + 0.4), ev.combo);
         point(ev.x, 0.5);
-        kick(0.5);
+        kick(0.68, dirOf(ev.car));
+        triggerImpactFrame(0.68, 0xffffff);
+        dressing.jolt(ev.x, 0.72, reduced);
         break;
       }
       case 'bomb_blast': {
@@ -926,8 +988,10 @@ export function createClashScene(
         vfx.blast(ev.x, ev.y, ev.radius);
         audio('bomb', Math.min(1, ev.energy / 800 + 0.5), ev.combo);
         point(ev.x, ev.y);
-        kick(0.8);
-        hitStop = 0.14;
+        kick(0.95, dirOf(ev.car));
+        triggerImpactFrame(0.95, 0xffd000);
+        dressing.jolt(ev.x, 0.95, reduced);
+        clock.hitStop(0.14);
         break;
       }
       case 'out_of_bounds': {
@@ -935,6 +999,7 @@ export function createClashScene(
         audio('out');
         const p = pos(ev.car);
         point(p.x, p.y);
+        startVerdictSlowmo(ev.car);
         break;
       }
       case 'core_destroyed': {
@@ -943,36 +1008,62 @@ export function createClashScene(
         vfx.explosion(p.x, p.y);
         audio('destroyed', 1);
         point(p.x, p.y);
-        kick(1);
-        hitStop = 0.18;
+        kick(1, dirOf(ev.car));
+        triggerImpactFrame(1, 0xffffff);
+        dressing.jolt(p.x, 1, reduced);
+        dressing.setAlarm(1);
+        clock.hitStop(0.18);
+        startVerdictSlowmo(ev.car);
         break;
       }
       case 'end': {
         side = ev.winner;
+        winnerSide = ev.winner;
         audio(ev.winner === 'player' ? 'win' : 'lose');
         break;
       }
     }
     void ec;
+    calloutFor(ev, snap, prevSnap);
     callbacks.onClashEvent(ev, side, at);
-    void snap;
+  }
+
+  /** The slow-motion starts on the first car to leave the rail or break apart; the camera follows it. */
+  function startVerdictSlowmo(loser: Side): void {
+    if (!clock.verdict(prefersReducedMotion())) return;
+    slowSide = loser === 'enemy' && !enemy.root.visible ? 'player' : loser;
+  }
+
+  const planner = new CalloutPlanner();
+  const plans: CalloutPlan[] = [];
+  /** Every event that fires a part's effect gets a short name tag over that part. */
+  function calloutFor(ev: ClashEvent, snap: ClashSnapshot, prevSnap: ClashSnapshot | null): void {
+    if (ev.type === 'hit') callouts.setAvoid(ev.x, ev.y);
+    plans.length = 0;
+    planner.plan(ev, snap, plans, prevSnap);
+    for (const p of plans) {
+      if (p.side === 'enemy' && !enemy.root.visible) continue;
+      const slot = slotOfPart(snap, p.side, p.part) ?? (prevSnap ? slotOfPart(prevSnap, p.side, p.part) : null);
+      callouts.show(p.part, p.side, slot, nowSec(), p.priority);
+    }
   }
 
   function stepRun(dt: number): void {
     if (!run) return;
     const r = run;
-    const scale = hitStop > 0 ? 0.22 : 1;
-    hitStop = Math.max(0, hitStop - dt);
-    r.acc += dt * scale * CLASH_TICK_HZ;
+    clock.advance(dt, CLASH_TICK_HZ);
     let guard = 14;
-    while (r.acc >= 1 && guard-- > 0 && !r.clash.isDone()) {
+    while (clock.acc >= 1 && guard-- > 0 && !r.clash.isDone()) {
+      const prev = lastSnap;
       const evs = r.clash.step();
-      r.acc -= 1;
+      clock.acc -= 1;
       const snap = r.clash.getSnapshot();
-      for (const ev of evs) handleEvent(ev, snap);
+      lastSnap = snap;
+      for (const ev of evs) handleEvent(ev, snap, prev);
     }
-    if (r.acc > 3) r.acc = 3;
+    if (clock.acc > 3) clock.acc = 3;
     const snap = r.clash.getSnapshot();
+    lastSnap = snap;
     applySnapshot(snap);
     callbacks.onClashFrame(snap);
     const p = snap.player;
@@ -990,8 +1081,65 @@ export function createClashScene(
   }
 
   // ---- kick / flash ----------------------------------------------------
-  function kick(strength: number): void {
+  const impactOverlay = new THREE.Group();
+  impactOverlay.visible = false;
+  overlay.add(impactOverlay);
+  const impactFlashGeo = new THREE.PlaneGeometry(1, 1);
+  const impactFlashMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const impactFlashQuad = new THREE.Mesh(impactFlashGeo, impactFlashMat);
+  impactFlashQuad.position.set(W / 2, H / 2, 120);
+  impactFlashQuad.scale.set(W, H, 1);
+  impactOverlay.add(impactFlashQuad);
+  const spikeShape = new THREE.Shape();
+  spikeShape.moveTo(0, 0.56);
+  spikeShape.lineTo(-0.045, 1.15);
+  spikeShape.lineTo(0.045, 1.15);
+  spikeShape.closePath();
+  const impactSpikeGeo = new THREE.ShapeGeometry(spikeShape);
+  const impactSpikeMat = new THREE.MeshBasicMaterial({
+    color: 0xffd000,
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const impactSpikes = new THREE.Group();
+  impactSpikes.position.set(W / 2, H / 2, 130);
+  for (let i = 0; i < 18; i++) {
+    const sp = new THREE.Mesh(impactSpikeGeo, impactSpikeMat);
+    sp.rotation.z = (i / 18) * Math.PI * 2 + (i % 2) * 0.08;
+    sp.scale.setScalar(0.85 + (i % 3) * 0.14);
+    impactSpikes.add(sp);
+  }
+  impactSpikes.scale.set(W * 0.54, H * 0.54, 1);
+  impactOverlay.add(impactSpikes);
+  let impactFlashLeft = 0;
+  let impactFlashDur = 0.08;
+  let impactStrength = 0;
+
+  function triggerImpactFrame(strength: number, color: number): void {
+    if (prefersReducedMotion()) return;
+    impactStrength = Math.max(impactStrength, Math.min(1, strength));
+    impactFlashDur = 0.075 + impactStrength * 0.035;
+    impactFlashLeft = impactFlashDur;
+    impactFlashMat.color.setHex(color);
+    impactSpikeMat.color.setHex(color === 0xffffff ? 0xff5a1f : 0xffffff);
+    impactSpikes.rotation.z = Math.random() * Math.PI;
+    impactOverlay.visible = true;
+  }
+
+  function kick(strength: number, dir = 1): void {
     kickAmt = Math.max(kickAmt, Math.min(1, Math.max(0, strength)));
+    kickDir = dir >= 0 ? 1 : -1;
     shakeT = 0;
   }
 
@@ -1369,6 +1517,17 @@ export function createClashScene(
   let last = performance.now();
   let elapsed = 0;
 
+  function updateFaces(): void {
+    if (mode === 'build') {
+      player.face.update('idle', elapsed);
+      return;
+    }
+    const snap = lastSnap;
+    if (!snap) return;
+    player.face.update(expressionFor(snap.player, winnerSide === 'player'), elapsed);
+    if (snap.enemy && enemy.root.visible) enemy.face.update(expressionFor(snap.enemy, winnerSide === 'enemy'), elapsed);
+  }
+
   function frame(): void {
     if (disposed) return;
     raf = requestAnimationFrame(frame);
@@ -1387,6 +1546,52 @@ export function createClashScene(
 
     stepRun(dt);
     vfx.update(dt);
+    callouts.update(dt, camNow.z, W / stageHeight());
+    const reduced = prefersReducedMotion();
+    dressing.update(dt, elapsed, reduced);
+    updateFaces();
+    dressing.setShadow('player', player.root.position.x, player.root.position.y, player.root.visible);
+    dressing.setShadow('enemy', enemy.root.position.x, enemy.root.position.y, mode === 'clash' && enemy.root.visible);
+
+    if (mode === 'clash' && lastSnap) {
+      const playerRed = (build?.overclock ?? 1) >= OVERCLOCK_RED_MIN;
+      const enemyRed = !!run && run.clash.target.kind === 'ghost' && run.clash.target.build.overclock >= OVERCLOCK_RED_MIN;
+      const syncSideThruster = (car: CarView, cs: ClashSnapshot['player'] | null, red: boolean): void => {
+        if (!cs || cs.destroyed || cs.out || !car.root.visible) {
+          vfx.clearSide(car.side);
+          car.inner.position.y = -PIVOT_Y;
+          return;
+        }
+        const frac = cs.thrustMax > 0 ? Math.min(1.3, cs.thrustNow / cs.thrustMax) : 0;
+        const tail = slotWorld(car.root.position, 'back', car.facing);
+        vfx.syncThruster(car.side, tail, car.facing, frac, red, dt);
+        car.inner.position.y = -PIVOT_Y + (red && !reduced && cs.thrustNow > 0 ? Math.sin(elapsed * 58) * 0.018 : 0);
+      };
+      syncSideThruster(player, lastSnap.player, playerRed);
+      syncSideThruster(enemy, lastSnap.enemy, enemyRed);
+      const lowHp =
+        lastSnap.player.hp < lastSnap.player.maxHp * 0.35 ||
+        (!!lastSnap.enemy && lastSnap.enemy.hp < lastSnap.enemy.maxHp * 0.35);
+      const alarm = lastSnap.player.destroyed || lastSnap.enemy?.destroyed ? 1 : playerRed || enemyRed || lowHp ? 0.58 : 0;
+      dressing.setAlarm(alarm);
+    } else {
+      dressing.setAlarm(0);
+    }
+
+    if (impactFlashLeft > 0) {
+      impactFlashLeft = Math.max(0, impactFlashLeft - dt);
+      const u = impactFlashDur > 0 ? impactFlashLeft / impactFlashDur : 0;
+      impactFlashQuad.position.set(W / 2, H / 2, 120);
+      impactFlashQuad.scale.set(W, H, 1);
+      impactSpikes.position.set(W / 2, H / 2, 130);
+      impactSpikes.scale.set(W * 0.54, H * 0.54, 1);
+      impactFlashMat.opacity = 0.28 * impactStrength * u;
+      impactSpikeMat.opacity = 0.85 * u;
+      impactOverlay.visible = impactFlashLeft > 0;
+      if (impactFlashLeft <= 0) impactStrength = 0;
+    } else {
+      impactOverlay.visible = false;
+    }
 
     // camera
     let f: Framing;
@@ -1405,22 +1610,46 @@ export function createClashScene(
       }
     }
     contactT += ((contacted ? 1 : 0) - contactT) * (1 - Math.exp(-dt * 2.5));
+    // Verdict slow-motion: a scripted push-in on the machine that just lost (fixed camera rig, no
+    // free look). It eases in fast, eases out into the normal verdict framing, and the loser is
+    // the centre of the shot so it cannot leave the frame.
+    let pushing = false;
+    if (mode === 'clash' && clock.slowActive && !settleSide) {
+      const amt = clock.slowAmount; // 1 -> 0
+      const w = Math.min(1, (1 - amt) / 0.1) * Math.min(1, amt / 0.4);
+      const loser = carOf(slowSide).root.position;
+      const fy = loser.y + 0.5;
+      const nx = f.lookX + (loser.x - f.lookX) * w;
+      const ny = f.lookY + (fy - f.lookY) * w;
+      f = { ...f, x: f.x + (nx - f.lookX), y: f.y + (ny - f.lookY), lookX: nx, lookY: ny, z: f.z * (1 - 0.34 * w) };
+      pushing = w > 0.02;
+    }
     // Pulling out (the pair spreads after a hit) must be quick or a machine slips past an edge;
-    // closing in stays gentle.
-    const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * (f.z > camNow.z + 0.01 ? 14 : 5));
+    // closing in stays gentle. The push-in follows the falling machine closely.
+    const k = mode === 'build' ? 1 : 1 - Math.exp(-dt * (pushing || f.z > camNow.z + 0.01 ? 14 : 5));
     camNow.x += (f.x - camNow.x) * k;
     camNow.y += (f.y - camNow.y) * k;
     camNow.z += (f.z - camNow.z) * k;
     camNow.lookX += (f.lookX - camNow.lookX) * k;
     camNow.lookY += (f.lookY - camNow.lookY) * k;
-    kickAmt = Math.max(0, kickAmt - dt * 2.6);
+    kickAmt = Math.max(0, kickAmt - dt * (mode === 'clash' ? 2.4 : 3.0));
     shakeT += dt;
-    const shake = kickAmt * 0.05 * Math.sin(shakeT * 70);
+    const clashJolt = mode === 'clash' && !reduced;
+    const shakeX = clashJolt
+      ? kickAmt * 0.26 * Math.sin(shakeT * 88 + 0.4) * Math.cos(shakeT * 39)
+      : kickAmt * (reduced ? 0.015 : 0.05) * Math.sin(shakeT * 70);
+    const shakeY = clashJolt
+      ? kickAmt * 0.2 * Math.sin(shakeT * 105 + 1.9)
+      : shakeX * 0.6;
+    const zPunch = clashJolt ? kickAmt * 0.62 : kickAmt * (reduced ? 0 : 0.24);
     applyFraming(
       stageCam,
-      { ...f, x: camNow.x + shake, y: camNow.y + shake * 0.6, z: camNow.z - kickAmt * 0.32, lookX: camNow.lookX, lookY: camNow.lookY },
+      { ...f, x: camNow.x + shakeX, y: camNow.y + shakeY, z: camNow.z - zPunch, lookX: camNow.lookX, lookY: camNow.lookY },
       W / stageHeight(),
     );
+    if (clashJolt && kickAmt > 0.01) {
+      stageCam.rotation.z += kickDir * kickAmt * 0.045 * Math.sin(shakeT * 54);
+    }
 
     // sockets: yellow only marks a target the player can act on right now; steel otherwise
     slotFlash = Math.max(0, slotFlash - dt);
@@ -1519,7 +1748,7 @@ export function createClashScene(
       renderer.render(deck.scene, deck.camera);
     }
 
-    if (drag && drag.kind === 'part') {
+    if ((drag && drag.kind === 'part') || (battle && impactOverlay.visible)) {
       renderer.clearDepth();
       renderer.setViewport(0, 0, W, H);
       renderer.setScissor(0, 0, W, H);
@@ -1570,7 +1799,7 @@ export function createClashScene(
       rig.add(obj);
       if (id === 'crown_beacon') crown = true;
     }
-    rig.rotation.y = -0.38;
+    rig.rotation.y = -0.14;
     const extras: THREE.Object3D[] = [];
     // studio floor
     const floorMesh = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.08, 48), new THREE.MeshToonMaterial({ color: 0xcfcfca }));
@@ -1598,8 +1827,8 @@ export function createClashScene(
     p.scene.add(root);
 
     const cam = new THREE.PerspectiveCamera(30, 4 / 3, 0.1, 60);
-    cam.position.set(0.5, 2.4, 7.4);
-    cam.lookAt(0, 0.75, 0);
+    cam.position.set(0.15, 1.35, 5.6);
+    cam.lookAt(0, 0.65, 0);
     cam.updateMatrixWorld(true);
 
     updateOutlineResolution(640, 480);
@@ -1637,6 +1866,9 @@ export function createClashScene(
     run = null;
     clearBattlefield();
     vfx.dispose();
+    callouts.dispose();
+    faces.dispose();
+    dressing.dispose();
     deck.dispose();
     for (const car of [player, enemy]) {
       for (const { obj } of car.parts.values()) obj.removeFromParent();
@@ -1654,6 +1886,10 @@ export function createClashScene(
     });
     moveMarkerGeo.dispose();
     moveMarkerMat.dispose();
+    impactFlashGeo.dispose();
+    impactFlashMat.dispose();
+    impactSpikeGeo.dispose();
+    impactSpikeMat.dispose();
     socketGeo.dispose();
     crossGeo.dispose();
     haloGeo.dispose();
@@ -1716,6 +1952,7 @@ export function createClashScene(
     setLocale(next) {
       if (disposed) return;
       locale = next;
+      callouts.setLocale(next);
       deck.setLocale(next);
       drawNamePlate();
     },

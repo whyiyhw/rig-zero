@@ -143,21 +143,33 @@ export function computeFraming(
     return { lookX: 0, lookY, x: 0, y: lookY + 0.25, z, fov };
   }
   // Before first contact the whole span stays in frame; after it `tighten` (0..1) closes in on the clash.
-  // Portrait is width-bound (6.8 m between the spawn points), so the margin around the pair is kept tight.
-  // Landscape keeps a short margin too: the machines, the wall and the debris should fill the visible
-  // band, not a thin strip of it.
-  const floor = (portrait ? 3.0 : 4.6) * (1 - (portrait ? 0.12 : 0.2) * tighten);
+  // Portrait uses an independent side-on framing with the rail seated near ~60% of the visible height
+  // so airborne flings have plenty of room above and minimal empty floor below.
+  const floor = (portrait ? 2.6 : 4.6) * (1 - (portrait ? 0.14 : 0.2) * tighten);
   // `pair`: the real bounding box of both machines (or machine + wall). It always fits whole with at
   // least PAIR_MARGIN of the visible width spare on each side, so no machine is ever cut by an edge.
   const pairW = pair ? (pair.x1 - pair.x0) / (1 - 2 * PAIR_MARGIN) : 0;
   const pairH = pair ? (pair.y1 - pair.y0) / (1 - 2 * PAIR_MARGIN) : 0;
-  const spanW = Math.max(floor, pairW, spread + (portrait ? 1.7 : 2.2) - (portrait ? 0 : 0.5) * tighten);
+  const spanW = Math.max(floor, pairW, spread + (portrait ? 1.65 : 2.2) - (portrait ? 0.15 : 0.5) * tighten);
   if (pair) focusX = (pair.x0 + pair.x1) / 2;
-  // Rail low in the band, room above for the 2.5 m wall and airborne parts. A portrait phone is
-  // width-bound and has height to spare, so the clash sits near the middle of the screen (about where
-  // the machine stood on the prep page) instead of a thin strip at the bottom under empty sky.
   const spanH = Math.max(pairH, portrait ? 3.2 : 2.9 - 0.5 * tighten);
-  const centreY = (portrait ? 1.0 : 1.15) + lift;
+  const tanHalf = Math.tan((fov * Math.PI) / 360);
+  const vw = Math.max(40, width - insets.left - insets.right);
+  const vh = Math.max(40, height - insets.top - insets.bottom);
+  const zEst = Math.max((spanW * height) / (2 * tanHalf * vw), (spanH * height) / (2 * tanHalf * vh));
+  const visH = (2 * zEst * tanHalf * vh) / height;
+  let centreY = (portrait ? 1.0 : 1.15) + lift;
+  if (portrait && lift === 0) {
+    // Place the rail (y = 0) around ~62% down the visible area while keeping the full pair box inside.
+    const railAnchor = Math.min(1.45, Math.max(0.75, 0.12 * visH));
+    if (pair) {
+      const minCy = pair.y1 - 0.42 * visH;
+      const maxCy = pair.y0 + 0.42 * visH;
+      centreY = minCy <= maxCy ? Math.min(maxCy, Math.max(minCy, railAnchor)) : (pair.y0 + pair.y1) / 2;
+    } else {
+      centreY = railAnchor;
+    }
+  }
   let f = fitVisible(width, height, insets, focusX, centreY, spanW, spanH);
   if (pair) {
     // The parts nearest the camera (half a machine's depth in front of the rail plane) project wider
@@ -171,8 +183,8 @@ export function computeFraming(
       f = fitVisible(width, height, insets, focusX, centreY, w, spanH);
     }
   }
-  // Portrait looks down a little more: the rail floor fills the lower half instead of blank space.
-  return { ...f, y: f.lookY + (portrait ? 1.1 : 0.5) };
+  // Keep portrait almost level side-on so the cars stay prominent instead of tilting into bare floor.
+  return { ...f, y: f.lookY + (portrait ? 0.48 : 0.5) };
 }
 
 /** Smallest share of the visible height the verdict keeps for the knocked-about machine. */
