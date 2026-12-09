@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## 已上线 v0.4.2 · 2026-12-09（部署提交 待回填）
+- c_hlxrcx：首局玩法说明与情境提示。首局弹 3 屏说明（核心循环 / 输了不是结束、完整性进维修 / 看对手再调整），跳过一次即不再弹（`rig0.onboarding.v1`）；☰ 菜单常驻「玩法说明」；超频解锁轮、首次维修、首个悬赏轮各一次性提示（权衡式措辞），规则数字走 `{rounds}`/`{cells}` 占位符；引导层级 45，低于所有 sheet（约定写入 `docs/onboarding.md`）。
+- c_hw34rj：游戏内版本记录。菜单底部安静显示版本号，「版本记录」sheet 双语列出最近几版的玩家可感变化；`packages/core/src/version.ts` 为唯一版本源，单测把它钉到本文件最新版本标题。
+- 车库收藏墙与勋章提示换上 10 枚工业质检勋章贴纸（`public/badges/*.webp`）；`index.html` 加 OpenGraph / Twitter 卡片与 `public/og-cover.jpg` 封面。
+- c_imzw53：两页 e2e 验收补全（读数/事件条、侧向事件、1440×900 五态截图含维修台）；c_zwphrn：wrangler ^4.171.0 进 devDependencies，部署优先用本地二进制；c_x7rnen：package.json 版本号对齐 CHANGELOG。
+- 发布前验证：类型检查通过，单元测试 475 项、平衡测试 8 项、e2e 812 项检查全过，包体与合规检查通过；首局引导与情境提示截图（390 宽 / 桌面，中英）人眼核对不遮挡车与主按钮。
+
 ## 已上线 v0.4.1 · 2026-12-07（部署提交 292d4fd）
 - c_zmnmph：对撞癫狂感、场景联动与关键界面细节升级（仅改动 `packages/scene/`、`packages/ui/`、`packages/audio/` 与 `packages/core/src/i18n.ts` 的 3 条双语文案键，不触碰物理与确定性模拟）。
   - 破碎碰撞与技能特效（`clashVfx.ts` / `clashScene.ts` / `brawlerSynth.ts`）：多阶段击爆碎飞（星爆、火星拖尾、弹跳金属碎片与飞胎、伤害冒烟、焦痕与墙面裂纹），屏幕冲击闪帧与速度线（`prefers-reduced-motion` 下关闭），23 项技能特效（含 8 项新增拆分特效）与推进器尾焰/红区电弧强化，配套低频冲击与金属碎裂合成音效。
@@ -57,7 +64,6 @@
 ## 已进 main、未部署
 
 （空）
-- c_x7rnen：rig-zero 的 package.json 版本号对齐 CHANGELOG：0.1.0 → 0.4.1
 - c_hw34rj：rig-zero 游戏内版本记录：菜单面板常显版本号 + ☰ 菜单「版本记录」双语弹层
 - c_imzw53：备战/对战两页的验收返修——对战页「累计冲击」读数与「关键事件」改成一行 flex（读数十进制位到两位数、事件一句话变长时不再互相压字；360–390 竖屏实测旧规则会重叠、新规则不重叠），横放手机事件条落到屏幕底部居中；两页 e2e 新增逐状态探测（对战页整页无传送带/滑条/预测/发车杆/菜单且不占地、首撞前目标入镜且双车持续在框、镜头随接近推近、HUD 部件互不重叠）与 390×844 / 1440×900 的备战·发车·首撞·回合结束·返修五态截图；修掉横放 e2e 变量名笔误（每次全量跑都会崩在此处）。返工第 2 轮补齐 1440×900 的返修态截图（该分辨率自由局种子 7 首轮即过、走不到返修台，改为跑同尺寸的局外循环拿到 pg-01b-repair-bench），并把 `.seek/` 运行时标识加进 `.gitignore` 让 worktree 保持干净。物理 digest 与基线一致（n=4000 sha256 bf210c6…）；e2e 全量 747 项检查 ALL PASS。
 - c_zwphrn：rig-zero 把 wrangler v4 加进 devDependencies——npx wrangler 在 mac-mini 上卡在安装确认提示

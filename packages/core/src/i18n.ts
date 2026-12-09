@@ -1052,6 +1052,14 @@ const ZH_MESSAGES: ClashMessages = {
       close: '关闭',
       versionTag: 'v{v}',
       releases: {
+        '0.4.2': {
+          changes: [
+            '第一次玩会先看 3 屏玩法说明，之后随时能从 ☰ 菜单「玩法说明」回看',
+            '第一次超频、第一次维修和第一个悬赏轮各给一句提示，讲清能做什么、代价是什么',
+            '菜单底部显示当前版本，点「版本记录」能看最近几次更新了什么',
+            '车库收藏墙换上 10 枚工业质检勋章贴纸；分享链接附带游戏封面图',
+          ],
+        },
         '0.4.1': {
           changes: [
             '撞击更带劲：击爆时碎片、火星与飞胎四溅，重击伴随闪帧与速度线',
@@ -1708,6 +1716,14 @@ const EN_MESSAGES: ClashMessages = {
       close: 'Close',
       versionTag: 'v{v}',
       releases: {
+        '0.4.2': {
+          changes: [
+            'First run opens a 3-screen how-to-play guide; reopen it any time from How to play in the ☰ menu',
+            'Your first overclock, first repair and first bounty round each get a one-line tip on what you can do and what it costs',
+            'The menu now shows the current version; open the release notes to see what changed lately',
+            'The garage wall shows 10 industrial QC badge stickers, and shared links come with the game cover image',
+          ],
+        },
         '0.4.1': {
           changes: [
             'Harder-hitting crashes: breaks spray debris, sparks and flying wheels; heavy hits flash the screen with speed lines',
