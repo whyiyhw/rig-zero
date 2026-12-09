@@ -396,7 +396,9 @@ function bootstrap(): void {
   const pickGhost = (pool: readonly GhostRecord[], round: number): GhostRecord | null =>
     pickFromPool(pool, draft.seed, round, lossesBefore(draft.history, round));
 
-  const targetedRound = (round: number): boolean => mode === 'free' && difficulty === 'targeted' && isCounterRound(round);
+  /** Targeted opponents are a regular-shift thing: a round the player takes on the bounty keeps its preset. */
+  const targetedRound = (round: number): boolean =>
+    mode === 'free' && difficulty === 'targeted' && isCounterRound(round) && draft.bounty === 'regular';
 
   /**
    * Targeted pick (v0.4): rank the round's pool against the player's last launched build (yielding
@@ -465,9 +467,10 @@ function bootstrap(): void {
       const difficultyAtFetch = difficulty;
       // Still on this round's prep page with nothing launched since the feed answered.
       const here = (): boolean => myRun === runId && draft.round === round && !launchedThisRound && clashToken === tokenAtFetch;
-      // `here`, and the opponent difficulty was not flipped meanwhile: a flip applies from the next
-      // round, so an answer that arrives after it must not touch the opponent already on show.
-      const untouched = (): boolean => here() && difficulty === difficultyAtFetch;
+      // `here`, the opponent difficulty was not flipped meanwhile and the player did not take the
+      // bounty (a bounty round keeps its preset, so nothing picked here goes on show): a flip applies
+      // from the next round, so an answer that arrives after it must not touch the opponent on show.
+      const untouched = (): boolean => here() && difficulty === difficultyAtFetch && draft.bounty === 'regular';
       // Targeted difficulty: the counter replaces the normal pick (and the background Jev re-read).
       if (targetedRound(round)) {
         let countered = false;
