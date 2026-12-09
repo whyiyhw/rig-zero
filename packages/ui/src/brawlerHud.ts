@@ -10,10 +10,11 @@ import { AI_INTENT_KEYS, CHASSIS_IDS, SLOT_IDS, type ChassisId, type Loadout, ty
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, KNOB_UNLOCK_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, LOCALE_REGISTRY, localeEntry, type Locale } from '@core/i18n';
-import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf, partInfoOf, ROUND_COUNT } from '@core/parts';
+import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_MIN, OVERCLOCK_RED_MIN, makeBuild, overclockFromIndex, overclockIndexOf, partInfoOf, ROUND_COUNT } from '@core/parts';
 import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
 import type { ThreatKey, AdviceReason } from '@core/guidance';
 import type { SlotId, WinReason } from '@core/clashTypes';
+import { renderDefeatDiagnosis, renderDefeatHint, type DefeatInput } from './postgamePanel';
 import { createCertificateModal, type CertificateModal, type PostgameAct } from './certificateModal';
 import { createChangelogModal, type ChangelogModal } from './changelogModal';
 import { createOnboardingModal, type OnboardingModal } from './onboardingModal';
@@ -407,24 +408,44 @@ function partRows(
   );
 }
 
+/** The machine and the foe of the round just lost, as the diagnosis reads them off the HUD state. */
+export function defeatInputOf(state: HudState): DefeatInput {
+  const x = state as HudState & HudViewExtras & HudBuildExtras;
+  return {
+    reason: x.defeatReason ?? null,
+    build: makeBuild(x.loadout ?? {}, { chassis: x.chassis ?? 'standard', stars: x.stars ?? {}, overclock: x.overclock ?? OVERCLOCK_MIN }),
+    enemy: x.intel ? x.intel.build : null,
+  };
+}
+
+/** The repair bench's diagnosis: the whole block the first visit, one quiet line once folded. */
+export function renderRepairStrip(state: HudState, locale: Locale, folded: boolean): string {
+  const M = MESSAGES[locale];
+  const R = M.repair;
+  const input = defeatInputOf(state);
+  const toggle = input.reason
+    ? folded
+      ? `<button class="pb-btn pb-diag__toggle" type="button" data-act="diagExpand" aria-expanded="false">${esc(R.detailOpen)}</button>`
+      : `<button class="pb-btn pb-diag__toggle" type="button" data-act="diagCollapse" aria-expanded="true">${esc(R.detailClose)}</button>`
+    : '';
+  const head =
+    `<div class="pb-strip__row1"><strong class="pb-strip__name">${esc(R.title)}</strong>` +
+    `<span class="pb-shield">${Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('')}</span>` +
+    `<span class="pb-strip__slot"></span>${toggle}</div>`;
+  if (!input.reason) return head;
+  return head + (folded ? renderDefeatHint(input, locale) : renderDefeatDiagnosis(input, locale));
+}
+
 /** The single compact info strip above the candidates: at most three lines, never over the machine. */
 export function renderStrip(
   state: HudState,
   locale: Locale,
   info: { part: PartId; star: StarLevel; mounted?: { readonly undoable: boolean; readonly slot: SlotId } | null } | null,
+  diagnosisFolded = false,
 ): string {
   const x = state as HudState & HudViewExtras;
   const M = MESSAGES[locale];
-  if (state.phase === 'repair') {
-    const reason = x.defeatReason;
-    return (
-      `<div class="pb-strip__row1"><strong class="pb-strip__name">${esc(M.repair.title)}</strong>` +
-      `<span class="pb-shield">${Array.from({ length: state.integrityMax }, (_, i) => `<span class="pb-cell${i < state.integrity ? '' : ' pb-cell--lost'}"></span>`).join('')}</span></div>` +
-      (reason
-        ? `<div class="pb-strip__why">${esc(formatMessage(M.repair.why, { reason: M.certificate.reasons[reason] }))}</div><div class="pb-strip__row3 pb-strip__fix">${esc(M.repair.advice[reason])}</div>`
-        : '')
-    );
-  }
+  if (state.phase === 'repair') return renderRepairStrip(state, locale, diagnosisFolded);
   if (x.notice) return `<div class="pb-strip__say pb-strip__say--notice" role="status">${esc(x.notice)}</div>`;
   if (x.preview) return partRows(x.preview.part, x.preview.toStar, locale, x.preview, 'closePreview');
   if (info) return partRows(info.part, info.star, locale, null, 'closeInfo', info.mounted ?? null);
@@ -683,6 +704,12 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   let tipOccasion = '';
   /** The compact repair line was expanded to the whole rule for this visit. */
   let tipExpanded = false;
+  /** The repair diagnosis block was folded to one quiet line for this visit. */
+  let diagnosisFolded = false;
+  /** Per-run repair counter: the first bench of a run shows the whole diagnosis, later ones fold. */
+  let diagRunId: number | undefined;
+  let diagRepairsThisRun = 0;
+  let diagOccasion = '';
   let view: HudView | null = null;
   let info: { part: PartId; star: StarLevel; hover: boolean; mounted?: { readonly undoable: boolean; readonly slot: SlotId } | null } | null = null;
   let detail: { part: PartId; star: StarLevel } | null = null;
@@ -770,7 +797,25 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
 
     // info strip (never floats over the machine)
     if (xs.preview) info = null;
-    put(strip, prep ? renderStrip(s, locale, info) : '');
+    // The repair diagnosis: the first bench of a run shows it whole, later ones fold to one quiet
+    // line the player can open again. A new run starts the count over.
+    if (s.phase === 'repair') {
+      if (xs.runId !== diagRunId) {
+        diagRunId = xs.runId;
+        diagRepairsThisRun = 0;
+        diagOccasion = '';
+        diagnosisFolded = false;
+      }
+      const occasion = `${s.round}:${s.integrity}`;
+      if (occasion !== diagOccasion) {
+        diagOccasion = occasion;
+        diagnosisFolded = diagRepairsThisRun > 0;
+        diagRepairsThisRun++;
+      }
+    } else {
+      diagOccasion = '';
+    }
+    put(strip, prep ? renderStrip(s, locale, info, s.phase === 'repair' && diagnosisFolded) : '');
     strip.style.display = prep ? 'flex' : 'none';
     strip.style.bottom = `${deckBar}px`;
     // Hug the content (a one-line tip is not a tall empty card); never grow past the reserved row.
@@ -1021,6 +1066,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         if ((TIP_IDS as readonly string[]).includes(id)) closeTip(id, a.act === 'tipExpand');
         break;
       }
+      case 'diagCollapse':
+        diagnosisFolded = true;
+        paint();
+        break;
+      case 'diagExpand':
+        diagnosisFolded = false;
+        paint();
+        break;
       case 'refit':
         overlay = 'chassis';
         paint();

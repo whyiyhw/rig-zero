@@ -260,6 +260,16 @@ export const BRAWLER_CSS = `
 .pb-strip__row3 { font-size: 12px; font-weight: 700; color: #1e1f22; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .pb-strip__why { color: #c0392b; font-weight: 900; font-size: 13px; }
 .pb-strip__fix { font-size: 13px; font-weight: 800; }
+/* Repair-bench diagnosis: the verdict event, one trade-off, then one line of background / knob note */
+.pb-diag { display: flex; flex-direction: column; gap: 2px; }
+.pb-diag__cause { display: flex; align-items: center; gap: 6px; color: #c0392b; font-weight: 900; font-size: 13px; }
+.pb-diag__cause > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pb-diag__tip { font-size: 12.5px; font-weight: 800; overflow-wrap: anywhere; }
+.pb-diag__bg { font-size: 11.5px; font-weight: 700; color: #3a3d43; overflow-wrap: anywhere; }
+.pb-diag__toggle { flex: none; }
+.pb-diag--hint { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 800; color: #5c6370; }
+.pb-diag--hint > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pb-diag--summary { gap: 3px; }
 .pb-strip__say { font-size: 13px; font-weight: 800; line-height: 1.4; }
 .pb-strip__say--idle { color: #5a5c60; text-align: center; font-weight: 700; }
 .pb-strip__say--lever { color: #c0392b; }

@@ -4,11 +4,11 @@
  */
 
 import { challengeLink } from '@core/codec';
-import { installedParts } from '@core/parts';
+import { installedParts, makeBuild } from '@core/parts';
 import type { CertificateParams } from '@core/contracts';
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
 import { actionOf, ensureStyles, esc, safeImageSrc, type HostElement } from './uiKit';
-import { renderPostgame } from './postgamePanel';
+import { renderDefeatSummary, renderPostgame } from './postgamePanel';
 
 /** Buttons of the after-the-run block, forwarded as `onPostgame(act, arg)`. */
 export const POSTGAME_ACTS = ['again', 'olpick', 'daily', 'share', 'board'] as const;
@@ -73,6 +73,18 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
   const copyLabel = copy === 'copied' ? C.copied : copy === 'failed' ? C.copyFailed : C.copyLink;
   // Show results first (stamp + serial -> 4:3 photo -> stats -> unlocks/actions), matching a factory slip.
   const pg = p.postgame && !p.archived ? renderPostgame(p.postgame, p.locale) : '';
+  // A scrapped run also says what actually went wrong and the one trade-off worth trying, right
+  // under the verdict line: the certificate is the settlement page of a lost run.
+  const scrap = p.passed || !p.defeatReason
+    ? ''
+    : renderDefeatSummary(
+        {
+          reason: p.defeatReason,
+          build: makeBuild(p.loadout, { chassis: p.chassis, stars: p.stars, overclock: p.overclock }),
+          enemy: null,
+        },
+        p.locale,
+      );
   return (
     `<div class="pb-modal__card" role="dialog" aria-modal="true" aria-label="${esc(v.title)}">` +
     `<div class="pb-modal__head"><span class="pb-cert__stamp${p.passed ? '' : ' pb-cert__stamp--scrap'}">${esc(v.title)}</span>` +
@@ -80,6 +92,7 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
     (v.photo ? `<img class="pb-cert__photo" src="${esc(v.photo)}" alt="${esc(C.photoAlt)}" />` : `<div class="pb-cert__photo" role="img" aria-label="${esc(C.photoAlt)}"></div>`) +
     `<div class="pb-cert__name">${esc(C.model)}: ${esc(v.modelName)}</div>` +
     `<div class="pb-note">${esc(v.verdict)}${p.scrappedBy ? ` · ${esc(C.scrappedBy)}: ${esc(p.scrappedBy)}` : ''}</div>` +
+    scrap +
     (v.highlights.length > 0 ? `<div class="pb-note">${v.highlights.map(esc).join(' · ')}</div>` : '') +
     `<dl class="pb-cert__stats">` +
     `<div><dt>${esc(C.chassis)}</dt><dd>${esc(M.chassis[p.chassis].name)}</dd></div>` +
