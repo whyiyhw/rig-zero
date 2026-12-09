@@ -327,6 +327,38 @@ export const BRAWLER_CSS = `
 .pb-pg__row.is-me { background: #fff1a8; font-weight: 900; }
 .pb-pg__row b { font-weight: 900; }
 
+/* ---- how to play: one-shot tips under the top bar, the tour docked between the bar and the rig ---- */
+.pb-tip { position: fixed; top: 84px; left: 8px; right: 8px; margin: 0 auto; max-width: 640px; display: none; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 8px; background: #fff6c8; border: 2.5px solid #141416; border-radius: 10px; box-shadow: 3px 3px 0 #141416; pointer-events: auto; z-index: 16; font-size: 12.5px; font-weight: 800; line-height: 1.4; }
+.pb-tip__say { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.pb-tip__btn { min-height: 40px; min-width: 44px; padding: 0 10px; font-size: 12px; box-shadow: 2px 2px 0 #141416; }
+.pb-tip__btn--go { background: #ff5a1f; }
+/* Docked between the top bar and the rig, not laid over the page: the machine, the belt and the
+   start button stay visible and tappable, and only taps that land on the card are taken. Its
+   height is capped short of the machine top on a 360x740 phone (200px), with the body scrolling
+   inside and the two buttons pinned at the bottom so neither Next nor Skip can ever be pushed out. */
+/* Stacking: under every sheet (a modal's backdrop at 50, the codex / notes at 60, the language
+   list at 130) and over the HUD chrome it must not be confused with (strip / knob / chips 13-16).
+   A sheet opened while the card is up therefore covers it cleanly, and closing that sheet puts the
+   reader back where they were - the card is never a modal and never hides behind the page. */
+.pb-tour { position: fixed; top: 54px; left: 8px; right: 8px; margin: 0 auto; width: min(560px, calc(100cqw - 16px)); max-height: min(200px, 27cqh); display: none; pointer-events: auto; z-index: 45; background: #ededeb; border: 3px solid #141416; border-radius: 12px; box-shadow: 5px 5px 0 #141416; padding: 8px 10px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #1e1f22; }
+.pb-tour--open { display: flex; flex-direction: column; overflow: hidden; }
+.pb-tour *, .pb-tip * { box-sizing: border-box; margin: 0; padding: 0; }
+.pb-tour__card { display: flex; flex-direction: column; gap: 5px; min-height: 0; flex: 1 1 auto; }
+.pb-tour__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex: none; }
+.pb-tour__heading { min-width: 0; display: flex; flex-direction: column; }
+.pb-tour__name { font-size: 12.5px; font-weight: 900; letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.pb-tour__step { font-size: 10px; font-weight: 800; letter-spacing: 0.08em; color: #5a5c60; }
+.pb-tour__close { width: 34px; min-width: 34px; min-height: 34px; padding: 0; flex: none; box-shadow: 2px 2px 0 #141416; }
+.pb-tour__body { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pb-tour__title { font-size: 13.5px; font-weight: 900; line-height: 1.3; overflow-wrap: anywhere; }
+.pb-tour__lines { list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; font-weight: 700; line-height: 1.38; }
+.pb-tour__lines li { overflow-wrap: anywhere; }
+.pb-tour__foot { margin-top: 2px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.pb-tour__dots { display: flex; gap: 5px; flex: none; }
+.pb-tour__dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #141416; background: #c4c4be; }
+.pb-tour__dot.is-on { background: #ff5a1f; }
+.pb-tour__actions { display: flex; gap: 6px; flex: 1 1 auto; min-width: 0; justify-content: flex-end; }
+.pb-tour__btn { min-height: 44px; flex: 1 1 0; min-width: 0; max-width: 140px; padding: 0 8px; white-space: normal; text-align: center; }
 /* ---- release notes: one quiet version line under the menu buttons; the sheet opens on demand ---- */
 .pb-menu__ver { padding-top: 6px; border-top: 1.5px dashed #b9b9b2; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; color: #5a5c60; text-align: right; white-space: nowrap; }
 .pb-modal--rel { z-index: 60; }

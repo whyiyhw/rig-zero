@@ -16,3 +16,5 @@ packages/assets/raw/
 
 # local review screenshots (kept on disk, never committed)
 docs/screenshots/
+.seek/
+.tmp-probe/

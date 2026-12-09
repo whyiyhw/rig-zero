@@ -8,7 +8,7 @@
 
 import { AI_INTENT_KEYS, CHASSIS_IDS, SLOT_IDS, type ChassisId, type Loadout, type PartId, type RoundStatus, type StarLevel, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
-import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, type BountyMode } from '@core/draft';
+import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, KNOB_UNLOCK_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, LOCALE_REGISTRY, localeEntry, type Locale } from '@core/i18n';
 import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf, partInfoOf, ROUND_COUNT } from '@core/parts';
 import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
@@ -16,6 +16,8 @@ import type { ThreatKey, AdviceReason } from '@core/guidance';
 import type { SlotId, WinReason } from '@core/clashTypes';
 import { createCertificateModal, type CertificateModal, type PostgameAct } from './certificateModal';
 import { createChangelogModal, type ChangelogModal } from './changelogModal';
+import { createOnboardingModal, type OnboardingModal } from './onboardingModal';
+import { createSeenStore, TIP_IDS, type SeenStore, type TipId } from './onboardingPref';
 import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
@@ -69,6 +71,8 @@ export interface BrawlerHudOptions {
   readonly getCodexProgress?: () => CodexProgress;
   /** Out-of-run parts unlocked so far (v0.3): the codex shows the others as locked, with how to unlock. */
   readonly getUnlockedParts?: () => readonly PartId[];
+  /** What this player has already read (default: the real store; `?test=1` keeps it in memory). */
+  readonly seen?: SeenStore;
 }
 
 /** Build details the entry may pass along on `HudState` for the star pills; all optional. */
@@ -251,6 +255,7 @@ export function renderUtilRow(locale: Locale, view: HudView = 'prep', muted = fa
 export function renderActions(locale: Locale): string {
   const M = MESSAGES[locale];
   return (
+    `<button class="pb-btn" type="button" data-act="tour">${esc(M.onboarding.menu)}</button>` +
     `<button class="pb-btn" type="button" data-act="codex">${esc(M.hud.codex)}</button>` +
     `<button class="pb-btn" type="button" data-act="garage">${esc(M.garage.button)}</button>` +
     `<button class="pb-btn" type="button" data-act="badges">${esc(M.garage.tabBadges)}</button>` +
@@ -432,6 +437,36 @@ export function renderStrip(
   return `<div class="pb-strip__say pb-strip__say--idle">${esc(M.info.tapToRead)}</div>`;
 }
 
+export type TipChoice =
+  | { readonly kind: 'overclock' }
+  | { readonly kind: 'repair'; readonly full: boolean; readonly left: number; readonly cells: number }
+  | { readonly kind: 'bounty' }
+  | null;
+
+/**
+ * One-shot tips, positioned under the top bar so they never sit on the machine or the start button:
+ * the knob the round it unlocks, the repair bench (the whole rule the first time, one line after
+ * that, expandable on demand), and the first bounty round. Weighed wording only (`M.tips`).
+ */
+export function renderTip(tip: TipChoice, locale: Locale): string {
+  if (!tip) return '';
+  const T = MESSAGES[locale].tips;
+  const M = MESSAGES[locale];
+  const say =
+    tip.kind === 'overclock'
+      ? T.overclock
+      : tip.kind === 'bounty'
+        ? T.bounty
+        : tip.full
+          ? formatMessage(T.repairFull, { left: tip.left, cells: tip.cells })
+          : T.repairShort;
+  const actions =
+    tip.kind === 'repair' && !tip.full
+      ? `<button class="pb-btn pb-tip__btn" type="button" data-act="tipExpand" data-arg="${tip.kind}">${esc(M.info.details)}</button>`
+      : `<button class="pb-btn pb-tip__btn pb-tip__btn--go" type="button" data-act="tipDismiss" data-arg="${tip.kind}">${esc(T.dismiss)}</button>`;
+  return `<div class="pb-tip__say" data-tip="${tip.kind}">${esc(say)}</div>` + actions;
+}
+
 export function renderSlotTag(state: HudState, locale: Locale): string {
   const t = (state as HudState & HudViewExtras).slotTag;
   if (!t) return '';
@@ -543,6 +578,8 @@ export interface BrawlerHud extends HudController {
   readonly garage: GarageModal;
   /** Release notes sheet; opened only from the menu's entry. */
   readonly changelog: ChangelogModal;
+  /** The three-screen "how to play": shown once by itself, then from the menu's entry. */
+  readonly onboarding: OnboardingModal;
   getLocale(): Locale;
   getView(): HudView;
   /** `mounted`: the part sits on the machine; `undoable` = this round's pick (offer "Take off"). */
@@ -634,8 +671,18 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   const wipe = make('pb-wipe');
   const upright = make('pb-upright');
   const langEl = make('pb-lang__sheet');
+  // tip host sits in the HUD flow (fixed, under the top bar, above the machine): its place only
+  const tipEl = make('pb-tip');
   let langOpen = false;
   let menuOpen = false;
+  /** What this player has read: the tour once, each mechanic once. */
+  const seenStore: SeenStore = options.seen ?? createSeenStore();
+  let seen = seenStore.get();
+  /** The tip on screen is dismissed for this occasion (a new repair / round starts a new one). */
+  let tipClosed: TipId | null = null;
+  let tipOccasion = '';
+  /** The compact repair line was expanded to the whole rule for this visit. */
+  let tipExpanded = false;
   let view: HudView | null = null;
   let info: { part: PartId; star: StarLevel; hover: boolean; mounted?: { readonly undoable: boolean; readonly slot: SlotId } | null } | null = null;
   let detail: { part: PartId; star: StarLevel } | null = null;
@@ -659,6 +706,16 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   });
   // Closed until the menu's entry is tapped: nothing about the version ever opens by itself.
   const changelog = createChangelogModal(root, { locale });
+  // One-shot: opened once by itself on a machine that has never read it, then only from the menu.
+  const onboarding = createOnboardingModal(root, {
+    locale,
+    onClose(how) {
+      seen = { tour: true, tips: seen.tips };
+      seenStore.save(seen);
+      if (how === 'done' || how === 'skip') menuOpen = false;
+      paint();
+    },
+  });
   const garage = createGarageModal(root, {
     locale,
     getEntries: () => [],
@@ -760,8 +817,23 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     }
     lastPred = j;
     put(pred, prep ? renderPred(s, locale, predDelta) : '');
-    pred.style.display = prep ? 'flex' : 'none';
 
+    // the first-run tour: prep page only, never while a sheet already owns the page. Opening it
+    // happens before the chip's own display is decided, so the very first paint never leaves the
+    // impact chip beside the card for a frame. (A sheet opened *after* it - the language list - is
+    // drawn above it and is not a reason to fold the card: the reader keeps their place.)
+    if (s.phase === 'build' && seenStore.allowed && !seen.tour && !onboarding.isOpen() && !langOpen && !codex.isOpen() && !garage.isOpen() && !changelog.isOpen() && !certificate.isOpen() && !overlay) {
+      onboarding.open();
+    } else if (!prep && onboarding.isOpen()) {
+      onboarding.hide();
+    }
+    // the tour owns the strip between the top bar and the rig while it is up: the chip steps aside
+    pred.style.display = prep && !onboarding.isOpen() ? 'flex' : 'none';
+    // one-shot tips: under the top bar, clear of the machine and the start button, and never under
+    // the tour (the tour owns that strip until it is read)
+    const tipMarkup = prep && seenStore.allowed && !onboarding.isOpen() ? renderTip(tipNow(s), locale) : '';
+    put(tipEl, tipMarkup);
+    tipEl.style.display = tipMarkup ? 'flex' : 'none';
     put(slotChips, prep ? renderSlotChips(s, locale) : '');
     spreadChips(slotChips as HTMLElement);
     put(slotTag, prep ? renderSlotTag(s, locale) : '');
@@ -820,12 +892,53 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     else certificate.hide();
   };
 
+  /**
+   * Which one-shot tip belongs on screen right now, or null: an unread mechanic that has just
+   * appeared. A tip is not a modal - it explains, it never blocks the launch key.
+   */
+  const tipNow = (s: HudState): TipChoice => {
+    const x = s as HudState & HudViewExtras;
+    if (viewOfPhase(s.phase) !== 'prep') return null;
+    const round = Math.min(ROUND_COUNT, Math.max(1, s.round));
+    const occasion = `${s.phase}:${round}:${s.integrity}`;
+    if (occasion !== tipOccasion) {
+      tipOccasion = occasion;
+      tipClosed = null;
+      tipExpanded = false;
+    }
+    const read = (id: TipId): boolean => seen.tips.includes(id);
+    if (s.phase === 'repair') {
+      // The whole rule once; afterwards one compact line that can be expanded again.
+      if (tipClosed === 'repair') return null;
+      return { kind: 'repair', full: !read('repair') || tipExpanded, left: s.integrity, cells: s.integrityMax };
+    }
+    if (round === KNOB_UNLOCK_ROUND && x.knobVisible === true && !read('overclock') && tipClosed !== 'overclock') {
+      return { kind: 'overclock' };
+    }
+    if (round === BOUNTY_OPEN_ROUND && !s.bountyChosen && !read('bounty') && tipClosed !== 'bounty') return { kind: 'bounty' };
+    return null;
+  };
+
+  /** One tap dismisses the tip (or expands the compact repair line): the mechanic counts as read. */
+  const closeTip = (id: TipId, expand = false): void => {
+    if (expand) {
+      tipExpanded = true;
+      paint();
+      return;
+    }
+    tipClosed = id;
+    seen = { tour: seen.tour, tips: [...seen.tips.filter((t) => t !== id), id] };
+    seenStore.save(seen);
+    paint();
+  };
+
   const setLocale = (next: Locale): void => {
     locale = next;
     codex.setLocale(next);
     garage.setLocale(next);
     certificate.setLocale(next);
     changelog.setLocale(next);
+    onboarding.setLocale(next);
     if (ticker.style.display !== 'none') tickerLabel.textContent = MESSAGES[locale].info.totalImpact;
     paint();
   };
@@ -897,6 +1010,17 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         paint();
         changelog.open();
         break;
+      case 'tour':
+        menuOpen = false;
+        paint();
+        onboarding.open();
+        break;
+      case 'tipDismiss':
+      case 'tipExpand': {
+        const id = a.arg as TipId;
+        if ((TIP_IDS as readonly string[]).includes(id)) closeTip(id, a.act === 'tipExpand');
+        break;
+      }
       case 'refit':
         overlay = 'chassis';
         paint();
@@ -1085,6 +1209,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     certificate,
     garage,
     changelog,
+    onboarding,
     getLocale: () => locale,
     getView: () => view ?? 'prep',
     showPartInfo(part, star = 1, mounted) {
@@ -1104,6 +1229,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         garage.setLocale(locale);
         certificate.setLocale(locale);
         changelog.setLocale(locale);
+        onboarding.setLocale(locale);
       }
       paint();
     },
@@ -1197,11 +1323,13 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       certificate.hide();
       codex.close();
       changelog.close();
+      onboarding.hide();
       garage.dispose();
       root.remove();
       codex.element.remove();
       certificate.element.remove();
       changelog.element.remove();
+      onboarding.element.remove();
     },
   };
 }
