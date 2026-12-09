@@ -142,8 +142,8 @@ describe('repair bench: the whole diagnosis first, then one quiet line', () => {
     expect(out).toContain('data-role="diagnosis-tip"');
     expect(out).toContain('data-role="diagnosis-bg"');
     expect(out).toContain(R.cause.rail);
-    expect(out).toContain(R.axis.ballast.tip);
-    expect(out).toContain(R.axis.ballast.cost);
+    expect(out).toContain(R.axis.lighter.tip);
+    expect(out).toContain(R.axis.lighter.cost);
     // the threat is a line of background, never the stated cause
     expect(out).toContain(MESSAGES.zh.threat.name.lift);
     expect(out).toContain(R.detailClose);
@@ -163,11 +163,12 @@ describe('repair bench: the whole diagnosis first, then one quiet line', () => {
     expect(out).not.toContain('data-role="diagnosis-tip"');
   });
 
-  it('names the machine-side lever: a heavy hull is told to lower its centre, not to add kilos', () => {
+  it('names the machine-side lever: shoved off by a lifter, shed weight - never "add kilos"', () => {
     const heavy = repairState({ loadout: { front: 'anvil', core: 'magnet' }, chassis: 'crawler' });
     const out = renderRepairStrip(heavy, 'zh', false);
-    expect(out).toContain('data-axis="center"');
-    expect(out).toContain(MESSAGES.zh.repair.axis.center.tip);
+    expect(out).toContain('data-axis="lighter"');
+    expect(out).toContain(MESSAGES.zh.repair.axis.lighter.tip);
+    expect(out).not.toContain(MESSAGES.zh.repair.axis.ballast.tip);
   });
 
   it('carries the knob note only when the knob is already hot', () => {

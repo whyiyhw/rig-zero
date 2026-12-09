@@ -6,10 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, INTEGRITY_CELLS } from '@core/draft';
 import { THREAT_CLASSES } from '@core/guidance';
-import { formatMessage, LOCALE_REGISTRY, MESSAGES, type Locale } from '@core/i18n';
+import { LOCALE_REGISTRY, MESSAGES, type Locale } from '@core/i18n';
 import { makeBuild, OVERCLOCK_BLUE_MAX, OVERCLOCK_RED_MIN, OVERCLOCK_YELLOW_MIN } from '@core/parts';
-import { COUNTER_TABLE } from '@core/synergy';
-import { SYNERGY_IDS } from '@core/clashTypes';
 import type { HudState } from '@core/contracts';
 import { renderResult, type HudViewExtras } from '../brawlerHud';
 import { renderFoeHow, renderOpponentCard } from '../partInfo';
@@ -103,7 +101,7 @@ describe('the field notes', () => {
       expect(html).not.toMatch(/\{[a-z]+\}/);
     }
   });
-  it('lists every trick with what it fears, and every synergy with the ones that beat it (from the counter table)', () => {
+  it('lists every trick with what it fears, and says synergies need 2 different parts', () => {
     for (const code of codes) {
       const M = MESSAGES[code];
       const html = renderStrategyHtml(code);
@@ -111,12 +109,18 @@ describe('the field notes', () => {
         expect(html).toContain(esc(M.threat.name[c]));
         expect(html).toContain(esc(M.threat.counter[c]));
       }
-      for (const a of SYNERGY_IDS) for (const b of COUNTER_TABLE[a]) {
-        const row = html.split('<li>').find((li) => li.startsWith(esc(formatMessage(M.strategy.cycleName, { n: M.synergy[a].name }))));
-        expect(row, `${code} ${a}`).toBeDefined();
-        expect(row).toContain(esc(M.synergy[b].name));
-      }
+      for (const l of M.strategy.cycleLines) expect(html).toContain(esc(l));
       if (code === 'en') expect(html).not.toMatch(CJK);
     }
+    expect(MESSAGES.zh.strategy.cycleLines[0]).toMatch(/2 种不同/);
+  });
+  it('never claims what the clash does not do: no centre of mass, no sideways moves, lifters are not beaten by weight', () => {
+    for (const code of codes) {
+      const M = MESSAGES[code];
+      const all = [renderStrategyHtml(code), ...Object.values(M.repair.axis).flatMap((a) => [a.tip, a.cost]), ...Object.values(M.threat.counter)].join('\n');
+      expect(all).not.toMatch(code === 'zh' ? /重心|侧身|侧向/ : /\bcentre\b|\bcenter\b|sideways|angle/i);
+    }
+    expect(MESSAGES.zh.threat.counter.lift).toMatch(/轻/);
+    expect(MESSAGES.zh.brief.reason.light).toMatch(/轻/);
   });
 });

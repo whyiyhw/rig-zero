@@ -963,13 +963,14 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
       if (tipClosed === 'repair') return null;
       return { kind: 'repair', full: !read('repair') || tipExpanded, left: s.integrity, cells: s.integrityMax };
     }
+    // Round 3's own first-time note is the bounty trade: it goes first, even if a knob tip is pending.
+    if (round === BOUNTY_OPEN_ROUND && !s.bountyChosen && !read('bounty') && tipClosed !== 'bounty') return { kind: 'bounty' };
     // The knob is explained the moment it is first turned (or, left alone, from KNOB_TIP_LATE_ROUND):
     // round 2 already carries the briefing on the foe, and one new idea per screen is the rule.
     const knobTouched = (x.overclock ?? OVERCLOCK_MIN) > OVERCLOCK_MIN;
     if (round >= KNOB_UNLOCK_ROUND && x.knobVisible === true && (knobTouched || round >= KNOB_TIP_LATE_ROUND) && !read('overclock') && tipClosed !== 'overclock') {
       return { kind: 'overclock' };
     }
-    if (round === BOUNTY_OPEN_ROUND && !s.bountyChosen && !read('bounty') && tipClosed !== 'bounty') return { kind: 'bounty' };
     return null;
   };
 

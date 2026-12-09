@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { MachineBuild } from '../clashTypes';
-import { DEFEAT_AXES, DEFEAT_BALLAST_MASS, DEFEAT_CAUSES, diagnoseDefeat, threatOfPart, threatClassOf } from '../guidance';
+import { DEFEAT_AXES, DEFEAT_CAUSES, diagnoseDefeat, threatOfPart, threatClassOf } from '../guidance';
 import { CHASSIS_SPECS, makeBuild, massOfBuild, OVERCLOCK_MIN, OVERCLOCK_YELLOW_MIN } from '../parts';
 import { PART_IDS, type PartId, type WinReason } from '../clashTypes';
 
-/** Light enough that the shove needs more kilos, not a lower centre. */
+/** A light machine. */
 const light: MachineBuild = makeBuild({ back: 'rocket' }, { chassis: 'feather' });
-/** Already heavy: a heavier machine only trades mobility, the lever is its centre. */
+/** A heavy machine. */
 const heavy: MachineBuild = makeBuild({ front: 'anvil', core: 'magnet' }, { chassis: 'crawler' });
 const foeLift: MachineBuild = makeBuild({ front: 'spring', back: 'rocket' });
 const foeBlast: MachineBuild = makeBuild({ core: 'bomb', back: 'rocket' });
@@ -17,8 +17,8 @@ const LOSSES: readonly WinReason[] = ['out_of_bounds', 'core_destroyed', 'mutual
 
 describe('defeat diagnosis: the cause is the verdict event, never the threat class', () => {
   it('reads each lost verdict as its own cause and names one axis of tuning', () => {
-    expect(diagnoseDefeat('out_of_bounds', light, foeLift)).toMatchObject({ cause: 'rail', axis: 'ballast' });
-    expect(diagnoseDefeat('out_of_bounds', heavy, foeLift)).toMatchObject({ cause: 'rail', axis: 'center' });
+    expect(diagnoseDefeat('out_of_bounds', light, foePunch)).toMatchObject({ cause: 'rail', axis: 'ballast' });
+    expect(diagnoseDefeat('out_of_bounds', heavy, foeLift)).toMatchObject({ cause: 'rail', axis: 'lighter' });
     expect(diagnoseDefeat('core_destroyed', light, foeBlast)).toMatchObject({ cause: 'durability', axis: 'hp' });
     expect(diagnoseDefeat('mutual_destruction', light, foePunch)).toMatchObject({ cause: 'trade', axis: 'hp' });
     expect(diagnoseDefeat('timeout', light, foeSpeed)).toMatchObject({ cause: 'clock', axis: 'thrust' });
@@ -34,10 +34,12 @@ describe('defeat diagnosis: the cause is the verdict event, never the threat cla
     }
   });
 
-  it('a heavy machine is told to lower its centre, a light one to add ballast', () => {
-    // Moored to the real chassis table, not a copied number.
-    expect(massOfBuild(light)).toBeLessThan(DEFEAT_BALLAST_MASS);
-    expect(massOfBuild(heavy)).toBeGreaterThanOrEqual(DEFEAT_BALLAST_MASS);
+  it('shoved off by a lifter: shed weight (a wedge only gets under a heavier machine); by anything else: ballast', () => {
+    for (const me of [light, heavy]) {
+      expect(diagnoseDefeat('out_of_bounds', me, foeLift)!.axis).toBe('lighter');
+      for (const foe of [foeBlast, foeSpeed, foePunch, null]) expect(diagnoseDefeat('out_of_bounds', me, foe)!.axis).toBe('ballast');
+    }
+    expect(massOfBuild(heavy)).toBeGreaterThan(massOfBuild(light));
     expect(CHASSIS_SPECS.crawler.mass).toBeGreaterThan(0);
   });
 

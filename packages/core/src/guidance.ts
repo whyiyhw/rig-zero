@@ -5,7 +5,7 @@
  */
 import { SLOT_IDS, type MachineBuild, type PartId, type SlotId, type StarLevel, type WinReason } from './clashTypes';
 import type { DraftState } from './draft';
-import { OVERCLOCK_YELLOW_MIN, PART_SPECS, installedParts, massOfBuild, partMaxHp, partMass, partPower, partThrust, suggestSlot } from './parts';
+import { OVERCLOCK_YELLOW_MIN, PART_SPECS, installedParts, partMaxHp, partMass, partPower, partThrust, suggestSlot } from './parts';
 
 export interface InstallPreview {
   readonly uid: string;
@@ -148,7 +148,7 @@ export function describeDrop(
 }
 
 export type ThreatKey = 'lift' | 'blast' | 'speed' | 'punch' | 'plain';
-export type AdviceReason = 'mass' | 'hp' | 'power';
+export type AdviceReason = 'light' | 'hp' | 'power';
 
 /** The four threat classes that carry a counter line (a `plain` build carries none of them). */
 export const THREAT_CLASSES = ['lift', 'blast', 'speed', 'punch'] as const;
@@ -177,7 +177,7 @@ export function threatClassOf(threat: ThreatKey): ThreatClass | null {
 // ---------------------------------------------------------------------------
 
 /** Adjustment axes a diagnosis may name: a category of tuning, never a specific part. */
-export const DEFEAT_AXES = ['ballast', 'center', 'hp', 'thrust'] as const;
+export const DEFEAT_AXES = ['ballast', 'lighter', 'hp', 'thrust'] as const;
 export type DefeatAxis = (typeof DEFEAT_AXES)[number];
 
 /** The real event that ended the round, read off the verdict (a win reason, as a cause). */
@@ -197,8 +197,6 @@ export interface DefeatDiagnosis {
   readonly hot: boolean;
 }
 
-/** From this hull weight on, more ballast stops helping a shoved machine: the lever is its centre. */
-export const DEFEAT_BALLAST_MASS = 30;
 
 /**
  * What actually went wrong, and the one axis worth adjusting, derived from the verdict event and
@@ -210,8 +208,10 @@ export function diagnoseDefeat(reason: WinReason, build: MachineBuild, enemy: Ma
   const threat = enemy ? threatOf(enemy) : 'plain';
   switch (reason) {
     case 'out_of_bounds':
-      // Already heavy enough that the shove needs a lower centre, not more kilos.
-      return { reason, cause: 'rail', axis: massOfBuild(build) >= DEFEAT_BALLAST_MASS ? 'center' : 'ballast', threat, hot };
+      // An ordinary shove is divided by mass, so ballast helps - except against a wedge, spring or
+      // mirror: those only get under a heavier machine and fling it by the weight ratio, so the lever
+      // there is to stop outweighing it (clash.ts canWedgeLift / fling / knockMultOf).
+      return { reason, cause: 'rail', axis: threat === 'lift' ? 'lighter' : 'ballast', threat, hot };
     case 'core_destroyed':
       return { reason, cause: 'durability', axis: 'hp', threat, hot };
     case 'mutual_destruction':
@@ -245,10 +245,12 @@ export function threatOf(enemy: MachineBuild): ThreatKey {
 export function adviseOffer(enemy: MachineBuild | null, offers: readonly { uid: string; part: PartId }[]): OfferAdvice | null {
   if (!enemy || offers.length === 0) return null;
   const threat = threatOf(enemy);
-  const key: AdviceReason = threat === 'lift' ? 'mass' : threat === 'plain' ? 'power' : 'hp';
+  // Against a lifter the answer is staying light: a wedge only gets under a heavier machine, and a
+  // spring or wedge flings by the foe-to-self weight ratio (clash.ts canWedgeLift / fling).
+  const key: AdviceReason = threat === 'lift' ? 'light' : threat === 'plain' ? 'power' : 'hp';
   const score = (part: PartId): number => {
     const sp = PART_SPECS[part];
-    return key === 'mass' ? sp.mass : key === 'power' ? sp.power * 100 + sp.hp / 10 : sp.hp;
+    return key === 'light' ? -sp.mass : key === 'power' ? sp.power * 100 + sp.hp / 10 : sp.hp;
   };
   let best = offers[0];
   for (const o of offers) if (score(o.part) > score(best.part)) best = o;

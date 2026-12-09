@@ -185,7 +185,7 @@ export interface ClashMessages {
   readonly brief: {
     readonly threat: Readonly<Record<'lift' | 'blast' | 'speed' | 'punch' | 'plain', string>>;
     readonly recommend: string;
-    readonly reason: Readonly<Record<'mass' | 'hp' | 'power', string>>;
+    readonly reason: Readonly<Record<'light' | 'hp' | 'power', string>>;
   };
   /** The four trick classes: one name, and the one line of what that trick fears (diagnosis + codex). */
   readonly threat: {
@@ -243,11 +243,8 @@ export interface ClashMessages {
     /** One row per trick class: `{name}` — `{what}`; then what it fears: `{counter}`. */
     readonly trickRow: string;
     readonly cycleTitle: string;
-    /** `{a}` loses to `{b}` (names of synergies, from the counter table, each wrapped by `cycleName`). */
-    readonly cycleRow: string;
-    /** How one synergy name is set off in a counter row (`{n}`). */
-    readonly cycleName: string;
-    readonly cycleNote: string;
+    /** How synergies switch on (2 / 3 distinct parts) and where to read them. */
+    readonly cycleLines: readonly string[];
     readonly knobTitle: string;
     /** `{blue}` / `{yellow}` / `{red}` are filled from the knob constants. */
     readonly knobLines: readonly string[];
@@ -645,7 +642,7 @@ const ZH_MESSAGES: ClashMessages = {
       },
       recommend: '推荐「{name}」：{reason}',
       reason: {
-        mass: '更重，不容易被挑飞',
+        light: '更轻，铲子铲不起、弹簧也挑不高',
         hp: '更耐撞，扛得住冲击',
         power: '撞击加成更高，先手压制',
       },
@@ -658,10 +655,10 @@ const ZH_MESSAGES: ClashMessages = {
         punch: '重拳流',
       },
       counter: {
-        lift: '够重、重心够低的车',
+        lift: '比它轻的车——铲子只铲得起更重的车，越重被挑得越高越远',
         blast: '皮厚、扛得住那一下的车',
         speed: '吃得住首撞、再慢慢耗它的车',
-        punch: '先手和侧身——别跟它正面硬碰',
+        punch: '耐久堆厚、推力够猛的车——正面对撞也不吃亏',
       },
     },
     hint: {
@@ -694,17 +691,19 @@ const ZH_MESSAGES: ClashMessages = {
       close: '关闭',
       winTitle: '怎么赢一局',
       winLines: [
-        '把对手顶出轨道，或打穿它的底盘，就赢；时限到了比双方剩下的耐久，打平算你赢',
-        '重量：越重越难被顶出轨道，但冲得慢',
+        '把对手顶出轨道，或打穿它的底盘，就赢；时限到了按双方剩余耐久的比例判，打平算你赢',
+        '重量：越重越难被普通撞击顶出轨道，但冲得慢，还更怕铲子和弹簧',
         '推力：冲得越猛撞得越狠，也能抢在时限前收工',
         '耐久：越厚越扛打，能硬吃对手那一下',
       ],
       trickTitle: '四种套路，怎么破',
       trickRow: '{name}：{what}。怕{counter}',
-      cycleTitle: '羁绊克制',
-      cycleRow: '{a} 怕 {b}',
-      cycleName: '「{n}」',
-      cycleNote: '同一羁绊装 2 件起效；对手预览和悬赏卡上的图标就是它押的羁绊',
+      cycleTitle: '羁绊',
+      cycleLines: [
+        '同一羁绊装 2 种不同零件起效，3 种解锁额外效果；同一零件叠星不算两种',
+        '对手预览和悬赏卡上的图标，就是它押的羁绊',
+        '各羁绊的效果在 ☰ 菜单「图鉴」里',
+      ],
       knobTitle: '超频怎么拧',
       knobLines: [
         '蓝区（×{blue} 以内）：放心拧，撞得更狠，没有风险',
@@ -1020,11 +1019,11 @@ const ZH_MESSAGES: ClashMessages = {
         rail: '整车被顶出轨道',
         durability: '底盘被打穿',
         trade: '同归于尽，裁决吃亏',
-        clock: '时限内没打出结果',
+        clock: '时限到，剩余耐久比例输给了对手',
       },
       axis: {
         ballast: { tip: '再加一点配重，把被顶开的那一下吃掉', cost: '推力和机动，先手可能没了' },
-        center: { tip: '把重量往车身中段挪、压低重心', cost: '两端的防护和冲击，会换成别的弱点' },
+        lighter: { tip: '减点重量，别比它重——它的铲子和弹簧专挑重车', cost: '被普通撞击推开时更吃亏' },
         hp: { tip: '把耐久再堆厚一点，硬吃这一撞', cost: '同样的选件预算，冲击和速度就少一分' },
         thrust: { tip: '把推力再往上顶一点，抢在时限前收工', cost: '车身稳定，超频调高还更容易震脱零件' },
       },
@@ -1033,7 +1032,7 @@ const ZH_MESSAGES: ClashMessages = {
       again: '上次输在{cause}',
       detailOpen: '看诊断',
       detailClose: '收起',
-      hotNote: '旋钮已在黄区：发射时零件可能被震脱。',
+      hotNote: '旋钮已过蓝区：发射时零件可能被震脱。',
     },
     codex: {
       title: '零件图鉴',
@@ -1087,12 +1086,12 @@ const ZH_MESSAGES: ClashMessages = {
         party_horn: '很轻的顶舱件，补一点冲击',
       },
       partCounter: {
-        rocket: '靠耐久和侧身角度扛过直推，别和它比直线',
+        rocket: '靠耐久扛过直推，或用更高推力先撞到它',
         firework: '先手贴脸，别让它拖到第二段脉冲',
         twin_turbo: '速战速决，拖得越久它推得越狠',
-        nitro_brake: '被刹停时别硬顶，留一次侧向发力',
+        nitro_brake: '被刹停时别硬顶，留足推力再冲一次',
         gas_canister: '先拆它的尾部，避免在它旁边收尾',
-        warp_thruster: '开局把重心压低，少吃一次瞬冲的位移',
+        warp_thruster: '堆厚耐久和重量，吃住一次瞬冲的位移',
         oil_sprayer: '压住车重，或避开它铺油的那半场',
         magnet: '前排换成抢不动的大件，让它吸空',
         reflect_mirror: '少打正面，反弹回来的正是你自己的力',
@@ -1177,7 +1176,7 @@ const ZH_MESSAGES: ClashMessages = {
         out_of_bounds: '被撞出轨道',
         core_destroyed: '底盘击毁',
         mutual_destruction: '同归于尽，按剩余完整性裁决',
-        timeout: '时限到，没撞出结果',
+        timeout: '时限到，按剩余耐久比例判',
       },
     },
     ghost: {
@@ -1434,7 +1433,7 @@ const EN_MESSAGES: ClashMessages = {
       },
       recommend: 'Try "{name}": {reason}',
       reason: {
-        mass: 'heavier, harder to fling',
+        light: 'lighter - a wedge cannot get under it and a spring flings it lower',
         hp: 'tougher, takes the hit',
         power: 'more impact, strike first',
       },
@@ -1447,10 +1446,10 @@ const EN_MESSAGES: ClashMessages = {
         punch: 'Heavy hitter',
       },
       counter: {
-        lift: 'a heavy machine with a low centre',
+        lift: 'a machine lighter than it - a wedge only gets under a heavier machine, and the heavier you are the higher you fly',
         blast: 'a thick-skinned machine that survives the blast',
         speed: 'one that eats the first hit, then grinds it down',
-        punch: 'reach and angles - never a head-on trade',
+        punch: 'a machine with thick durability and strong thrust - then the head-on trade is even',
       },
     },
     hint: {
@@ -1483,17 +1482,19 @@ const EN_MESSAGES: ClashMessages = {
       close: 'Close',
       winTitle: 'How a round is won',
       winLines: [
-        'Shove the foe off the rail or break its hull and you win; when the clock runs out, more durability left wins - and a tie goes to you',
-        'Weight: the heavier you are, the harder you are to shove off - but you charge slower',
+        'Shove the foe off the rail or break its hull and you win; when the clock runs out, the higher share of durability left wins - a tie goes to you',
+        'Weight: the heavier you are, the harder ordinary hits shove you - but you charge slower, and wedges and springs love heavy machines',
         'Thrust: the harder you charge, the harder you hit, and you finish before the clock does',
         'Durability: the thicker you are, the more hits you can take head-on',
       ],
       trickTitle: 'Four tricks and their answers',
       trickRow: '{name}: {what}. It fears {counter}',
-      cycleTitle: 'Synergy counters',
-      cycleRow: '{a} loses to {b}',
-      cycleName: '{n}',
-      cycleNote: 'A synergy wakes up at 2 matching parts; the icon on the opponent sheet and the bounty card is the synergy it leans on',
+      cycleTitle: 'Synergies',
+      cycleLines: [
+        'A synergy wakes up at 2 different parts and adds a perk at 3; stars on one part do not count twice',
+        'The icon on the opponent sheet and the bounty card is the synergy it leans on',
+        'What each synergy does is in the codex (☰ menu)',
+      ],
       knobTitle: 'Turning the knob',
       knobLines: [
         'Blue zone (up to ×{blue}): turn freely - harder hits, no risk',
@@ -1809,11 +1810,11 @@ const EN_MESSAGES: ClashMessages = {
         rail: 'shoved off the rail',
         durability: 'chassis punched through',
         trade: 'mutual kill, judged short',
-        clock: 'timeout, no verdict',
+        clock: 'time ran out and its share of durability left was higher',
       },
       axis: {
         ballast: { tip: 'add a little ballast and eat that shove', cost: 'thrust and mobility, maybe first strike' },
-        center: { tip: 'move weight to the middle and lower the centre', cost: 'armour and impact at both ends' },
+        lighter: { tip: 'shed weight so you are not heavier than it - its wedge and spring prey on heavy machines', cost: 'ordinary hits push you around more' },
         hp: { tip: 'stack more durability and take the hit', cost: 'impact and speed within the same pick budget' },
         thrust: { tip: 'push harder and finish before the clock', cost: 'footing, and a hotter knob shakes parts loose' },
       },
@@ -1822,7 +1823,7 @@ const EN_MESSAGES: ClashMessages = {
       again: 'Last loss: {cause}',
       detailOpen: 'Diagnosis',
       detailClose: 'Fold away',
-      hotNote: 'The knob already sits in the yellow zone: a launch can shake a part loose.',
+      hotNote: 'The knob is already past the blue zone: a launch can shake a part loose.',
     },
     codex: {
       title: 'Unit codex',
@@ -1876,12 +1877,12 @@ const EN_MESSAGES: ClashMessages = {
         party_horn: 'a very light top part for a little extra impact',
       },
       partCounter: {
-        rocket: 'outlast the straight push with durability and angles, never a drag race',
+        rocket: 'outlast the straight push with durability, or out-thrust it to land first',
         firework: 'strike first and stay close, before its second pulse',
         twin_turbo: 'finish it fast; the longer it runs, the harder it pushes',
-        nitro_brake: 'do not brace against the brake, keep an angled burst ready',
+        nitro_brake: 'do not brace against the brake; keep thrust in hand for a second charge',
         gas_canister: 'rip its rear off first and do not finish beside it',
-        warp_thruster: 'keep your centre low and absorb one warp step',
+        warp_thruster: 'add durability and weight to absorb one warp step',
         oil_sprayer: 'watch your mass, or keep off the half of the floor it oils',
         magnet: 'put a part it cannot lift up front and let it grab nothing',
         reflect_mirror: 'hit it less head-on: the bounce is your own force',
@@ -1966,7 +1967,7 @@ const EN_MESSAGES: ClashMessages = {
         out_of_bounds: 'Shoved off the rail',
         core_destroyed: 'Chassis destroyed',
         mutual_destruction: 'Mutual destruction, judged on integrity',
-        timeout: 'Clock ran out, no knockout',
+        timeout: 'Time up - judged on durability share',
       },
     },
     ghost: {

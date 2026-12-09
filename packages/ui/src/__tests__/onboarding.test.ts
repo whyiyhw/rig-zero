@@ -392,6 +392,15 @@ describe('the HUD carries the tour and the tips', () => {
     expect(html(root)).toContain(MESSAGES.zh.tips.bounty);
     expect(html(root)).not.toContain(MESSAGES.zh.tips.overclock);
   });
+  it('round 3 explains the bounty first, even with a knob tip turned on and never dismissed', () => {
+    const { hud, root } = makeHud(testStore({ tour: true }));
+    hud.render(hudState({ round: 2, knobVisible: true, overclock: 1.3 }));
+    expect(html(root)).toContain(MESSAGES.zh.tips.overclock);
+    // the knob tip was ignored, the knob stays turned: round 3 still opens on the bounty trade
+    hud.render(hudState({ round: 3, knobVisible: true, overclock: 1.3 }));
+    expect(html(root)).toContain(MESSAGES.zh.tips.bounty);
+    expect(html(root)).not.toContain(MESSAGES.zh.tips.overclock);
+  });
   it('a knob left alone is still explained once, from round 4', () => {
     const { hud, root } = makeHud(testStore({ tour: true, tips: ['bounty'] }));
     hud.render(hudState({ round: 3, knobVisible: true, overclock: 1 }));

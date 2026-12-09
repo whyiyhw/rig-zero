@@ -11,12 +11,11 @@
    第 2 轮只有对手简报（`adviseOffer`），对手预览顶部是「它的套路 / 怎么破 / 它的弱点」
    （`renderFoeHow`，与简报、败因诊断同源）。读取状态仍存在 `rig0.onboarding.v1`
    （`{"tour":bool,"tips":[...]}`，写失败只是下次再提示）。
-2. **`?test=1` 默认全程不弹、不写任何存储。** 既有 e2e 流程与真实玩家数据互不污染。想验首局弹层
-   的会话用**显式开关** `?test=1&onboarding=1`：这时用真实存储，所以「跳过一次、刷新不再弹」可被
-   验证。新增 e2e 请照抄 `scripts/e2e-two-page.mjs` 里的 `runTour()`。
+2. **`?test=1` 默认不出情境提示、不写任何存储。** 既有 e2e 流程与真实玩家数据互不污染。想验
+   情境提示与菜单里的说明 / 攻略的会话用**显式开关** `?test=1&onboarding=1`：这时用真实存储，所以
+   「提示读过一次、刷新不再出」可被验证。新增 e2e 请照抄 `scripts/e2e-two-page.mjs` 里的 `runTour()`。
 3. **玩法说明不是模态。** 它停靠在顶栏与车之间（`.pb-tour`），车、传送带与底部主按钮始终可见可点，
-   `isModalOpen()` 为 false（不吃空格发车）；只有落在卡片上的点击被它接管。首屏即可跳过，首次对撞
-   前不新增任何必须点击。
+   `isModalOpen()` 为 false（不吃空格发车）；只有落在卡片上的点击被它接管。「攻略」是普通 sheet（锁空格发车，关掉即回）。
 
 ## 情境提示（同一条存储键）
 
@@ -30,10 +29,18 @@
 
 ## 攻略页的数字与配对
 
-攻略页里所有规则数字和配对都从 core 读：超频三区读 `OVERCLOCK_BLUE_MAX / YELLOW_MIN / RED_MIN`，
-悬赏轮读 `BOUNTY_OPEN_ROUND / BOUNTY_LAST_ROUND`，完整性读 `INTEGRITY_CELLS`，羁绊克制读
-`COUNTER_TABLE`，四种套路读 `threat.name / brief.threat / threat.counter`。改规则时攻略自动跟着走，
-`learn.test.ts` 锁住这些接线。写规则类文案前先查代码（例：超时不是判负，按剩余耐久比例裁决、打平算玩家赢）。
+攻略页里所有规则数字都从 core 读：超频三区读 `OVERCLOCK_BLUE_MAX / YELLOW_MIN / RED_MIN`，
+悬赏轮读 `BOUNTY_OPEN_ROUND / BOUNTY_LAST_ROUND`，完整性读 `INTEGRITY_CELLS`，四种套路读
+`threat.name / brief.threat / threat.counter`。改规则时攻略自动跟着走，`learn.test.ts` 锁住这些接线。
+
+**写规则类文案前先查 `clash.ts`，不凭直觉**（2026-12-09 独立审查查出的几条反直觉事实）：
+- 挑飞流（铲子 / 弹簧 / 反射镜）专吃重车：铲子只铲得起比自己重的车，挑飞高度、距离与击退都按
+  「对方 ÷ 自己」的重量比放大。所以对挑飞流的建议是「别比它重」，不是「加重」（`adviseOffer` 推最轻
+  的件，败因诊断走 `lighter` 轴）；普通撞击才是「越重越难推」。
+- 模拟里没有重心、没有侧向移动与角度：文案里不许出现「压低重心」「侧身」「角度」。
+- 超时不是判负：按双方剩余耐久的**比例**裁决，打平算玩家赢（撞墙轮超时才直接算输）。
+- 羁绊按**不同零件**计数：2 种起效、3 种解锁额外效果，同一零件叠星不算两种。
+- `COUNTER_TABLE`（synergy.ts）不进模拟，且两两互克，不要拿它当规则写给玩家。
 
 ## 层级与数字（长期有效的两条）
 

@@ -2052,8 +2052,10 @@ describe('v0.2.2 guidance and banner copy', () => {
       { uid: 'c', part: 'firework' as const },
     ];
     const advice = adviseOffer(spring, offers)!;
-    expect(advice.pick).toBe('b');
-    expect(advice.reason).toBe('mass');
+    // against a lifter the answer is the lightest card: a wedge only gets under a heavier machine
+    const lightest = [...offers].sort((x, y) => PART_SPECS[x.part].mass - PART_SPECS[y.part].mass)[0];
+    expect(advice.pick).toBe(lightest.uid);
+    expect(advice.reason).toBe('light');
     expect(adviseOffer(null, offers)).toBeNull();
   });
 });
