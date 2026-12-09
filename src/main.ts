@@ -404,9 +404,10 @@ function bootstrap(): void {
    * Targeted pick (v0.4): rank the round's pool against the player's last launched build (yielding
    * between clashes so a phone never drops a frame), field the best counter at once (the sim pick),
    * then let Jev choose among the top `COUNTER_K` and swap only while the round is untouched.
-   * True when this flow owns the round (a counter is on show, or the player moved on meanwhile) and
-   * the caller must not place the normal pick; false when there is nothing to counter yet (no
-   * launch, no fair candidate) or the difficulty was flipped meanwhile: the normal pick stands.
+   * True when this flow owns the round (whatever was picked here stands, or the player moved on
+   * meanwhile) and the caller must not place the normal pick; false when there is nothing to counter
+   * yet (no launch, no fair candidate) or the round turned into something this pick cannot serve
+   * (the difficulty was flipped, the player took the bounty): the normal pick stands.
    */
   const pickTargeted = async (round: number, pool: readonly GhostRecord[], here: () => boolean, untouched: () => boolean): Promise<boolean> => {
     // One entry per settled round (a retried round once, its deciding launch); defeats = cells spent.
