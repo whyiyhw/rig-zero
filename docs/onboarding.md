@@ -1,13 +1,16 @@
-# 首局玩法说明（c_hlxrcx）— 约定与埋点
+# 新手引导与攻略（c_hlxrcx，2026-12-09 改为边玩边学）— 约定与埋点
 
 > 2026-12-08。本文件记录一条长期有效的约定，供后续做 e2e / 新手引导的卡直接引用；实现见
 > `packages/ui/src/onboardingPref.ts`、`onboardingModal.ts`、`brawlerHud.ts`。
 
 ## 三句话的规则
 
-1. **首局弹一次，之后只在菜单里回看。** 读取状态存在 `localStorage` 的单一键
-   `rig0.onboarding.v1`（`{"tour":true,"tips":["overclock","repair","bounty"]}`，同 `soundPref`
-   的写法：JSON、全 try/catch、写失败只是下次再弹）。读完或跳过一次都算读过。
+1. **首局不弹说明，边玩边学（2026-12-09 改）。** 三屏玩法说明只从 ☰ 菜单「玩法说明」打开，
+   旁边是「攻略」（`strategyModal.ts`）。首局的教学按「同一屏只教一件新事」排：第 1 轮是底部 ①②③
+   分步指引（装件 → 开始对战）；第 1 轮撞墙后结算页一句 `learn.firstClear`（下一轮看对手再挑件）；
+   第 2 轮只有对手简报（`adviseOffer`），对手预览顶部是「它的套路 / 怎么破 / 它的弱点」
+   （`renderFoeHow`，与简报、败因诊断同源）。读取状态仍存在 `rig0.onboarding.v1`
+   （`{"tour":bool,"tips":[...]}`，写失败只是下次再提示）。
 2. **`?test=1` 默认全程不弹、不写任何存储。** 既有 e2e 流程与真实玩家数据互不污染。想验首局弹层
    的会话用**显式开关** `?test=1&onboarding=1`：这时用真实存储，所以「跳过一次、刷新不再弹」可被
    验证。新增 e2e 请照抄 `scripts/e2e-two-page.mjs` 里的 `runTour()`。
@@ -19,11 +22,18 @@
 
 `tips` 记录已讲过的机制，每种只讲一次；位置固定在顶栏下方（`.pb-tip`），不压车也不压主按钮：
 
-- `overclock`：旋钮解锁轮（第 2 轮）讲收益与超临界区风险，权衡式措辞（「可以试试…但会…」）。
+- `overclock`：第一次拧旋钮时讲收益与黄区/红区风险（「越狠…但…」）；一直不拧则第 4 轮（`KNOB_TIP_LATE_ROUND`）兜底。不在第 2 轮主动弹，免得和对手简报挤一屏。
 - `repair`：首次维修讲完整规则（剩余格子 / 总格数），此后只给一行摘要，带「详情」可再展开。
 - `bounty`：首个悬赏轮（第 3 轮）讲风险与回报。
 
 既有 R2 推荐（`adviseOffer`）与 `hintFor` 全部保留，不与之争抢文案槽位。
+
+## 攻略页的数字与配对
+
+攻略页里所有规则数字和配对都从 core 读：超频三区读 `OVERCLOCK_BLUE_MAX / YELLOW_MIN / RED_MIN`，
+悬赏轮读 `BOUNTY_OPEN_ROUND / BOUNTY_LAST_ROUND`，完整性读 `INTEGRITY_CELLS`，羁绊克制读
+`COUNTER_TABLE`，四种套路读 `threat.name / brief.threat / threat.counter`。改规则时攻略自动跟着走，
+`learn.test.ts` 锁住这些接线。写规则类文案前先查代码（例：超时不是判负，按剩余耐久比例裁决、打平算玩家赢）。
 
 ## 层级与数字（长期有效的两条）
 
