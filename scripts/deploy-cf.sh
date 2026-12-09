@@ -35,14 +35,16 @@ fi
 # Always pass the build + budget + compliance gate before deploying
 bash "${ROOT_DIR}/scripts/run-gate.sh" build-budget
 
-# Locate wrangler v4 binary (prefer global/cached v4, fallback to npx wrangler@^4)
+# Locate wrangler v4 binary (prefer local ./node_modules/.bin/wrangler, then global/cached v4, fallback to npx wrangler@^4)
 WRANGLER_CMD=()
 is_wrangler_v4() {
   local ver
   ver="$("$1" --version 2>/dev/null || true)"
   [[ "${ver}" =~ (^|[^0-9])4\.[0-9]+ ]]
 }
-if command -v wrangler >/dev/null 2>&1 && is_wrangler_v4 "$(command -v wrangler)"; then
+if [[ -x ./node_modules/.bin/wrangler ]] && is_wrangler_v4 ./node_modules/.bin/wrangler; then
+  WRANGLER_CMD=(./node_modules/.bin/wrangler)
+elif command -v wrangler >/dev/null 2>&1 && is_wrangler_v4 "$(command -v wrangler)"; then
   WRANGLER_CMD=("$(command -v wrangler)")
 else
   for cand in "${HOME}"/.npm/_npx/*/node_modules/.bin/wrangler; do
