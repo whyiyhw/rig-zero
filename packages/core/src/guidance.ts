@@ -181,7 +181,7 @@ export const DEFEAT_AXES = ['ballast', 'lighter', 'hp', 'thrust'] as const;
 export type DefeatAxis = (typeof DEFEAT_AXES)[number];
 
 /** The real event that ended the round, read off the verdict (a win reason, as a cause). */
-export const DEFEAT_CAUSES = ['rail', 'durability', 'trade', 'clock'] as const;
+export const DEFEAT_CAUSES = ['rail', 'durability', 'trade', 'clock', 'wall'] as const;
 export type DefeatCause = (typeof DEFEAT_CAUSES)[number];
 
 export interface DefeatDiagnosis {
@@ -211,13 +211,14 @@ export function diagnoseDefeat(reason: WinReason, build: MachineBuild, enemy: Ma
       // An ordinary shove is divided by mass, so ballast helps - except against a wedge, spring or
       // mirror: those only get under a heavier machine and fling it by the weight ratio, so the lever
       // there is to stop outweighing it (clash.ts canWedgeLift / fling / knockMultOf).
-      return { reason, cause: 'rail', axis: threat === 'lift' ? 'lighter' : 'ballast', threat, hot };
+      return { reason, cause: 'rail', axis: threat === 'lift' && enemy && wedgeOnly(enemy) ? 'lighter' : 'ballast', threat, hot };
     case 'core_destroyed':
       return { reason, cause: 'durability', axis: 'hp', threat, hot };
     case 'mutual_destruction':
       return { reason, cause: 'trade', axis: 'hp', threat, hot };
     case 'timeout':
-      return { reason, cause: 'clock', axis: 'thrust', threat, hot };
+      // No foe = the round-1 wall: a timeout there is a plain loss, not an integrity comparison.
+      return { reason, cause: enemy ? 'clock' : 'wall', axis: 'thrust', threat, hot };
     default:
       return null;
   }
@@ -228,6 +229,16 @@ export interface OfferAdvice {
   readonly pick: string;
   readonly part: PartId;
   readonly reason: AdviceReason;
+}
+
+/**
+ * A lifter whose only lift is the wedge. The wedge only gets under a machine heavier than its holder
+ * (clash.ts canWedgeLift), so staying lighter is a real answer; a spring or a grapple lifts / pulls
+ * whatever the masses, and a lighter machine only flies farther (fling: SPRING_IMPULSE / mass).
+ */
+export function wedgeOnly(enemy: MachineBuild): boolean {
+  const ids = installedParts(enemy).map((p) => p.id);
+  return ids.includes('wedge') && !ids.includes('spring') && !ids.includes('suction_grapple');
 }
 
 /** The one threat worth naming about an opponent. */
@@ -245,9 +256,9 @@ export function threatOf(enemy: MachineBuild): ThreatKey {
 export function adviseOffer(enemy: MachineBuild | null, offers: readonly { uid: string; part: PartId }[]): OfferAdvice | null {
   if (!enemy || offers.length === 0) return null;
   const threat = threatOf(enemy);
-  // Against a lifter the answer is staying light: a wedge only gets under a heavier machine, and a
-  // spring or wedge flings by the foe-to-self weight ratio (clash.ts canWedgeLift / fling).
-  const key: AdviceReason = threat === 'lift' ? 'light' : threat === 'plain' ? 'power' : 'hp';
+  // Against a wedge-only lifter the answer is staying light (it only gets under a heavier machine).
+  // A spring flings on every hit whatever the masses, and lighter only flies farther: thick hp there.
+  const key: AdviceReason = threat === 'lift' ? (wedgeOnly(enemy) ? 'light' : 'hp') : threat === 'plain' ? 'power' : 'hp';
   const score = (part: PartId): number => {
     const sp = PART_SPECS[part];
     return key === 'light' ? -sp.mass : key === 'power' ? sp.power * 100 + sp.hp / 10 : sp.hp;

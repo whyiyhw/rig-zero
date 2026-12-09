@@ -934,7 +934,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         : overlay === 'chassis'
           ? renderChassisPicker(s, locale)
           : overlay === 'opponent' && s.intel
-            ? renderOpponentCard(s.intel.name, s.intel.build, locale)
+            ? renderOpponentCard(s.intel.name, s.intel.build, locale, defeatInputOf(s).build)
             : overlay === 'part' && detail
               ? `<div class="pb-modal__card">${renderPartCard(detail.part, detail.star, locale)}<button class="pb-btn" type="button" data-act="closeOverlay">${esc(M0.codex.close)}</button></div>`
               : '',

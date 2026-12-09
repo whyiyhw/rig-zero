@@ -230,6 +230,8 @@ export interface ClashMessages {
     readonly foePlainBeat: string;
     /** Opponent sheet, line 3: `{list}` = the weakness badges, spelled out. */
     readonly foeWeak: string;
+    /** Opponent sheet, last line: both machines' weight (`{me}`, `{foe}`), so "do not outweigh it" can be checked. */
+    readonly foeWeight: string;
   };
   /** The field notes: a sheet in the menu that says how a round is won, not which button to press. */
   readonly strategy: {
@@ -556,7 +558,7 @@ const ZH_MESSAGES: ClashMessages = {
       restart: '重开',
       codex: '零件图鉴',
       vsBadge: '挑战',
-      pull: '拉杆发车',
+      pull: '开始对战',
       locked: '先装上零件',
       noFreeSlot: '没有空槽，拖到槽位可替换',
       install: '装入',
@@ -642,7 +644,7 @@ const ZH_MESSAGES: ClashMessages = {
       },
       recommend: '推荐「{name}」：{reason}',
       reason: {
-        light: '更轻，铲子铲不起、弹簧也挑不高',
+        light: '更轻，它的铲子铲不起比自己轻的车',
         hp: '更耐撞，扛得住冲击',
         power: '撞击加成更高，先手压制',
       },
@@ -655,7 +657,7 @@ const ZH_MESSAGES: ClashMessages = {
         punch: '重拳流',
       },
       counter: {
-        lift: '比它轻的车——铲子只铲得起更重的车，越重被挑得越高越远',
+        lift: '对铲子别比它重（它只铲得起更重的车）；对弹簧就把耐久堆厚，扛住落地那一下',
         blast: '皮厚、扛得住那一下的车',
         speed: '吃得住首撞、再慢慢耗它的车',
         punch: '耐久堆厚、推力够猛的车——正面对撞也不吃亏',
@@ -664,25 +666,26 @@ const ZH_MESSAGES: ClashMessages = {
     hint: {
       build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 按「开始对战」发车',
       repair: '返修台 · 可重洗传送带换掉 1 个旧件，或拖动已装零件换槽（目标有件则互换）、改超频档位 · 不会白送净零件 · 调好立刻复仇重战',
-      refit: '底盘改装三选一 · 常规班次稳，越级悬赏险但奖励紫金零件与扩展槽',
+      refit: '这一轮可以点「底盘」换底盘（三选一）· 常规班次稳，越级悬赏险但奖励紫金零件与扩展槽',
       bounty: '常规班次还是越级悬赏 · 点开悬赏看敌方图标与弱点',
       finalRound: '终局 · 调好配装与超频，开始对战',
       spaceLocked: '弹窗打开时无法用空格发车',
     },
     tips: {
       overclock: '超频拧得越高撞得越狠；但从黄区起，发车时零件可能被震脱，拧进红色超临界区更容易掉',
-      repairFull: '完整性还剩 {left} / {cells} 格：把零件装回去就能重战，修好继续往下打；格子掉光才会报废',
+      repairFull: '返修台：先点「重洗传送带」换 1 个零件，或直接点「复仇重战」即可再打一次；完整性还剩 {left} / {cells} 格，掉光才报废',
       repairShort: '维修台：重洗传送带或换槽后，点「复仇重战」',
       bounty: '可以试试越级悬赏：对手更重，但赢了会掉紫金零件和一个扩展槽',
       dismiss: '知道了',
     },
     learn: {
-      firstClear: '撞穿了！从下一轮起是真对手：先点顶栏 ⚔ 看它怎么赢你，再挑克制它的零件',
+      firstClear: '撞穿了！从下一轮起是真对手：把它顶出轨道或打穿底盘就赢。先点顶栏 ⚔ 看它怎么赢你，再挑克制它的零件',
       foeTrick: '它的套路：{name}——{what}',
       foePlain: '它的套路：{what}',
       foeBeat: '怎么破：{counter}',
       foePlainBeat: '怎么破：推力和耐久堆得比它高就行',
-      foeWeak: '它的弱点：{list}',
+      foeWeak: '它的弱点（带这类零件打它）：{list}',
+      foeWeight: '重量：你 {me} kg · 它 {foe} kg',
     },
     strategy: {
       menu: '攻略',
@@ -691,8 +694,8 @@ const ZH_MESSAGES: ClashMessages = {
       close: '关闭',
       winTitle: '怎么赢一局',
       winLines: [
-        '把对手顶出轨道，或打穿它的底盘，就赢；时限到了按双方剩余耐久的比例判，打平算你赢',
-        '重量：越重越难被普通撞击顶出轨道，但冲得慢，还更怕铲子和弹簧',
+        '把对手顶出轨道，或打穿它的底盘，就赢；时限到了按双方剩余耐久的比例判，打平算你赢（撞墙那轮时限内没撞穿就算没过）',
+        '重量：越重越难被普通撞击顶出轨道，但冲得慢，还会被比你轻的铲子铲起来',
         '推力：冲得越猛撞得越狠，也能抢在时限前收工',
         '耐久：越厚越扛打，能硬吃对手那一下',
       ],
@@ -1020,10 +1023,11 @@ const ZH_MESSAGES: ClashMessages = {
         durability: '底盘被打穿',
         trade: '同归于尽，裁决吃亏',
         clock: '时限到，剩余耐久比例输给了对手',
+        wall: '时限内没撞穿墙',
       },
       axis: {
         ballast: { tip: '再加一点配重，把被顶开的那一下吃掉', cost: '推力和机动，先手可能没了' },
-        lighter: { tip: '减点重量，别比它重——它的铲子和弹簧专挑重车', cost: '被普通撞击推开时更吃亏' },
+        lighter: { tip: '减点重量，别比它重——它的铲子只铲得起更重的车', cost: '被普通撞击推开时更吃亏' },
         hp: { tip: '把耐久再堆厚一点，硬吃这一撞', cost: '同样的选件预算，冲击和速度就少一分' },
         thrust: { tip: '把推力再往上顶一点，抢在时限前收工', cost: '车身稳定，超频调高还更容易震脱零件' },
       },
@@ -1176,7 +1180,7 @@ const ZH_MESSAGES: ClashMessages = {
         out_of_bounds: '被撞出轨道',
         core_destroyed: '底盘击毁',
         mutual_destruction: '同归于尽，按剩余完整性裁决',
-        timeout: '时限到，按剩余耐久比例判',
+        timeout: '时限到',
       },
     },
     ghost: {
@@ -1347,7 +1351,7 @@ const EN_MESSAGES: ClashMessages = {
       restart: 'Restart',
       codex: 'Unit codex',
       vsBadge: 'VS',
-      pull: 'Pull to launch',
+      pull: 'Start battle',
       locked: 'Install a part first',
       noFreeSlot: 'No free slot: drag onto one to replace',
       install: 'Install',
@@ -1433,7 +1437,7 @@ const EN_MESSAGES: ClashMessages = {
       },
       recommend: 'Try "{name}": {reason}',
       reason: {
-        light: 'lighter - a wedge cannot get under it and a spring flings it lower',
+        light: 'lighter - its wedge cannot get under a lighter machine',
         hp: 'tougher, takes the hit',
         power: 'more impact, strike first',
       },
@@ -1446,7 +1450,7 @@ const EN_MESSAGES: ClashMessages = {
         punch: 'Heavy hitter',
       },
       counter: {
-        lift: 'a machine lighter than it - a wedge only gets under a heavier machine, and the heavier you are the higher you fly',
+        lift: 'vs a wedge, not outweighing it (it only gets under a heavier machine); vs a spring, thick durability to take the landing',
         blast: 'a thick-skinned machine that survives the blast',
         speed: 'one that eats the first hit, then grinds it down',
         punch: 'a machine with thick durability and strong thrust - then the head-on trade is even',
@@ -1455,25 +1459,26 @@ const EN_MESSAGES: ClashMessages = {
     hint: {
       build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - press Start battle',
       repair: 'Repair bench - reshuffle the belt to swap out one old part, or drag an installed part to another slot (it swaps if occupied) and change the detent for free - no free extra parts - fix it and rematch right away',
-      refit: 'Pick 1 of 3 chassis - the regular shift is safe, the bounty pays purple-gold parts and an extension slot',
+      refit: 'This round you can tap Chassis to swap your chassis (1 of 3) - the regular shift is safe, the bounty pays purple-gold parts and an extension slot',
       bounty: 'Regular shift or the bounty - open the card for the enemy icons and weakness',
       finalRound: 'Final round - tune the build and the knob, then start the battle',
       spaceLocked: 'Launch key is locked while a panel is open',
     },
     tips: {
       overclock: 'The higher the knob, the harder you hit - but from the yellow zone a launch can shake a part loose, and more often in the red supercritical zone',
-      repairFull: 'Integrity left: {left} of {cells}. Put parts back and rematch - clearing the round moves you on; only when every cell is gone is the run scrapped',
+      repairFull: 'Tap Reshuffle belt to swap in 1 part, or just rematch straight away with the Rematch button; integrity left {left} of {cells} - only an empty bar scraps the run',
       repairShort: 'Repair bench: reshuffle the belt or swap a part, then hit Rematch',
       bounty: 'Try the bounty: a heavier opponent, but a win drops purple-gold parts and an extension slot',
       dismiss: 'Got it',
     },
     learn: {
-      firstClear: 'Smashed through! Real opponents from the next round: tap ⚔ in the top bar to see how it beats you, then pick the part that answers it',
+      firstClear: 'Smashed through! Real opponents from the next round: shove it off the rail or break its hull to win. Tap ⚔ in the top bar to see how it beats you, then pick the part that answers it',
       foeTrick: 'Its trick: {name} - {what}',
       foePlain: 'Its trick: {what}',
       foeBeat: 'How to beat it: {counter}',
       foePlainBeat: 'How to beat it: just out-thrust and out-last it',
-      foeWeak: 'Weak to: {list}',
+      foeWeak: 'Weak to (bring these): {list}',
+      foeWeight: 'Weight: you {me} kg - it {foe} kg',
     },
     strategy: {
       menu: 'Field notes',
@@ -1482,8 +1487,8 @@ const EN_MESSAGES: ClashMessages = {
       close: 'Close',
       winTitle: 'How a round is won',
       winLines: [
-        'Shove the foe off the rail or break its hull and you win; when the clock runs out, the higher share of durability left wins - a tie goes to you',
-        'Weight: the heavier you are, the harder ordinary hits shove you - but you charge slower, and wedges and springs love heavy machines',
+        'Shove the foe off the rail or break its hull and you win; when the clock runs out, the higher share of durability left wins - a tie goes to you (on the wall round, not breaking it in time is a miss)',
+        'Weight: the heavier you are, the harder ordinary hits shove you - but you charge slower, and a lighter wedge can get under you',
         'Thrust: the harder you charge, the harder you hit, and you finish before the clock does',
         'Durability: the thicker you are, the more hits you can take head-on',
       ],
@@ -1811,10 +1816,11 @@ const EN_MESSAGES: ClashMessages = {
         durability: 'chassis punched through',
         trade: 'mutual kill, judged short',
         clock: 'time ran out and its share of durability left was higher',
+        wall: 'did not break the wall in time',
       },
       axis: {
         ballast: { tip: 'add a little ballast and eat that shove', cost: 'thrust and mobility, maybe first strike' },
-        lighter: { tip: 'shed weight so you are not heavier than it - its wedge and spring prey on heavy machines', cost: 'ordinary hits push you around more' },
+        lighter: { tip: 'shed weight so you are not heavier than it - its wedge only gets under a heavier machine', cost: 'ordinary hits push you around more' },
         hp: { tip: 'stack more durability and take the hit', cost: 'impact and speed within the same pick budget' },
         thrust: { tip: 'push harder and finish before the clock', cost: 'footing, and a hotter knob shakes parts loose' },
       },
@@ -1967,7 +1973,7 @@ const EN_MESSAGES: ClashMessages = {
         out_of_bounds: 'Shoved off the rail',
         core_destroyed: 'Chassis destroyed',
         mutual_destruction: 'Mutual destruction, judged on integrity',
-        timeout: 'Time up - judged on durability share',
+        timeout: 'Time up',
       },
     },
     ghost: {

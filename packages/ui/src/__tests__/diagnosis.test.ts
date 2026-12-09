@@ -15,6 +15,7 @@ import { renderDefeatCause, renderDefeatDiagnosis } from '../postgamePanel';
 const codes: Locale[] = ['zh', 'en'];
 const light = makeBuild({ back: 'rocket' }, { chassis: 'feather' });
 const foeLift = makeBuild({ front: 'spring', back: 'rocket' });
+const foeWedge = makeBuild({ front: 'wedge', back: 'rocket' });
 
 // ---------------------------------------------------------------- fake DOM
 class FakeEl {
@@ -142,8 +143,9 @@ describe('repair bench: the whole diagnosis first, then one quiet line', () => {
     expect(out).toContain('data-role="diagnosis-tip"');
     expect(out).toContain('data-role="diagnosis-bg"');
     expect(out).toContain(R.cause.rail);
-    expect(out).toContain(R.axis.lighter.tip);
-    expect(out).toContain(R.axis.lighter.cost);
+    // a spring flings whatever the masses: an ordinary shove-off, ballast is the lever
+    expect(out).toContain(R.axis.ballast.tip);
+    expect(out).toContain(R.axis.ballast.cost);
     // the threat is a line of background, never the stated cause
     expect(out).toContain(MESSAGES.zh.threat.name.lift);
     expect(out).toContain(R.detailClose);
@@ -163,8 +165,12 @@ describe('repair bench: the whole diagnosis first, then one quiet line', () => {
     expect(out).not.toContain('data-role="diagnosis-tip"');
   });
 
-  it('names the machine-side lever: shoved off by a lifter, shed weight - never "add kilos"', () => {
-    const heavy = repairState({ loadout: { front: 'anvil', core: 'magnet' }, chassis: 'crawler' });
+  it('names the machine-side lever: shoved off by a wedge, shed weight - never "add kilos"', () => {
+    const heavy = repairState({
+      loadout: { front: 'anvil', core: 'magnet' },
+      chassis: 'crawler',
+      intel: { name: '@FOE', build: foeWedge, bounty: false, weakness: [], family: null },
+    });
     const out = renderRepairStrip(heavy, 'zh', false);
     expect(out).toContain('data-axis="lighter"');
     expect(out).toContain(MESSAGES.zh.repair.axis.lighter.tip);

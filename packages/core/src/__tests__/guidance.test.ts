@@ -9,6 +9,7 @@ const light: MachineBuild = makeBuild({ back: 'rocket' }, { chassis: 'feather' }
 /** A heavy machine. */
 const heavy: MachineBuild = makeBuild({ front: 'anvil', core: 'magnet' }, { chassis: 'crawler' });
 const foeLift: MachineBuild = makeBuild({ front: 'spring', back: 'rocket' });
+const foeWedge: MachineBuild = makeBuild({ front: 'wedge', back: 'rocket' });
 const foeBlast: MachineBuild = makeBuild({ core: 'bomb', back: 'rocket' });
 const foeSpeed: MachineBuild = makeBuild({ back: 'rocket' }, { overclock: 1.8 });
 const foePunch: MachineBuild = makeBuild({ front: 'anvil', back: 'rocket' });
@@ -18,10 +19,12 @@ const LOSSES: readonly WinReason[] = ['out_of_bounds', 'core_destroyed', 'mutual
 describe('defeat diagnosis: the cause is the verdict event, never the threat class', () => {
   it('reads each lost verdict as its own cause and names one axis of tuning', () => {
     expect(diagnoseDefeat('out_of_bounds', light, foePunch)).toMatchObject({ cause: 'rail', axis: 'ballast' });
-    expect(diagnoseDefeat('out_of_bounds', heavy, foeLift)).toMatchObject({ cause: 'rail', axis: 'lighter' });
+    expect(diagnoseDefeat('out_of_bounds', heavy, foeWedge)).toMatchObject({ cause: 'rail', axis: 'lighter' });
     expect(diagnoseDefeat('core_destroyed', light, foeBlast)).toMatchObject({ cause: 'durability', axis: 'hp' });
     expect(diagnoseDefeat('mutual_destruction', light, foePunch)).toMatchObject({ cause: 'trade', axis: 'hp' });
     expect(diagnoseDefeat('timeout', light, foeSpeed)).toMatchObject({ cause: 'clock', axis: 'thrust' });
+    // the round-1 wall: a timeout there is a plain loss, not a durability comparison
+    expect(diagnoseDefeat('timeout', light, null)).toMatchObject({ cause: 'wall', axis: 'thrust' });
     // a win is not a defeat: nothing to diagnose on the cleared wall
     expect(diagnoseDefeat('wall_cleared', light, null)).toBeNull();
   });
@@ -34,10 +37,11 @@ describe('defeat diagnosis: the cause is the verdict event, never the threat cla
     }
   });
 
-  it('shoved off by a lifter: shed weight (a wedge only gets under a heavier machine); by anything else: ballast', () => {
+  it('shoved off by a wedge: shed weight (it only gets under a heavier machine); by anything else, a spring included: ballast', () => {
+    const wedgeAndSpring = makeBuild({ front: 'wedge', top: 'spring', back: 'rocket' });
     for (const me of [light, heavy]) {
-      expect(diagnoseDefeat('out_of_bounds', me, foeLift)!.axis).toBe('lighter');
-      for (const foe of [foeBlast, foeSpeed, foePunch, null]) expect(diagnoseDefeat('out_of_bounds', me, foe)!.axis).toBe('ballast');
+      expect(diagnoseDefeat('out_of_bounds', me, foeWedge)!.axis).toBe('lighter');
+      for (const foe of [foeLift, wedgeAndSpring, foeBlast, foeSpeed, foePunch, null]) expect(diagnoseDefeat('out_of_bounds', me, foe)!.axis).toBe('ballast');
     }
     expect(massOfBuild(heavy)).toBeGreaterThan(massOfBuild(light));
     expect(CHASSIS_SPECS.crawler.mass).toBeGreaterThan(0);

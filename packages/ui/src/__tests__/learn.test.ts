@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, INTEGRITY_CELLS } from '@core/draft';
 import { THREAT_CLASSES } from '@core/guidance';
 import { LOCALE_REGISTRY, MESSAGES, type Locale } from '@core/i18n';
-import { makeBuild, OVERCLOCK_BLUE_MAX, OVERCLOCK_RED_MIN, OVERCLOCK_YELLOW_MIN } from '@core/parts';
+import { makeBuild, massOfBuild, OVERCLOCK_BLUE_MAX, OVERCLOCK_RED_MIN, OVERCLOCK_YELLOW_MIN } from '@core/parts';
 import type { HudState } from '@core/contracts';
 import { renderResult, type HudViewExtras } from '../brawlerHud';
 import { renderFoeHow, renderOpponentCard } from '../partInfo';
@@ -76,6 +76,14 @@ describe('the opponent sheet leads with how it wins and how to beat it', () => {
     expect(html).toContain(esc(MESSAGES.zh.brief.threat.plain));
     expect(html).toContain(esc(MESSAGES.zh.learn.foePlainBeat));
   });
+  it('shows both weights when the player machine is known, so "do not outweigh it" can be checked', () => {
+    const mine = makeBuild({ back: 'rocket' });
+    const html = renderFoeHow(lifter, 'zh', mine);
+    expect(html).toContain('data-role="foe-weight"');
+    expect(html).toContain(`${massOfBuild(mine)} kg`);
+    expect(html).toContain(`${massOfBuild(lifter)} kg`);
+    expect(renderFoeHow(lifter, 'zh')).not.toContain('data-role="foe-weight"');
+  });
   it('sits at the top of the sheet, before the part table', () => {
     const card = renderOpponentCard('FOE', lifter, 'zh');
     expect(card.indexOf('data-role="foe-how"')).toBeGreaterThan(0);
@@ -120,7 +128,9 @@ describe('the field notes', () => {
       const all = [renderStrategyHtml(code), ...Object.values(M.repair.axis).flatMap((a) => [a.tip, a.cost]), ...Object.values(M.threat.counter)].join('\n');
       expect(all).not.toMatch(code === 'zh' ? /重心|侧身|侧向/ : /\bcentre\b|\bcenter\b|sideways|angle/i);
     }
-    expect(MESSAGES.zh.threat.counter.lift).toMatch(/轻/);
-    expect(MESSAGES.zh.brief.reason.light).toMatch(/轻/);
+    // the wedge answer is weight off, the spring answer is durability - never "be heavy"
+    expect(MESSAGES.zh.threat.counter.lift).toMatch(/别比它重/);
+    expect(MESSAGES.zh.threat.counter.lift).toMatch(/耐久/);
+    expect(MESSAGES.zh.brief.reason.light).toMatch(/铲/);
   });
 });

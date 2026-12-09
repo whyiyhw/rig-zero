@@ -6,7 +6,7 @@ import type { PartId, StarLevel, MachineBuild } from '@core/clashTypes';
 import { MESSAGES, formatMessage, type Locale } from '@core/i18n';
 import { threatClassOf, threatOf, type InstallPreview } from '@core/guidance';
 import { weaknessTagsOf } from '@core/synergy';
-import { installedParts, partInfoOf } from '@core/parts';
+import { installedParts, massOfBuild, partInfoOf } from '@core/parts';
 import { esc } from './uiKit';
 
 const RARITY_CLASS = { C: 'c', R: 'r', E: 'e', L: 'l' } as const;
@@ -52,7 +52,7 @@ export function renderPartCard(id: PartId, star: StarLevel, locale: Locale): str
  * line the round-2 briefing uses), what that trick fears (the same line the diagnosis and the field
  * notes use), and its weakness badges spelled out.
  */
-export function renderFoeHow(build: MachineBuild, locale: Locale): string {
+export function renderFoeHow(build: MachineBuild, locale: Locale, mine: MachineBuild | null = null): string {
   const M = MESSAGES[locale];
   const L = M.learn;
   const threat = threatOf(build);
@@ -69,11 +69,14 @@ export function renderFoeHow(build: MachineBuild, locale: Locale): string {
     (weak.length > 0
       ? `<div class="pb-foe-how__weak">${esc(formatMessage(L.foeWeak, { list: weak.map((w) => M.bounty.weakness[w]).join(M.strategy.listSep) }))}</div>`
       : '') +
+    (mine ? `<div class="pb-foe-how__weak" data-role="foe-weight">${esc(formatMessage(L.foeWeight, { me: kg(massOfBuild(mine)), foe: kg(massOfBuild(build)) }))}</div>` : '') +
     `</div>`
   );
 }
 
-export function renderOpponentCard(name: string, build: MachineBuild, locale: Locale): string {
+const kg = (n: number): string => String(Math.round(n * 10) / 10);
+
+export function renderOpponentCard(name: string, build: MachineBuild, locale: Locale, mine: MachineBuild | null = null): string {
   const M = MESSAGES[locale];
   const rows = installedParts(build)
     .map((p) => {
@@ -90,7 +93,7 @@ export function renderOpponentCard(name: string, build: MachineBuild, locale: Lo
     `<div class="pb-modal__card" role="dialog" aria-modal="true">` +
     `<div class="pb-modal__head"><div class="pb-modal__title">${esc(M.info.opponentTitle)} · ${esc(name)}</div>` +
     `<button class="pb-btn" type="button" data-act="closeOverlay">${esc(M.codex.close)}</button></div>` +
-    renderFoeHow(build, locale) +
+    renderFoeHow(build, locale, mine) +
     `<div class="pb-note">${esc(M.chassis[build.chassis].name)} · ${esc(M.chassis[build.chassis].desc)} · ${esc(M.info.opponentOc)} ×${build.overclock.toFixed(2)}</div>` +
     `<div class="pb-grid">${rows}</div></div>`
   );
