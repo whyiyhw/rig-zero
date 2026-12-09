@@ -14,7 +14,67 @@ import type { RunReportAnswer } from './statsClient';
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
 import { overloadRuleOf } from '@core/overload';
 import { STAGE_CLEARED } from '@core/daily';
+import { diagnoseDefeat, threatClassOf, type DefeatDiagnosis } from '@core/guidance';
+import type { MachineBuild, WinReason } from '@core/clashTypes';
 import { esc } from './uiKit';
+
+/** What went wrong and what fought it; enemy null = the junk wall (no trick class to name). */
+export interface DefeatInput {
+  readonly reason: WinReason | null;
+  readonly build: MachineBuild;
+  readonly enemy: MachineBuild | null;
+}
+
+export function defeatDiagnosisOf(input: DefeatInput): DefeatDiagnosis | null {
+  return input.reason ? diagnoseDefeat(input.reason, input.build, input.enemy) : null;
+}
+
+/**
+ * The full diagnosis block (repair bench, first defeat of a run): the verdict event that actually
+ * ended the round, one trade-off worth trying, and - as a single line of background, never as the
+ * cause - what trick the opponent leaned on and what that trick fears.
+ */
+export function renderDefeatDiagnosis(input: DefeatInput, locale: Locale): string {
+  const d = defeatDiagnosisOf(input);
+  if (!d) return '';
+  const R = MESSAGES[locale].repair;
+  const T = MESSAGES[locale].threat;
+  const axis = R.axis[d.axis];
+  const cls = threatClassOf(d.threat);
+  const background = cls
+    ? `<div class="pb-diag__bg" data-threat="${cls}">${esc(formatMessage(R.background, { name: T.name[cls], counter: T.counter[cls] }))}</div>`
+    : '';
+  return (
+    `<div class="pb-diag" data-axis="${d.axis}" data-cause="${d.cause}">` +
+    `<div class="pb-strip__why" data-role="diagnosis-cause">${esc(formatMessage(R.causeLine, { title: R.fixTitle, cause: R.cause[d.cause] }))}</div>` +
+    `<div class="pb-strip__fix pb-diag__tip" data-role="diagnosis-tip">${esc(formatMessage(R.tradeoff, { tip: axis.tip, cost: axis.cost }))}</div>` +
+    background +
+    (d.hot ? `<div class="pb-diag__bg" data-role="diagnosis-hot">${esc(R.hotNote)}</div>` : '') +
+    `</div>`
+  );
+}
+
+/** Later repairs in the same run fold to one quiet line; the toggle opens the full block again. */
+export function renderDefeatHint(input: DefeatInput, locale: Locale): string {
+  const d = defeatDiagnosisOf(input);
+  if (!d) return '';
+  const R = MESSAGES[locale].repair;
+  return `<div class="pb-diag pb-diag--hint" data-axis="${d.axis}" data-cause="${d.cause}" data-role="diagnosis-hint">${esc(formatMessage(R.again, { cause: R.cause[d.cause] }))}</div>`;
+}
+
+/** Settlement (scrap certificate): cause and trade-off only - no live opponent to name a trick. */
+export function renderDefeatSummary(input: DefeatInput, locale: Locale): string {
+  const d = defeatDiagnosisOf(input);
+  if (!d) return '';
+  const R = MESSAGES[locale].repair;
+  const axis = R.axis[d.axis];
+  return (
+    `<div class="pb-diag pb-diag--summary" data-axis="${d.axis}" data-cause="${d.cause}" data-role="defeat-summary">` +
+    `<div class="pb-note">${esc(formatMessage(R.causeLine, { title: R.fixTitle, cause: R.cause[d.cause] }))}</div>` +
+    `<div class="pb-note" data-role="defeat-tip">${esc(formatMessage(R.tradeoff, { tip: axis.tip, cost: axis.cost }))}</div>` +
+    `</div>`
+  );
+}
 
 const SHARE_STATE_LABEL = (locale: Locale, pg: PostgameView): string => {
   const P = MESSAGES[locale].postgame;
