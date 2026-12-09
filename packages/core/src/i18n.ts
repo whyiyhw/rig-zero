@@ -25,6 +25,7 @@ import type {
   WeaknessTag,
   WinReason,
 } from './clashTypes';
+import type { DefeatAxis, DefeatCause, ThreatClass } from './guidance';
 import type { OverloadRule } from './overload';
 import type { UnlockCondition } from './postgame';
 import type { ReleaseId } from './version';
@@ -186,6 +187,11 @@ export interface ClashMessages {
     readonly recommend: string;
     readonly reason: Readonly<Record<'mass' | 'hp' | 'power', string>>;
   };
+  /** The four trick classes: one name, and the one line of what that trick fears (diagnosis + codex). */
+  readonly threat: {
+    readonly name: Readonly<Record<ThreatClass, string>>;
+    readonly counter: Readonly<Record<ThreatClass, string>>;
+  };
   readonly hint: {
     readonly build: string;
     readonly repair: string;
@@ -290,8 +296,24 @@ export interface ClashMessages {
     readonly swapOnly: string;
     readonly retry: string;
     readonly reshufflesUsed: string;
-    /** One actionable adjustment per defeat reason. */
-    readonly advice: Readonly<Record<WinReason, string>>;
+    /** Heading of the diagnosis block ("what actually went wrong"). */
+    readonly fixTitle: string;
+    /** `{title}` / `{cause}`: the heading plus the verdict event in one line. */
+    readonly causeLine: string;
+    /** The verdict event that ended the round, as a cause. */
+    readonly cause: Readonly<Record<DefeatCause, string>>;
+    /** One trade-off per adjustment axis: what to try, and what it costs. */
+    readonly axis: Readonly<Record<DefeatAxis, { readonly tip: string; readonly cost: string }>>;
+    /** `{tip}` / `{cost}`: the balanced "you can try ... but you give up ..." sentence. */
+    readonly tradeoff: string;
+    /** The opponent's trick, said plainly as background - never as the cause. */
+    readonly background: string;
+    /** Collapsed state after the first repair: one quiet line, expandable on tap. */
+    readonly again: string;
+    readonly detailOpen: string;
+    readonly detailClose: string;
+    /** The knob already rides the yellow zone: parts may shake off on launch. */
+    readonly hotNote: string;
   };
   readonly codex: {
     readonly title: string;
@@ -313,6 +335,16 @@ export interface ClashMessages {
     readonly progressGold: string;
     readonly unlogged: string;
     readonly goldTag: string;
+    /** First line of every part entry: what it does, and the prefix of the counter direction. */
+    readonly usePrefix: string;
+    readonly counterPrefix: string;
+    /** The one short "what it is for" of each part (the main role). */
+    readonly partUse: Readonly<Record<PartId, string>>;
+    /**
+     * One counter direction per part. Parts of the four trick classes carry none: their entry
+     * quotes the shared class line (`threat.counter`) instead, so diagnosis and codex stay one text.
+     */
+    readonly partCounter: Readonly<Partial<Record<PartId, string>>>;
   };
   readonly garage: {
     readonly button: string;
@@ -569,6 +601,20 @@ const ZH_MESSAGES: ClashMessages = {
         mass: '更重，不容易被挑飞',
         hp: '更耐撞，扛得住冲击',
         power: '撞击加成更高，先手压制',
+      },
+    },
+    threat: {
+      name: {
+        lift: '挑飞流',
+        blast: '爆破流',
+        speed: '速攻流',
+        punch: '重拳流',
+      },
+      counter: {
+        lift: '够重、重心够低的车',
+        blast: '皮厚、扛得住那一下的车',
+        speed: '吃得住首撞、再慢慢耗它的车',
+        punch: '先手和侧身——别跟它正面硬碰',
       },
     },
     hint: {
@@ -875,13 +921,26 @@ const ZH_MESSAGES: ClashMessages = {
       swapOnly: '重洗的零件只能替换已装零件',
       retry: '复仇重战',
       reshufflesUsed: '本次重洗已用',
-      advice: {
-        wall_cleared: '这轮已通关，无需调整',
-        out_of_bounds: '被撞出轨道：换一个更重的前件，或把超频降一档',
-        core_destroyed: '底盘被打穿：换更耐撞的零件，别把超频拧进黄区',
-        mutual_destruction: '同归于尽：多装一个耐久件，下一次就能多撑一下',
-        timeout: '推力不够：换更强的火箭，或把超频提高一档',
+      fixTitle: '这次输在哪',
+      causeLine: '{title}：{cause}',
+      cause: {
+        rail: '整车被顶出轨道',
+        durability: '底盘被打穿',
+        trade: '同归于尽，裁决吃亏',
+        clock: '时限内没打出结果',
       },
+      axis: {
+        ballast: { tip: '再加一点配重，把被顶开的那一下吃掉', cost: '推力和机动，先手可能没了' },
+        center: { tip: '把重量往车身中段挪、压低重心', cost: '两端的防护和冲击，会换成别的弱点' },
+        hp: { tip: '把耐久再堆厚一点，硬吃这一撞', cost: '同样的选件预算，冲击和速度就少一分' },
+        thrust: { tip: '把推力再往上顶一点，抢在时限前收工', cost: '车身稳定，超频调高还更容易震脱零件' },
+      },
+      tradeoff: '可以尝试{tip}，但会牺牲{cost}。',
+      background: '对手偏「{name}」——这类套路怕{counter}。',
+      again: '上次输在{cause}',
+      detailOpen: '看诊断',
+      detailClose: '收起',
+      hotNote: '旋钮已在黄区：发射时零件可能被震脱。',
     },
     codex: {
       title: '零件图鉴',
@@ -903,6 +962,58 @@ const ZH_MESSAGES: ClashMessages = {
       progressGold: '镀金 Lv.3 {n} / {total}',
       unlogged: '未入库',
       goldTag: 'Lv.3 镀金',
+      usePrefix: '作用：',
+      counterPrefix: '反制：',
+      partUse: {
+        rocket: '稳定直推的主力发动机',
+        firework: '多段脉冲提速，被毁时反打一轮',
+        twin_turbo: '越拖越强的推背',
+        nitro_brake: '临撞急刹再爆冲，打乱高速对手',
+        gas_canister: '猛推，被毁后变爆裂飞弹',
+        warp_thruster: '发车瞬冲，抢一次先手',
+        anvil: '纯靠分量砸穿正面的重锤',
+        spring: '把人弹飞、落地再补一刀',
+        wedge: '铲飞更重的对手并顺势压上',
+        oil_sprayer: '在敌半场铺油，专治重车',
+        buzzsaw: '贴身连锯，专啃厚甲',
+        suction_grapple: '拽停对手，不让它拉开距离',
+        bomb: '首撞引爆，换一次高额冲击',
+        magnet: '近身夺件，把别人的重量变成自己的',
+        reflect_mirror: '把受击的一部分原样还回去',
+        mag_thief: '首撞抢人一件，顺手涨推力',
+        microwave_core: '高倍超频下削甲',
+        chrono_watch: '拖慢对手节奏，底盘归零前保一次命',
+        duck_head: '概率暴击的小玩具',
+        scream_chicken: '越挨打越凶，逼对手速战',
+        toaster_eject: '撞前抬车，伤害绕开前排',
+        inflatable_hammer: '轻敲高击退，顶乱对手姿态',
+        mini_welder: '边打边修，拖长对耗',
+        crown_beacon: '给全车加成，越早装越值',
+        bumper_pad: '偏重、很耐撞的前排护件',
+        jet_skates: '极轻的推进器，省重量换速度',
+        party_horn: '很轻的顶舱件，补一点冲击',
+      },
+      partCounter: {
+        rocket: '靠耐久和侧身角度扛过直推，别和它比直线',
+        firework: '先手贴脸，别让它拖到第二段脉冲',
+        twin_turbo: '速战速决，拖得越久它推得越狠',
+        nitro_brake: '被刹停时别硬顶，留一次侧向发力',
+        gas_canister: '先拆它的尾部，避免在它旁边收尾',
+        warp_thruster: '开局把重心压低，少吃一次瞬冲的位移',
+        oil_sprayer: '压住车重，或避开它铺油的那半场',
+        magnet: '前排换成抢不动的大件，让它吸空',
+        reflect_mirror: '少打正面，反弹回来的正是你自己的力',
+        mag_thief: '把值钱的小件往后放，让它顺手拿不到',
+        chrono_watch: '速战速决，拖久了它的节奏优势更明显',
+        duck_head: '用稳定输出压过概率，别等它自己哑火',
+        scream_chicken: '先手速攻，别给它越挨越凶的时间',
+        toaster_eject: '打它的后排，抬车不等于全身都免疫',
+        mini_welder: '一波爆发打穿，别和它比慢速对耗',
+        crown_beacon: '开局就压它，别让它把加成装满',
+        bumper_pad: '绕开正面，从顶部和尾部找突破',
+        jet_skates: '用一次重击换它一次轻推，别被数量拖死',
+        party_horn: '先手压制，别让它稳定补伤',
+      },
     },
     garage: {
       button: '车库',
@@ -1235,6 +1346,20 @@ const EN_MESSAGES: ClashMessages = {
         power: 'more impact, strike first',
       },
     },
+    threat: {
+      name: {
+        lift: 'Lift build',
+        blast: 'Blast build',
+        speed: 'Rush build',
+        punch: 'Heavy hitter',
+      },
+      counter: {
+        lift: 'a heavy machine with a low centre',
+        blast: 'a thick-skinned machine that survives the blast',
+        speed: 'one that eats the first hit, then grinds it down',
+        punch: 'reach and angles - never a head-on trade',
+      },
+    },
     hint: {
       build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - pull the red lever',
       repair: 'Repair bench - reshuffle the belt to swap out one old part, or drag an installed part to another slot (it swaps if occupied) and change the detent for free - no free extra parts - fix it and rematch right away',
@@ -1539,13 +1664,26 @@ const EN_MESSAGES: ClashMessages = {
       swapOnly: 'A reshuffled part can only swap out an installed one',
       retry: 'Rematch',
       reshufflesUsed: 'Reshuffle used',
-      advice: {
-        wall_cleared: 'Round cleared: nothing to fix',
-        out_of_bounds: 'Knocked off the rail: fit a heavier front part, or drop the overclock one notch',
-        core_destroyed: 'Chassis broken: fit a sturdier part and keep the knob out of the yellow zone',
-        mutual_destruction: 'Mutual wipe-out: add one more durable part to outlast them',
-        timeout: 'Not enough push: fit a stronger thruster, or raise the overclock one notch',
+      fixTitle: 'What went wrong',
+      causeLine: '{title}: {cause}',
+      cause: {
+        rail: 'shoved off the rail',
+        durability: 'chassis punched through',
+        trade: 'mutual kill, judged short',
+        clock: 'timeout, no verdict',
       },
+      axis: {
+        ballast: { tip: 'add a little ballast and eat that shove', cost: 'thrust and mobility, maybe first strike' },
+        center: { tip: 'move weight to the middle and lower the centre', cost: 'armour and impact at both ends' },
+        hp: { tip: 'stack more durability and take the hit', cost: 'impact and speed within the same pick budget' },
+        thrust: { tip: 'push harder and finish before the clock', cost: 'footing, and a hotter knob shakes parts loose' },
+      },
+      tradeoff: 'You can try to {tip}, but you give up {cost}.',
+      background: 'The foe is a {name} - that trick fears {counter}.',
+      again: 'Last loss: {cause}',
+      detailOpen: 'Diagnosis',
+      detailClose: 'Fold away',
+      hotNote: 'The knob already sits in the yellow zone: a launch can shake a part loose.',
     },
     codex: {
       title: 'Unit codex',
@@ -1567,6 +1705,58 @@ const EN_MESSAGES: ClashMessages = {
       progressGold: 'Gilded Lv.3 {n} / {total}',
       unlogged: 'Unlogged',
       goldTag: 'Lv.3 gilded',
+      usePrefix: 'Role:',
+      counterPrefix: 'Answer:',
+      partUse: {
+        rocket: 'the dependable main engine',
+        firework: 'pulses of speed, and fires back when torn off',
+        twin_turbo: 'push that grows the longer it runs',
+        nitro_brake: 'brakes then bursts, throwing off fast foes',
+        gas_canister: 'big push, turns into a blast missile when destroyed',
+        warp_thruster: 'one warp burst off the line for early pressure',
+        anvil: 'pure weight, hammering straight through',
+        spring: 'flings foes up and slams them on landing',
+        wedge: 'scoops heavier foes and drives them back',
+        oil_sprayer: 'puts oil on the enemy half against heavy machines',
+        buzzsaw: 'close-range sawing that eats thick armour',
+        suction_grapple: 'holds a foe fast so it cannot get away',
+        bomb: 'one opening blast for a big hit',
+        magnet: 'steals parts up close and turns their weight into yours',
+        reflect_mirror: 'hands part of every hit straight back',
+        mag_thief: 'grabs a part on the first hit and gains thrust',
+        microwave_core: 'armour pierce at a hot knob',
+        chrono_watch: 'slows the foe down and saves you once before zero',
+        duck_head: 'a small toy that crits now and then',
+        scream_chicken: 'gets fiercer the more it takes, forcing a quick fight',
+        toaster_eject: 'lifts the body so hits skip the front row',
+        inflatable_hammer: 'light taps with big knockback to rattle a foe',
+        mini_welder: 'repairs while it fights, dragging out a grind',
+        crown_beacon: 'buff the whole machine, so it pays off early',
+        bumper_pad: 'a heavy, very tough front-line guard',
+        jet_skates: 'a featherweight thruster that trades mass for speed',
+        party_horn: 'a very light top part for a little extra impact',
+      },
+      partCounter: {
+        rocket: 'outlast the straight push with durability and angles, never a drag race',
+        firework: 'strike first and stay close, before its second pulse',
+        twin_turbo: 'finish it fast; the longer it runs, the harder it pushes',
+        nitro_brake: 'do not brace against the brake, keep an angled burst ready',
+        gas_canister: 'rip its rear off first and do not finish beside it',
+        warp_thruster: 'keep your centre low and absorb one warp step',
+        oil_sprayer: 'watch your mass, or keep off the half of the floor it oils',
+        magnet: 'put a part it cannot lift up front and let it grab nothing',
+        reflect_mirror: 'hit it less head-on: the bounce is your own force',
+        mag_thief: 'keep small valuables out of reach at the back',
+        chrono_watch: 'finish it fast; a long fight favours its rhythm',
+        duck_head: 'beat the odds with steady damage instead of waiting for a dud',
+        scream_chicken: 'strike first, before it gets fiercer from your hits',
+        toaster_eject: 'hit its back rows: a lifted body is not immune',
+        mini_welder: 'one burst to break it: never a slow grind',
+        crown_beacon: 'press it from the start, before the buffs add up',
+        bumper_pad: 'go around the front and work on the top and rear',
+        jet_skates: 'trade one heavy hit for its light shoves',
+        party_horn: 'strike first and do not let it chip away',
+      },
     },
     garage: {
       button: 'Garage',

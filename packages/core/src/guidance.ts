@@ -3,9 +3,9 @@
  * suggestion the second round makes against the opponent's one visible threat (`adviseOffer`).
  * Pure functions over draft state; they never mutate it and never touch the rules.
  */
-import { SLOT_IDS, type MachineBuild, type PartId, type SlotId, type StarLevel } from './clashTypes';
+import { SLOT_IDS, type MachineBuild, type PartId, type SlotId, type StarLevel, type WinReason } from './clashTypes';
 import type { DraftState } from './draft';
-import { PART_SPECS, installedParts, partMaxHp, partMass, partPower, partThrust, suggestSlot } from './parts';
+import { OVERCLOCK_YELLOW_MIN, PART_SPECS, installedParts, massOfBuild, partMaxHp, partMass, partPower, partThrust, suggestSlot } from './parts';
 
 export interface InstallPreview {
   readonly uid: string;
@@ -149,6 +149,79 @@ export function describeDrop(
 
 export type ThreatKey = 'lift' | 'blast' | 'speed' | 'punch' | 'plain';
 export type AdviceReason = 'mass' | 'hp' | 'power';
+
+/** The four threat classes that carry a counter line (a `plain` build carries none of them). */
+export const THREAT_CLASSES = ['lift', 'blast', 'speed', 'punch'] as const;
+export type ThreatClass = (typeof THREAT_CLASSES)[number];
+
+/** The parts that make a machine a threat of one kind (the four classes `threatOf` reads). */
+const LIFT_PARTS: readonly PartId[] = ['spring', 'wedge', 'suction_grapple'];
+const BLAST_PARTS: readonly PartId[] = ['bomb', 'microwave_core'];
+const PUNCH_PARTS: readonly PartId[] = ['anvil', 'buzzsaw', 'inflatable_hammer'];
+
+/** The one threat class a single part stands for; `plain` = it is not a threat on its own. */
+export function threatOfPart(part: PartId): ThreatKey {
+  if (LIFT_PARTS.includes(part)) return 'lift';
+  if (BLAST_PARTS.includes(part)) return 'blast';
+  if (PUNCH_PARTS.includes(part)) return 'punch';
+  return 'plain';
+}
+
+/** `speed` has no single part: it is the whole machine running hot, so it only reads off a build. */
+export function threatClassOf(threat: ThreatKey): ThreatClass | null {
+  return threat === 'plain' ? null : threat;
+}
+
+// ---------------------------------------------------------------------------
+// Defeat diagnosis (repair bench / scrap certificate)
+// ---------------------------------------------------------------------------
+
+/** Adjustment axes a diagnosis may name: a category of tuning, never a specific part. */
+export const DEFEAT_AXES = ['ballast', 'center', 'hp', 'thrust'] as const;
+export type DefeatAxis = (typeof DEFEAT_AXES)[number];
+
+/** The real event that ended the round, read off the verdict (a win reason, as a cause). */
+export const DEFEAT_CAUSES = ['rail', 'durability', 'trade', 'clock'] as const;
+export type DefeatCause = (typeof DEFEAT_CAUSES)[number];
+
+export interface DefeatDiagnosis {
+  readonly reason: WinReason;
+  readonly cause: DefeatCause;
+  readonly axis: DefeatAxis;
+  /**
+   * The opponent's one threat class: a single line of background for the diagnosis. It is never
+   * the stated cause - the cause is always the verdict event that actually happened.
+   */
+  readonly threat: ThreatKey;
+  /** The knob already rides the yellow zone, so parts shake off sooner than the player may think. */
+  readonly hot: boolean;
+}
+
+/** From this hull weight on, more ballast stops helping a shoved machine: the lever is its centre. */
+export const DEFEAT_BALLAST_MASS = 30;
+
+/**
+ * What actually went wrong, and the one axis worth adjusting, derived from the verdict event and
+ * the build that fought it. Null for `wall_cleared` (that is a win, not a defeat). Pure: it reads
+ * the passed state and never mutates it or touches the clash rules.
+ */
+export function diagnoseDefeat(reason: WinReason, build: MachineBuild, enemy: MachineBuild | null): DefeatDiagnosis | null {
+  const hot = build.overclock >= OVERCLOCK_YELLOW_MIN;
+  const threat = enemy ? threatOf(enemy) : 'plain';
+  switch (reason) {
+    case 'out_of_bounds':
+      // Already heavy enough that the shove needs a lower centre, not more kilos.
+      return { reason, cause: 'rail', axis: massOfBuild(build) >= DEFEAT_BALLAST_MASS ? 'center' : 'ballast', threat, hot };
+    case 'core_destroyed':
+      return { reason, cause: 'durability', axis: 'hp', threat, hot };
+    case 'mutual_destruction':
+      return { reason, cause: 'trade', axis: 'hp', threat, hot };
+    case 'timeout':
+      return { reason, cause: 'clock', axis: 'thrust', threat, hot };
+    default:
+      return null;
+  }
+}
 
 export interface OfferAdvice {
   readonly threat: ThreatKey;

@@ -11,6 +11,7 @@ import { codexCounts, type CodexProgress } from '@core/achievements';
 import { CHASSIS_IDS, PART_IDS, SYNERGY_IDS } from '@core/clashTypes';
 import type { AssetEntry, ManifestV2 } from '@core/contracts';
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
+import { threatOfPart } from '@core/guidance';
 import { CHASSIS_SPECS, PART_SPECS } from '@core/parts';
 import { UNLOCK_RULES, isUnlockablePart } from '@core/postgame';
 import type { PartId } from '@core/clashTypes';
@@ -25,6 +26,18 @@ export function lockLine(locale: Locale, id: PartId, unlocked: readonly PartId[]
 import { actionOf, ensureStyles, esc, type HostElement } from './uiKit';
 
 export const DEFAULT_MANIFEST = manifestJson as unknown as ManifestV2;
+
+/**
+ * The first line of a part entry: what it is mainly for, plus one direction to play against it.
+ * A part that stands for one of the four trick classes quotes that class's shared counter line,
+ * so the codex and the repair diagnosis never tell the player two different things.
+ */
+export function counterLine(locale: Locale, id: PartId): string {
+  const t = MESSAGES[locale].codex;
+  const cls = threatOfPart(id);
+  const counter = cls === 'plain' ? undefined : MESSAGES[locale].threat.counter[cls];
+  return `${t.usePrefix}${t.partUse[id]} · ${t.counterPrefix}${counter ?? t.partCounter[id] ?? ''}`;
+}
 
 export function isTripoVerified(entry: AssetEntry | undefined): entry is AssetEntry & { tripoMeta: NonNullable<AssetEntry['tripoMeta']> } {
   return !!entry && entry.assetOrigin === 'tripo' && entry.status === 'ready' && entry.tripoMeta != null;
@@ -68,6 +81,7 @@ export function renderCodexBody(locale: Locale, manifest: ManifestV2 = DEFAULT_M
       `<div class="${cls}" data-part="${id}"${state}${lock ? ' data-locked="yes"' : ''}>` +
       `<span class="pb-entry__name">${esc(text.name)}</span>` +
       (lock ? `<span class="pb-lock">🔒 ${esc(M.postgame.lockedTag)} · ${esc(lock)}</span>` : tag) +
+      `<span class="pb-cx__counter" data-counter="${threatOfPart(id)}">${esc(counterLine(locale, id))}</span>` +
       `<span class="pb-note">${esc(M.rarity[spec.rarity])} · ${esc(M.family[spec.family])} · ${esc(M.slot[spec.slot])} · ${esc(M.synergy[spec.synergy].name)}</span>` +
       `<span>${esc(text.effect)}</span>` +
       `<span class="pb-note">${esc(M.star[2])}: ${esc(text.perk)}</span>` +
