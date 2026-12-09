@@ -22,12 +22,12 @@ export interface Release {
  * list short: when a sixth release arrives, let the oldest one go (it stays in CHANGELOG.md).
  */
 export const RELEASES = [
+  { version: '0.4.3', date: '2026-12-09' },
   { version: '0.4.2', date: '2026-12-09' },
   { version: '0.4.1', date: '2026-12-07' },
   { version: '0.3.1', date: '2026-12-07' },
   { version: '0.3', date: '2026-12-07' },
   { version: '0.2.3', date: '2026-12-07' },
-  { version: '0.2.2', date: '2026-12-07' },
 ] as const satisfies readonly Release[];
 
 /** Every version on the list; the dictionary keys its release notes by it. */

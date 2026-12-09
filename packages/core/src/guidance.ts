@@ -203,7 +203,13 @@ export interface DefeatDiagnosis {
  * the build that fought it. Null for `wall_cleared` (that is a win, not a defeat). Pure: it reads
  * the passed state and never mutates it or touches the clash rules.
  */
-export function diagnoseDefeat(reason: WinReason, build: MachineBuild, enemy: MachineBuild | null): DefeatDiagnosis | null {
+export function diagnoseDefeat(
+  reason: WinReason,
+  build: MachineBuild,
+  enemy: MachineBuild | null,
+  /** The round was the round-1 wall. Defaults to "no foe known"; pages that cannot see the foe pass it explicitly. */
+  wall: boolean = enemy === null,
+): DefeatDiagnosis | null {
   const hot = build.overclock >= OVERCLOCK_YELLOW_MIN;
   const threat = enemy ? threatOf(enemy) : 'plain';
   switch (reason) {
@@ -217,8 +223,8 @@ export function diagnoseDefeat(reason: WinReason, build: MachineBuild, enemy: Ma
     case 'mutual_destruction':
       return { reason, cause: 'trade', axis: 'hp', threat, hot };
     case 'timeout':
-      // No foe = the round-1 wall: a timeout there is a plain loss, not an integrity comparison.
-      return { reason, cause: enemy ? 'clock' : 'wall', axis: 'thrust', threat, hot };
+      // The round-1 wall: a timeout there is a plain loss, not an integrity comparison.
+      return { reason, cause: wall ? 'wall' : 'clock', axis: 'thrust', threat, hot };
     default:
       return null;
   }

@@ -238,6 +238,13 @@ describe('settlement page: the scrap certificate repeats the cause and the trade
     const clear = renderCertificateHtml(cert({ passed: true, defeatReason: null }));
     expect(clear).not.toContain('data-role="defeat-summary"');
   });
+  it('a timeout scrap says "the wall" only when the run ended on round 1, otherwise the durability verdict', () => {
+    const late = renderCertificateHtml(cert({ defeatReason: 'timeout' }));
+    expect(late).toContain(MESSAGES.zh.repair.cause.clock);
+    expect(late).not.toContain(MESSAGES.zh.repair.cause.wall);
+    const wall = renderCertificateHtml(cert({ defeatReason: 'timeout', roundStatus: ['failed', 'pending', 'pending', 'pending', 'pending', 'pending'] }));
+    expect(wall).toContain(MESSAGES.zh.repair.cause.wall);
+  });
   it('follows the certificate locale', () => {
     const en = renderCertificateHtml(cert({ locale: 'en' }));
     expect(en).toContain(MESSAGES.en.repair.cause.durability);

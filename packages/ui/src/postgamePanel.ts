@@ -23,10 +23,12 @@ export interface DefeatInput {
   readonly reason: WinReason | null;
   readonly build: MachineBuild;
   readonly enemy: MachineBuild | null;
+  /** The lost round was the round-1 wall; omitted = "no foe known means the wall" (the bench knows the foe). */
+  readonly wall?: boolean;
 }
 
 export function defeatDiagnosisOf(input: DefeatInput): DefeatDiagnosis | null {
-  return input.reason ? diagnoseDefeat(input.reason, input.build, input.enemy) : null;
+  return input.reason ? diagnoseDefeat(input.reason, input.build, input.enemy, input.wall ?? input.enemy === null) : null;
 }
 
 /**

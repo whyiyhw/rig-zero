@@ -82,6 +82,9 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
           reason: p.defeatReason,
           build: makeBuild(p.loadout, { chassis: p.chassis, stars: p.stars, overclock: p.overclock }),
           enemy: null,
+          // The certificate never sees the foe; a run ends at its first unwon round, so it ended on the
+          // wall only when round 1 was not won.
+          wall: p.roundStatus[0] !== 'won' && p.roundStatus[0] !== 'avenged',
         },
         p.locale,
       );

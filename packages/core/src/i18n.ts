@@ -1259,6 +1259,14 @@ const ZH_MESSAGES: ClashMessages = {
       close: '关闭',
       versionTag: 'v{v}',
       releases: {
+        '0.4.3': {
+          changes: [
+            '不再一上来弹说明：第 1 轮手把手装件开战，撞穿墙后告诉你下一轮怎么赢、先看什么',
+            '对手预览先说它靠什么赢、怎么破、它的弱点，还能对比双方车重',
+            '☰ 菜单新增「攻略」：怎么赢一局、四种套路怎么破、超频三个区、悬赏接不接、输了怎么办',
+            '输了会说清真实败因和往哪调；对付铲子和弹簧的推荐改对了',
+          ],
+        },
         '0.4.2': {
           changes: [
             '第一次玩会先看 3 屏玩法说明，之后随时能从 ☰ 菜单「玩法说明」回看',
@@ -1297,14 +1305,6 @@ const ZH_MESSAGES: ClashMessages = {
             '零件拖进槽位圈就能装上，圈的颜色说明是装入、升星还是替换',
             '按钮写明目标槽，如「装到尾舱并开战」；本轮装上的零件可以卸下',
             '顶栏新增音效开关，刷新后保持',
-          ],
-        },
-        '0.2.2': {
-          changes: [
-            '第 2、3 轮对手变轻，更容易过关；打输过一轮后，后面的对手会挑轻的',
-            '选零件前能看属性：先点一下预览，再点一次或按「安装」确认',
-            '备战与对战拆成两页：拉杆后进入全屏对战，打完手动「回到备战」',
-            '顶栏新增语言入口，中文 / English 随时切换',
           ],
         },
       },
@@ -2052,6 +2052,14 @@ const EN_MESSAGES: ClashMessages = {
       close: 'Close',
       versionTag: 'v{v}',
       releases: {
+        '0.4.3': {
+          changes: [
+            'No more wall of text up front: round 1 walks you through fitting and fighting, then the wall tells you how round 2 is won',
+            'The opponent sheet now opens on how it wins, how to beat it and its weak spots, with both machines\' weight side by side',
+            'New Field notes in the ☰ menu: how a round is won, the four tricks and their answers, the knob\'s 3 zones, bounties, and losing',
+            'A loss now says what really went wrong and which way to adjust; the advice against wedges and springs is fixed',
+          ],
+        },
         '0.4.2': {
           changes: [
             'First run opens a 3-screen how-to-play guide; reopen it any time from How to play in the ☰ menu',
@@ -2090,14 +2098,6 @@ const EN_MESSAGES: ClashMessages = {
             'Drop a part inside a socket ring to install it; ring colours say install, star up or replace',
             'Buttons name the target socket before you commit; this round\'s pick can be taken off',
             'Sound toggle in the top bar, remembered after a reload',
-          ],
-        },
-        '0.2.2': {
-          changes: [
-            'Lighter opponents in rounds 2 and 3, so the early run is kinder; after a loss, later foes come from the lighter half',
-            'See a part\'s stats before you commit: first tap previews, a second tap (or Install) confirms',
-            'Prep and battle are two pages: pull the lever for a full-screen clash, then return to prep by hand',
-            'Language button in the top bar: switch between Chinese and English any time',
           ],
         },
       },
