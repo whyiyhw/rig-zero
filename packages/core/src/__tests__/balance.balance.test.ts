@@ -30,7 +30,11 @@ import {
   type PartId,
   UNLOCKABLE_PART_IDS,
 } from '../index';
+import { SEED_GHOSTS, counterCandidates, rankCounters, simCounterPick } from '../index';
+import type { GhostRecord } from '../index';
 import { sweepNovice } from './noviceBots';
+
+const names = (list: readonly { ghost: GhostRecord }[]): string[] => list.map((s) => s.ghost.name);
 
 const ghost = (build: MachineBuild): ClashTarget => ({ kind: 'ghost', name: '@PROBE', build });
 
@@ -128,6 +132,13 @@ function pickConveyor(state: DraftState): DraftState {
   }
   return state;
 }
+
+/** Stepest fall between two neighbouring rounds of a cumulative pass curve (R2..R6). */
+const maxDrop = (pass: readonly number[]): number => {
+  let worst = 0;
+  for (let r = 2; r < 6; r++) worst = Math.max(worst, pass[r - 1] - pass[r]);
+  return worst;
+};
 
 function playCampaign(seed: number, oc: number, chaseBounty: boolean): { state: DraftState; clashes: number } {
   let st = createDraft(seed);
@@ -244,12 +255,6 @@ describe('novice on-ramp (v0.2.2)', () => {
   //   now random @1.4x   1.00  1.00  0.97  0.87  0.76
   //   now skilled @1.4x  1.00  0.99  0.98  0.87  0.67
   //   v0.3 skilled @1.4x 1.00  1.00  0.98  0.90  0.71   (the skilled bot now uses the repair re-roll)
-  const maxDrop = (pass: readonly number[]): number => {
-    let worst = 0;
-    for (let r = 2; r < 6; r++) worst = Math.max(worst, pass[r - 1] - pass[r]);
-    return worst;
-  };
-
   it('a first-time player (knob untouched) climbs a smooth curve: no round drops more than 0.2', { timeout: 60000 }, () => {
     const random = sweepNovice('random', 1000);
     expect(random.pass[1], 'random R2').toBeGreaterThanOrEqual(0.8);
@@ -324,5 +329,68 @@ describe('overload ladder and out-of-run parts (v0.3)', () => {
     const skilled = sweepNovice('skilled', 1000, 1.4, 1, { extraParts });
     expect(skilled.factory, 'skilled factory').toBeGreaterThanOrEqual(0.5);
     expect(skilled.factory, 'skilled factory').toBeLessThanOrEqual(0.85);
+  });
+});
+
+describe('targeted opponents (v0.4)', () => {
+  // Cumulative pass rate per round (R2..R6), 1,000 runs per policy. "targeted" is the opt-in hard
+  // setting of free play: every regular round fields the simulated best counter to the build the
+  // player last launched with (`simCounterPick`, the pick the entry fields at once and that Jev then
+  // chooses around), with the fair pool and the lighter-half-after-a-loss rule of `counterPick.ts`.
+  //
+  //                        R2    R3    R4    R5    R6 (factory)
+  //   random   normal    0.85  0.82  0.76  0.63  0.45
+  //   random   targeted  0.78  0.72  0.62  0.42  0.35
+  //   skilled  normal    1.00  1.00  0.98  0.90  0.71
+  //   skilled  targeted  1.00  1.00  0.96  0.76  0.64
+  const targeted = { targeted: true };
+  // Both probes read the same four sweeps; each is played once.
+  const played = new Map<string, ReturnType<typeof sweepNovice>>();
+  const sweep = (kind: 'random' | 'skilled', oc: number, options: { targeted?: boolean } = {}): ReturnType<typeof sweepNovice> => {
+    const key = `${kind}:${oc}:${options.targeted ? 1 : 0}`;
+    let stats = played.get(key);
+    if (!stats) played.set(key, (stats = sweepNovice(kind, 1000, oc, 1, options)));
+    return stats;
+  };
+  it('is harder than normal: every regular round for a first-time player, the late ones for a skilled player', { timeout: 60000 }, () => {
+    const random = sweep('random', 1);
+    const randomT = sweep('random', 1, targeted);
+    for (let r = 2; r <= 5; r++) expect(randomT.pass[r - 1], `random R${r}`).toBeLessThan(random.pass[r - 1]);
+    expect(randomT.factory).toBeLessThan(random.factory);
+    const skilled = sweep('skilled', 1.4);
+    const skilledT = sweep('skilled', 1.4, targeted);
+    for (const r of [4, 5]) expect(skilledT.pass[r - 1], `skilled R${r}`).toBeLessThan(skilled.pass[r - 1]);
+    expect(skilledT.factory).toBeLessThan(skilled.factory);
+    // a step a player can feel, not a rounding error
+    expect(random.factory - randomT.factory, 'first-time factory').toBeGreaterThanOrEqual(0.05);
+    expect(skilled.factory - skilledT.factory, 'skilled factory').toBeGreaterThanOrEqual(0.05);
+  });
+
+  it('but stays inside the guard rails: the on-ramp holds, no round is a wall, no cliff, good play still clears it', { timeout: 60000 }, () => {
+    const randomT = sweep('random', 1, targeted);
+    // the first two rounds stay a ramp (normal asks 0.8 / 0.7 there)
+    expect(randomT.pass[1], 'targeted R2').toBeGreaterThanOrEqual(0.7);
+    expect(randomT.pass[2], 'targeted R3').toBeGreaterThanOrEqual(0.6);
+    expect(randomT.pass[3], 'targeted R4').toBeGreaterThanOrEqual(0.5);
+    expect(randomT.pass[4], 'targeted R5').toBeGreaterThanOrEqual(0.3);
+    expect(randomT.pass[5], 'targeted R6').toBeGreaterThanOrEqual(0.25);
+    expect(randomT.factory, 'first-time factory').toBeGreaterThanOrEqual(0.3);
+    // the hard setting may climb a little steeper than the default curve (0.2), never as a cliff
+    expect(maxDrop(randomT.pass), 'targeted worst drop').toBeLessThanOrEqual(0.25);
+    const skilledT = sweep('skilled', 1.4, targeted);
+    expect(skilledT.factory, 'skilled factory').toBeGreaterThanOrEqual(0.5);
+    expect(maxDrop(skilledT.pass), 'skilled worst drop').toBeLessThanOrEqual(0.25);
+  });
+
+  it('after a lost round the counter is picked from the lighter half only (the mercy rule of normal play)', () => {
+    // with five fair R4 seeds a loss leaves only the lighter half (3), the lightest of the clean pool
+    const seeds = SEED_GHOSTS.filter((g) => g.round === 4);
+    const player = makeBuild({ back: 'rocket', front: 'gas_canister', top: 'firework', core: 'bomb' }, { overclock: 1 });
+    const clean = counterCandidates(seeds, 4, 0).map((g) => g.name);
+    const afterLoss = counterCandidates(seeds, 4, 1).map((g) => g.name);
+    expect(clean).toHaveLength(5);
+    expect(afterLoss).toHaveLength(3);
+    expect(clean.slice(0, 3)).toEqual(afterLoss);
+    expect(simCounterPick(seeds, player, 4, 2)?.ghost.name).toBe(names(rankCounters(counterCandidates(seeds, 4, 2), player, 4))[0]);
   });
 });

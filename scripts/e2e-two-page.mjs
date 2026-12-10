@@ -26,7 +26,8 @@ function findChromium() {
 
 const OUT = process.argv[2] || 'docs/screenshots/c_77rchn';
 mkdirSync(OUT, { recursive: true });
-const PORT = 5199;
+// Another lane may be running its own e2e on this machine: `E2E_PORT` picks another port.
+const PORT = Number(process.env.E2E_PORT || 5199);
 const BASE = `http://127.0.0.1:${PORT}`;
 
 const server = spawn('npx', ['vite', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' });
@@ -1385,6 +1386,315 @@ async function runLoop(label, viewport, viaShareSheet, dsf = 2) {
   check(`${tag}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
 }
+/**
+ * v0.4 opponent difficulty, all by real taps: the menu toggle and its persistence, a targeted
+ * opponent in free play (the simulation pick, offline), the swap to Jev's pick and every fallback
+ * around it (stubbed /api/counter answers), a mid-run switch that applies from the next round only,
+ * the daily never taking a targeted pick, and the English labels. The full flow runs on the
+ * narrowest phone; the desktop run stops after the offline part. `E2E_DIFF_SEED` overrides the
+ * seed of the offline part (4: taking the first card of every belt clears the run under targeted
+ * opponents); `E2E_DIFF_LIVE_SEED` the seed of the live part (33: the same policy loses round 3
+ * once and takes it on the retry, so the request of round 4 carries a retried round).
+ */
+const DIFF_SEED = Number(process.env.E2E_DIFF_SEED || 4);
+const LIVE_SEED = Number(process.env.E2E_DIFF_LIVE_SEED || 33);
+/** zh line of the opponent card for each intent key (the e2e only reads the page, it never calls core). */
+const INTENT_ZH = {
+  anti_heavy: '针对你的重装',
+  anti_trickster: '针对你的鬼手奇袭',
+  anti_thermo: '针对你的火箭爆破',
+  anti_overclock: '针对你的高超频',
+  anti_toybox: '针对你的玩具',
+  balanced_rival: '和你的配装势均力敌',
+};
+const CODE_RE = /^V2[A-NP-Z2-9]{16}$/;
+async function runDifficulty(label, viewport, touch, full) {
+  const tag = `${label}-diff`;
+  if (ONLY.length && !ONLY.includes(tag)) return;
+  const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && !m.text().includes('500 (Internal Server Error)') && errors.push(m.text()));
+  // /api/counter, stubbed per call. The page only asks with `counter=1` (a localhost e2e); without
+  // it nothing is ever requested. The stub checks the request the way the endpoint does (one entry
+  // per settled round, oldest first; at most four candidates) and answers 400 otherwise. A round's
+  // answer is `answers[i]` (the last one repeats):
+  //   { status, type, body }  a raw HTTP answer (a broken endpoint)
+  //   { pick: 'last' | <index>, intent, delay }  a well-formed `source: 'jev'` answer for that shortlist entry
+  const calls = [];
+  const answers = [];
+  await page.route('**/api/counter', async (r) => {
+    const body = JSON.parse(r.request().postData() || '{}');
+    const a = answers[Math.min(calls.length, answers.length - 1)] ?? { status: 500, type: 'text/html', body: '<!doctype html><title>RIG-0</title>' };
+    calls.push({ body, at: Date.now() });
+    // the endpoint's own rule: a run log with a retried round twice in it is refused as a whole
+    const rounds = Array.isArray(body.history) ? body.history.map((h) => h.round) : [];
+    const sane =
+      body.v === 1 && rounds.length >= 1 && rounds.every((x, i) => Number.isInteger(x) && x >= 1 && x < body.round && (i === 0 || x > rounds[i - 1])) && Array.isArray(body.candidates) && body.candidates.length >= 1 && body.candidates.length <= 4 && body.candidates.every((c) => CODE_RE.test(c.vsCode));
+    if (!sane) {
+      await r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'bad_history' }) });
+      return;
+    }
+    if (a.delay) await sleep(a.delay);
+    const index = a.pick === undefined || a.pick === 'last' ? body.candidates.length - 1 : a.pick;
+    const c = body.candidates[index] ?? {};
+    await r.fulfill(
+      a.status !== undefined || a.body !== undefined
+        ? { status: a.status ?? 200, contentType: a.type ?? 'application/json', body: typeof a.body === 'string' ? a.body : JSON.stringify(a.body) }
+        : { status: 200, contentType: 'application/json', body: JSON.stringify({ source: 'jev', index, ghost: { name: c.name, vsCode: c.vsCode }, intent: a.intent ?? 'balanced_rival', confidence: 0.77 }) },
+    );
+  });
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+  const shot = async (n) => {
+    await topbarCheck(page, `${tag} ${n}`);
+    await page.screenshot({ path: `${OUT}/${label}-${n}.png` });
+  };
+  const visible = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; }), sel);
+  const tapAt = async (x, y) => {
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await sleep(280);
+  };
+  const tapSel = async (sel) => {
+    const el = page.locator(sel).filter({ visible: true }).first();
+    await el.scrollIntoViewIfNeeded().catch(() => {});
+    const b = await el.boundingBox();
+    await tapAt(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const text = async (sel) => (await page.locator(sel).first().innerText().catch(() => '')).trim();
+  const attr = (sel, name) => page.locator(sel).first().getAttribute(name).catch(() => null);
+  const menuOpen = () => page.locator('.pb-menu__panel').evaluate((el) => getComputedStyle(el).display !== 'none').catch(() => false);
+  const openMenu = async () => {
+    if (!(await menuOpen())) await tapSel('[data-act="menu"]');
+    return menuOpen();
+  };
+  /** Plays round 1 (and any retry) until the prep page of `round` is up and its belt has rolled in. */
+  async function playToRound(round) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 90000) {
+      const s = await st();
+      if (s.round >= round && s.phase === 'build') {
+        await sleep(900);
+        return true;
+      }
+      if (s.certificate) return false;
+      if (s.phase === 'clash') await waitForFn(async () => (await st()).phase !== 'clash', 30000);
+      else if (s.phase === 'roundEnd') {
+        if (await visible('[data-act="returnPrep"]')) await tapSel('[data-act="returnPrep"]');
+        else await sleep(300);
+      } else if (s.phase === 'repair') await tapSel('.pb-bar__go');
+      else if (s.phase === 'build') {
+        await sleep(900);
+        const s2 = await st();
+        if (s2.conveyor.length > 0) {
+          const p = await pts();
+          const card = p.parts[s2.conveyor[0].uid];
+          if (card) await tapAt(card.x, card.y);
+        }
+        await tapSel('.pb-bar__go');
+        await waitForFn(async () => (await st()).phase !== 'build', 4000);
+      } else await sleep(250);
+    }
+    return false;
+  }
+  /** Waits for the targeted pick of the round on show and returns it. */
+  const counterOnShow = async () => {
+    await waitForFn(async () => (await st()).counter !== null, 8000);
+    return (await st()).counter;
+  };
+  /** The opponent button and the opponent card say the same thing: the intent line and who picked it. */
+  async function counterCard(what, by, intent) {
+    const key = intent ?? (await attr('.pb-foe', 'data-intent'));
+    check(`${tag}: ${what}: opponent button wears the target mark and carries the intent`, (await page.locator('.pb-foe.pb-foe--counter[data-intent]').count()) === 1 && /🎯/.test(await text('.pb-foe')), `${await text('.pb-foe')} ${key}`);
+    check(`${tag}: ${what}: no second AI chip on the top bar`, (await page.locator('.pb-badge--ai:visible').count()) === 0);
+    await tapSel('.pb-foe');
+    const line = await text('.pb-foe-intent');
+    check(`${tag}: ${what}: opponent card names the intent and who picked it`, (await attr('.pb-foe-intent', 'data-by')) === by && (await attr('.pb-foe-intent', 'data-intent')) === key && line === `🎯 ${INTENT_ZH[key]} · ${by === 'jev' ? 'JEV 选定' : '推演选定'}`, line);
+    return line;
+  }
+  const open = async (query, seed = DIFF_SEED) => {
+    await page.goto(`${BASE}/?test=1&seed=${seed}&lang=zh${query}`);
+    await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+    await sleep(1200);
+  };
+
+  // ---- 1. the toggle: default, flip, notice, persistence ----------------------------------------------
+  await open('');
+  await page.evaluate(() => localStorage.removeItem('rig0.difficulty.v1'));
+  await page.reload();
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1200);
+  let s = await st();
+  check(`${tag}: a fresh player starts on normal`, s.mode === 'free' && s.difficulty === 'normal' && s.counter === null);
+  check(`${tag}: openMenu: the menu offers the opponent setting`, (await openMenu()) && (await text('.pb-menu__panel [data-act="difficulty"]')) === '对手：普通');
+  check(`${tag}: the setting is one item, not pressed on normal`, (await page.locator('[data-act="difficulty"]').count()) === 1 && (await attr('[data-act="difficulty"]', 'aria-pressed')) === 'false');
+  await shot('diff-00-menu');
+  await tapSel('.pb-menu__panel [data-act="difficulty"]');
+  s = await st();
+  check(`${tag}: one tap switches to targeted (state, label, pressed)`, s.difficulty === 'targeted' && (await text('.pb-menu__panel [data-act="difficulty"]')) === '对手：🎯 针对' && (await attr('[data-act="difficulty"]', 'aria-pressed')) === 'true');
+  check(`${tag}: the menu stays open on the new label, and a notice says when it applies`, (await menuOpen()) && /从下一轮起生效/.test(await text('.pb-strip')));
+  check(`${tag}: the choice is stored`, (await page.evaluate(() => localStorage.getItem('rig0.difficulty.v1'))) === 'targeted');
+  await shot('diff-01-menu-targeted');
+  await tapSel('[data-act="menu"]');
+  await page.reload();
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1000);
+  check(`${tag}: targeted survives a reload`, (await st()).difficulty === 'targeted');
+  await openMenu();
+  await tapSel('.pb-menu__panel [data-act="difficulty"]');
+  check(`${tag}: a second tap goes back to normal`, (await st()).difficulty === 'normal' && (await text('.pb-menu__panel [data-act="difficulty"]')) === '对手：普通' && (await page.evaluate(() => localStorage.getItem('rig0.difficulty.v1'))) === 'normal');
+  await tapSel('.pb-menu__panel [data-act="difficulty"]');
+  await tapSel('[data-act="menu"]');
+  // English labels, the longest ones: they wrap inside the item, never out of the menu
+  await page.locator('.pb-lang').click();
+  await sleep(200);
+  await page.locator('.pb-lang__item[data-arg="en"]').click();
+  await sleep(300);
+  check(`${tag}: openMenu(en): the English item names the setting`, (await openMenu()) && (await text('.pb-menu__panel [data-act="difficulty"]')) === 'Opponents: 🎯 Targeted');
+  {
+    const box = await page.locator('.pb-menu__panel [data-act="difficulty"]').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const p = el.closest('.pb-menu__panel').getBoundingClientRect();
+      return { over: el.scrollWidth > el.clientWidth + 1, h: r.height, inside: r.left >= p.left && r.right <= p.right + 0.5 && r.top >= p.top && r.bottom <= p.bottom + 0.5, vw: innerWidth };
+    });
+    check(`${tag}: a long label wraps inside its item and the menu (no spill)`, !box.over && box.inside && box.h >= 44 && box.h <= 80, JSON.stringify(box));
+    await shot('diff-02-menu-en');
+    await tapSel('.pb-menu__panel [data-act="difficulty"]');
+    check(`${tag}: the English item flips too`, (await text('.pb-menu__panel [data-act="difficulty"]')) === 'Opponents: Normal' && (await st()).difficulty === 'normal');
+    await tapSel('.pb-menu__panel [data-act="difficulty"]');
+    await tapSel('[data-act="menu"]');
+  }
+  await page.locator('.pb-lang').click();
+  await page.locator('.pb-lang__item[data-arg="zh"]').click();
+  await sleep(300);
+
+  // ---- 2. offline: round 2 fields the simulation pick ------------------------------------------------
+  check(`${tag}: reaches round 2 (targeted, offline)`, await playToRound(2));
+  s = await st();
+  check(`${tag}: offline: R2 fields the simulation pick`, s.counter?.provider === 'sim' && s.counter?.mode === 'counter' && s.difficulty === 'targeted', JSON.stringify(s.counter));
+  // measured for the round-1 starter (one rocket): @SPRINGY_BOI is the best counter of the round-2 pool
+  check(`${tag}: offline: the pick is the counter of the round, not the normal opponent of the seed`, s.target?.name === '@SPRINGY_BOI' && s.counter?.intentKey === 'anti_thermo');
+  check(`${tag}: offline: a notice says the opponent studied the build`, /🎯 对手研究了你的配装：针对你的火箭爆破/.test(await text('.pb-strip')), (await text('.pb-strip')).replace(/\n/g, ' | ').slice(0, 80));
+  check(`${tag}: offline: nothing was asked of /api/counter`, calls.length === 0);
+  await counterCard('offline R2', 'sim');
+  await shot('diff-03-opponent-card');
+  await tapSel('[data-act="closeOverlay"]');
+  await waitForFn(async () => !/对手研究了你的配装/.test(await text('.pb-strip')), 5000);
+  check(`${tag}: offline: the round-2 briefing is back once the notice is gone`, (await page.locator('.pb-strip__say[data-brief] .pb-strip__rec').count()) === 1);
+  await shot('diff-04-r2-targeted');
+
+  // ---- 3. a mid-run switch applies from the next round only -------------------------------------------
+  await openMenu();
+  await tapSel('.pb-menu__panel [data-act="difficulty"]');
+  s = await st();
+  check(`${tag}: switching to normal mid-round keeps the opponent on show`, s.difficulty === 'normal' && s.counter?.mode === 'counter' && s.target?.name === '@SPRINGY_BOI' && /从下一轮起生效/.test(await text('.pb-strip')));
+  await tapSel('.pb-menu__panel [data-act="restart"]');
+  await sleep(800);
+  s = await st();
+  check(`${tag}: restart: a new run starts on the new setting`, s.mode === 'free' && s.round === 1 && s.difficulty === 'normal' && s.counter === null);
+  check(`${tag}: reaches round 2 (normal)`, await playToRound(2));
+  s = await st();
+  check(`${tag}: normal: round 2 fields the usual opponent of the seed (no target mark)`, s.counter === null && s.target?.name === '@DUCK_LORD' && (await page.locator('.pb-foe--counter').count()) === 0 && /⚔/.test(await text('.pb-foe')));
+  check(`${tag}: normal: no request either`, calls.length === 0);
+  await shot('diff-05-r2-normal');
+
+  if (full) {
+    // ---- 4. with the endpoint: every fallback keeps the simulation pick, a good answer swaps -------------
+    // back to targeted (stored), then a fresh page with /api/counter live (stubbed)
+    await openMenu();
+    await tapSel('.pb-menu__panel [data-act="difficulty"]');
+    check(`${tag}: live: back on targeted`, (await st()).difficulty === 'targeted');
+    // R2: the endpoint is broken (500 + HTML)
+    answers.length = 0;
+    answers.push({ status: 500, type: 'text/html', body: '<!doctype html><title>RIG-0</title>' });
+    // R3: a well-formed answer with a label that does not describe the player build
+    answers.push({ pick: 0, intent: 'anti_toybox' });
+    // R4: a good answer: the last of the shortlist, labelled the fair rival
+    answers.push({ pick: 'last', intent: 'balanced_rival' });
+    // R5: a good answer that arrives after the player has launched
+    answers.push({ pick: 0, intent: 'balanced_rival', delay: 2500 });
+    await open('&counter=1', LIVE_SEED);
+    s = await st();
+    check(`${tag}: live: reloaded on targeted with the endpoint on (seed ${LIVE_SEED}: one retried round ahead)`, s.difficulty === 'targeted' && s.round === 1);
+    check(`${tag}: live: reaches round 2`, await playToRound(2));
+    let c = await counterCard('live R2 (endpoint broken)', 'sim');
+    s = await st();
+    check(`${tag}: live R2: a 500 from /api/counter leaves the simulation pick in place`, s.counter?.provider === 'sim' && s.target?.name === '@SPRINGY_BOI' && calls.length === 1, `${calls.length} calls`);
+    await tapSel('[data-act="closeOverlay"]');
+    await sleep(200);
+    check(`${tag}: live R2: the request carries the settled round and the ranked shortlist`, (() => {
+      const b = calls[0].body;
+      return b.v === 1 && b.round === 2 && b.defeats === 0 && Array.isArray(b.history) && b.history.length === 1 && b.history[0].round === 1 && b.history[0].won === true && CODE_RE.test(b.history[0].vsCode) && Array.isArray(b.candidates) && b.candidates.length >= 1 && b.candidates.length <= 4 && b.candidates.every((x) => CODE_RE.test(x.vsCode) && [0, 0.5, 1].includes(x.winRate) && x.hullLeft >= 0 && x.hullLeft <= 1) && b.candidates.every((x, i) => i === 0 || x.winRate >= b.candidates[i - 1].winRate);
+    })(), JSON.stringify(calls[0].body).slice(0, 220));
+
+    check(`${tag}: live: reaches round 3`, await playToRound(3));
+    await waitForFn(() => calls.length >= 2, 8000);
+    await sleep(600);
+    await counterCard('live R3 (label that does not fit)', 'sim');
+    s = await st();
+    check(`${tag}: live R3: a label that does not describe the build is refused, the simulation pick stands`, s.counter?.provider === 'sim' && s.counter?.intentKey !== 'anti_toybox' && calls.length === 2 && calls[1].body.round === 3 && calls[1].body.history.length === 2 && calls[1].body.defeats === 0);
+    await tapSel('[data-act="closeOverlay"]');
+    await sleep(200);
+
+    check(`${tag}: live: reaches round 4`, await playToRound(4));
+    await waitForFn(async () => (await st()).counter?.provider === 'jev', 8000);
+    s = await st();
+    const sent = calls[2].body;
+    const jevPick = sent.candidates[sent.candidates.length - 1];
+    check(`${tag}: live R4: a good answer swaps in Jev choice of the shortlist`, s.counter?.provider === 'jev' && s.counter?.mode === 'counter' && s.counter?.intentKey === 'balanced_rival' && s.target?.name === jevPick.name, `${JSON.stringify(s.counter)} ${s.target?.name} vs ${jevPick.name} (${sent.candidates.length} candidates)`);
+    check(`${tag}: live R4: round 3 cost a cell and was taken on the retry`, s.integrity === 1 && (await page.locator('.pb-cell--lost').count()) === 1, `integrity ${s.integrity}`);
+    check(`${tag}: live R4: the settled builds go along once per round, oldest first, with the defeat counted beside them`, sent.round === 4 && sent.history.map((h) => h.round).join() === '1,2,3' && sent.defeats === 1 && sent.history.every((h) => h.won === true && CODE_RE.test(h.vsCode)), JSON.stringify(sent.history.map((h) => [h.round, h.won])) + ` defeats=${sent.defeats}`);
+    check(`${tag}: live R4: a notice says the opponent studied the build`, /🎯 对手研究了你的配装：和你的配装势均力敌/.test(await text('.pb-strip')), (await text('.pb-strip')).replace(/\n/g, ' | ').slice(0, 80));
+    await counterCard('live R4 (Jev pick)', 'jev');
+    await shot('diff-06-r4-jev-pick');
+    await tapSel('[data-act="closeOverlay"]');
+    await sleep(200);
+
+    // R5: launch before the late answer arrives
+    check(`${tag}: live: reaches round 5`, await playToRound(5));
+    const simName = (await st()).target?.name;
+    check(`${tag}: live R5: the simulation pick is fielded first`, (await st()).counter?.provider === 'sim' && simName === '@BUCKET_O_BOLTS', String(simName));
+    await shot('diff-07-r5-sim-first');
+    {
+      const s2 = await st();
+      const p = await pts();
+      const card = p.parts[s2.conveyor[0].uid];
+      if (card) await tapAt(card.x, card.y);
+      await tapSel('.pb-bar__go');
+      await waitForFn(async () => (await st()).phase === 'clash', 5000);
+      const launched = await st();
+      await sleep(3200); // the late answer (2.5s) has landed by now
+      const after = await st();
+      check(`${tag}: live R5: a launch freezes the opponent: the late answer never swaps it`, launched.target?.name === simName && after.counter?.provider === 'sim' && after.target?.name === simName && calls.length === 4, `${launched.target?.name} / ${after.target?.name}`);
+    }
+    await waitForFn(async () => (await st()).phase !== 'clash', 30000);
+    await sleep(800);
+    if (await visible('[data-act="returnPrep"]')) await tapSel('[data-act="returnPrep"]');
+    await sleep(600);
+
+    // ---- 5. the daily is the same run for everyone: no setting, no targeted pick ----------------------
+    await openMenu();
+    s = await st();
+    check(`${tag}: openMenu(daily prep)`, s.mode === 'free');
+    await tapSel('.pb-menu__panel [data-act="daily"]');
+    await sleep(800);
+    s = await st();
+    check(`${tag}: daily: no opponent setting although the preference is targeted`, s.mode === 'daily' && s.difficulty === null && s.counter === null && (await page.evaluate(() => localStorage.getItem('rig0.difficulty.v1'))) === 'targeted');
+    await openMenu();
+    check(`${tag}: daily: the menu has no difficulty item`, (await page.locator('[data-act="difficulty"]').count()) === 0 && (await text('.pb-menu__panel [data-act="daily"]')) === '今日挑战');
+    await tapSel('[data-act="menu"]');
+    check(`${tag}: daily: reaches round 2`, await playToRound(2));
+    s = await st();
+    check(`${tag}: daily: round 2 is the day own opponent, never a counter`, s.counter === null && s.difficulty === null && (await page.locator('.pb-foe--counter').count()) === 0 && calls.length === 4, `${s.target?.name} ${calls.length} calls`);
+    await shot('diff-08-daily-r2');
+    check(`${tag}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  }
+  check(`${tag}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+}
 async function waitForFn(fn, ms) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
@@ -1407,6 +1717,8 @@ try {
   await runLoop('d1440', { width: 1440, height: 900 }, false, 1);
   await runLoop('m390', { width: 390, height: 844 }, true);
   await runLoop('m360', { width: 360, height: 740 }, false);
+  await runDifficulty('d360', { width: 360, height: 740 }, true, true);
+  await runDifficulty('ddesk', { width: 1280, height: 800 }, false, false);
 } catch (e) {
   console.log(`FAIL  e2e crashed: ${e && e.stack ? e.stack : e}`);
   failures++;

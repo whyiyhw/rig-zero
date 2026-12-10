@@ -15,3 +15,4 @@ export * from './daily';
 export * from './runReplay';
 export * from './overload';
 export * from './postgame';
+export * from './counterPick';
