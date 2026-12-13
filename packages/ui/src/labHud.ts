@@ -473,7 +473,8 @@ export const LAB_CSS = `
 .lab-watch.is-on { opacity: 1; }
 .lab-bubble { position: fixed; display: none; transform: translate(-50%, calc(-100% - 10px)); padding: 5px 10px; border-radius: 8px; background: #141416; color: #ededeb; font-size: 12px; font-weight: 800; white-space: nowrap; z-index: 130; }
 .lab--notext .lab-top__title, .lab--notext .lab-brief, .lab--notext .lab-tag, .lab--notext .lab-watch, .lab--notext .lab-key em,
-.lab--notext .lab-lock__head, .lab--notext .lab-track__text, .lab--notext .lab-track__core > span:first-child, .lab--notext .pb-oc__label { visibility: hidden !important; }
+.lab--notext .lab-lock__head, .lab--notext .lab-track__text, .lab--notext .lab-track__core > span:first-child, .lab--notext .pb-oc__label,
+.lab--notext .pb-bar__go-word { visibility: hidden !important; }
 .lab--notext .lab-top__title .pb-btn { visibility: visible !important; }
 .lab-result { position: fixed; left: 0; right: 0; bottom: 0; max-height: 62%; overflow-y: auto; padding: 10px 12px 12px; background: #ededeb; border-top: 3px solid #141416; display: none; flex-direction: column; gap: 8px; pointer-events: auto; z-index: 25; font-size: 13px; }
 .lab-result > * { max-width: 640px; width: 100%; margin: 0 auto; }
@@ -674,7 +675,7 @@ export function createLabHud(
       put(
         bar,
         `${pager}<div class="lab-pips" role="img" aria-label="${esc(formatMessage(L.slotPips, { n: build.mounted, cap }))}">${pips}</div>` +
-          `<button class="pb-bar__go" type="button" data-act="launch">▶ ${esc(L.launch)}</button>`,
+          `<button class="pb-bar__go" type="button" data-act="launch">▶ <span class="pb-bar__go-word">${esc(L.launch)}</span></button>`,
       );
     }
 

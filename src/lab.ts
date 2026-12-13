@@ -93,6 +93,7 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
   // `labgoal` picks the goal-picture variant (a = shipping two-panel, b = about-to-tip, none = baseline).
   const retestParams = new URLSearchParams(window.location.search);
   const swapMode = opts.testMode && retestParams.get('labswap') === '1';
+  const notextMode = opts.testMode && retestParams.get('labnotext') === '1';
   const goalParam = opts.testMode ? retestParams.get('labgoal') : null;
   const goalVariant: 'a' | 'b' | 'none' | undefined =
     goalParam === 'b' ? 'b' : goalParam === 'none' ? 'none' : undefined;
@@ -154,7 +155,8 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
       knobVisible: true,
       leverLocked: view !== 'build' || selection.length === 0,
       leverWiggle: false,
-      labelsVisible: true,
+      // notext retest shots must be wordless: the crate part-name labels go too
+      labelsVisible: !notextMode,
       spotlight: false,
       repair: false,
       locale: localeStore.get(),
@@ -427,7 +429,7 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
     locale: localeStore.get(),
     persistLocale: (l) => localeStore.set(l),
     // Retest controls only: never honoured outside ?test=1.
-    noText: opts.testMode && retestParams.get('labnotext') === '1',
+    noText: notextMode,
     swap: swapMode,
     goalVariant,
     actions: {
