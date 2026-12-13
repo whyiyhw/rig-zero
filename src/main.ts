@@ -108,7 +108,7 @@ import {
 import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
-import { createBrawlerHud, type HudViewExtras } from '@ui/brawlerHud';
+import { createBrawlerHud, type HudViewExtras, type MountedInfo } from '@ui/brawlerHud';
 import { fetchGhostFeed, seedGhostsForRound, submitGhost } from '@ui/ghostClient';
 import { requestCounter, settledLaunches } from '@ui/counterClient';
 import { readDifficulty, writeDifficulty } from '@ui/difficultyPref';
@@ -119,6 +119,8 @@ import { readMuted, writeMuted } from '@ui/soundPref';
 import { createMetaStore } from '@ui/metaStorage';
 import { fetchLeaderboard, getClientId, newUuid, nextRunIndex, reportRun } from '@ui/statsClient';
 import { dailyStatusOf } from '@ui/postgamePanel';
+import { bootLab } from './lab';
+import './testBridge';
 
 /** Link printed on every shared daily result. */
 const SHARE_URL = 'https://rig-zero.pages.dev';
@@ -175,11 +177,7 @@ export interface Rig0TestState {
   readonly postgame: PostgameView | null;
 }
 
-declare global {
-  interface Window {
-    __RIG0_TEST__?: Rig0TestBridge;
-  }
-}
+// `window.__RIG0_TEST__` is declared in `./testBridge` (run bridge | crash lab bridge).
 
 interface Query {
   readonly search: string;
@@ -191,6 +189,8 @@ interface Query {
   readonly testDay: string | null;
   /** `?test=1&meta=<n>`: start with overload 1..n unlocked and the first part (test mode only, memory). */
   readonly testMeta: MetaProgress | null;
+  /** `?lab=1`: the crash lab (puzzle work orders) instead of the run. */
+  readonly lab: boolean;
 }
 
 function parseQuery(): Query {
@@ -217,6 +217,7 @@ function parseQuery(): Query {
     vs: valid ? valid.build : null,
     testDay: testMode && day && isDateKey(day) ? day : null,
     testMeta,
+    lab: params.get('lab') === '1',
   };
 }
 
@@ -254,6 +255,10 @@ function bootstrap(): void {
   if (!canvas || !hudRoot) throw new Error('Missing #rig-canvas or #hud-root');
 
   const q = parseQuery();
+  if (q.lab) {
+    bootLab(canvas, hudRoot, { testMode: q.testMode });
+    return;
+  }
   const baseSeed = (): number => (q.testMode ? q.seed : randomSeed());
 
   const localeStore = createLocaleStore();
@@ -343,6 +348,8 @@ function bootstrap(): void {
 
   let draft: DraftState = draftFor();
   let uiPhase: Phase = 'build';
+  /** The assembly page is up: a normal build or the repair bench. */
+  const prepPhase = (): boolean => uiPhase === 'build' || uiPhase === 'repair';
   let banner: HudState['banner'] = null;
   let muted = readMuted();
   synth.setMuted(muted);
@@ -581,7 +588,8 @@ function bootstrap(): void {
       recommendUid: briefingOf(d)?.uid ?? null,
       offerSlots: Object.fromEntries(belt.map((o) => [o.uid, slotOptions(d, o.part)])),
       previewSlot: previewUid ? previewSlot : null,
-      undoSlots: uiPhase === 'build' && !launchedThisRound ? undoableSlots(d) : [],
+      // The bench takes a pick off only through its card (it closes the bench), never by a drag-off.
+      undoSlots: prepPhase() && !launchedThisRound && d.phase !== 'repair' ? undoableSlots(d) : [],
     };
   };
 
@@ -1081,16 +1089,27 @@ function bootstrap(): void {
     refresh();
   };
 
-  const mountedUndoable = (slot: SlotId): boolean => uiPhase === 'build' && !launchedThisRound && undoableSlots(draft).includes(slot);
+  const mountedUndoable = (slot: SlotId): boolean => prepPhase() && !launchedThisRound && undoableSlots(draft).includes(slot);
+  /** What a mounted part's info card shows: take-off offer, and on the bench what leaving it costs. */
+  const mountedInfo = (slot: SlotId): MountedInfo => ({
+    undoable: mountedUndoable(slot),
+    slot,
+    // "An unused reshuffle is lost" only while the reshuffle is in fact unused.
+    ...(draft.phase === 'repair' ? { bench: { forfeitsSwap: draft.reshufflesLeft > 0 } } : {}),
+  });
 
-  /** This round's pick comes off the machine and its belt is back on the rollers. */
+  /**
+   * This round's pick comes off the machine and its belt is back on the rollers. On the repair
+   * bench (a lost round is not over) this also closes the bench: the player re-picks, then rematches.
+   */
   const takeOffPick = (slot?: SlotId): void => {
-    if (uiPhase !== 'build' || launchedThisRound) return;
+    if (!prepPhase() || launchedThisRound) return;
     const next = uninstallThisRound(draft, slot);
     if (!next) return;
     previewUid = null;
     previewSlot = null;
     hud.hidePartInfo();
+    if (next.phase === 'build') uiPhase = 'build';
     apply(next);
     showNotice(MESSAGES[localeStore.get()].preview.uninstalled);
   };
@@ -1130,7 +1149,7 @@ function bootstrap(): void {
           if (offer) hud.showPartInfo(offer.part, 1);
         } else {
           const id = draft.build.loadout[target.slot];
-          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot), slot: target.slot });
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, mountedInfo(target.slot));
         }
       },
       onInspect(target) {
@@ -1139,7 +1158,7 @@ function bootstrap(): void {
           previewOrConfirm(target.uid);
         } else {
           const id = draft.build.loadout[target.slot];
-          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, { undoable: mountedUndoable(target.slot), slot: target.slot });
+          if (id) hud.showPartInfo(id, draft.build.stars[target.slot] ?? 1, mountedInfo(target.slot));
         }
       },
       onDragState(d) {
@@ -1156,8 +1175,15 @@ function bootstrap(): void {
       onUninstall(slot) {
         takeOffPick(slot);
       },
-      onRemoveDenied() {
+      onRemoveDenied(slot) {
         if (uiPhase !== 'build' && uiPhase !== 'repair') return;
+        // On the bench, this round's pick may come off, but that closes the bench: a stray release
+        // only opens its card (which says so and carries the take-off button), never takes it off.
+        const id = draft.build.loadout[slot];
+        if (draft.phase === 'repair' && id && mountedUndoable(slot)) {
+          hud.showPartInfo(id, draft.build.stars[slot] ?? 1, mountedInfo(slot));
+          return;
+        }
         showNotice(MESSAGES[localeStore.get()].preview.onlyReplace);
       },
       onDragHover(h) {
