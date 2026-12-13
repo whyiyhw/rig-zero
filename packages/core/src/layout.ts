@@ -17,6 +17,13 @@ export const PREP_CHIPS_PX = 40;
 /** Top bar: one row, never taller than this. */
 export const TOPBAR_PX = 48;
 
+/**
+ * Identity marker over each car (`BuildView.sideMarkers`): the triangle is this wide on screen at any
+ * zoom, its tip this far above the car during the clash. DOM name tags sit just above it.
+ */
+export const SIDE_MARKER_PX = 22;
+export const SIDE_MARKER_GAP_PX = 6;
+
 export const KNOB_ROUND = 2;
 export const CHIPS_ROUND = 3;
 

@@ -29,6 +29,7 @@ import type { DefeatAxis, DefeatCause, ThreatClass } from './guidance';
 import type { OverloadRule } from './overload';
 import type { UnlockCondition } from './postgame';
 import type { ReleaseId } from './version';
+import type { LabAtom, LabClientId, LabWin } from './lab';
 
 /** Fallback for unknown `?lang=` codes and the default for first-time visitors. */
 export const DEFAULT_LOCALE_CODE = 'zh';
@@ -176,6 +177,11 @@ export interface ClashMessages {
     readonly uninstall: string;
     readonly uninstalled: string;
     readonly onlyReplace: string;
+    /** The same take-off on the repair bench: it also leaves the bench. */
+    readonly uninstallRepick: string;
+    readonly leavesBench: string;
+    /** ... and the bench's reshuffle swap is still unused, so it is lost. */
+    readonly leavesBenchSwap: string;
   };
   readonly guide: {
     readonly card: string;
@@ -542,6 +548,96 @@ export interface ClashMessages {
     readonly bySim: string;
     readonly intent: Readonly<Record<AiIntentKey, string>>;
   };
+  /** Crash lab (`?lab=1`): work-order frame, briefs, result panel and the eight chapter 1 clients. */
+  readonly lab: {
+    readonly title: string;
+    /** One line of setting under the title. */
+    readonly tagline: string;
+    readonly chapter: string;
+    /** Card tag of an order with no extra requests. */
+    readonly teachOrder: string;
+    /** Stamp on a cleared order. */
+    readonly stamp: string;
+    /** `{n}` stars earned of `{max}`. */
+    readonly starCount: string;
+    readonly client: string;
+    readonly opponent: string;
+    /** `{goal}` = one `goal` line. */
+    readonly goalLine: string;
+    readonly goal: Readonly<Record<LabWin, string>>;
+    readonly extrasLabel: string;
+    /** ★2/★3 as the client's extra requests; `{sec}` `{kg}` `{n}` `{part}` filled in. */
+    readonly extra: {
+      readonly maxTick: string;
+      readonly maxMass: string;
+      readonly maxParts: string;
+      readonly noPart: string;
+      readonly noFamily: string;
+    };
+    /** `{n}` = slot cap of a teaching order. */
+    readonly slotCap: string;
+    readonly capReached: string;
+    readonly lockedPart: string;
+    readonly binPage: string;
+    readonly binEmpty: string;
+    /** Launch refused: nothing mounted yet. */
+    readonly emptyLaunch: string;
+    readonly launch: string;
+    readonly running: string;
+    readonly again: string;
+    readonly next: string;
+    readonly backToOrders: string;
+    readonly export: string;
+    readonly copy: string;
+    readonly copied: string;
+    readonly copyFailed: string;
+    readonly toEdge: string;
+    readonly coreBar: string;
+    readonly cleared: string;
+    readonly notCleared: string;
+    /** Why a shot did not clear. */
+    readonly fail: {
+      readonly timeout: string;
+      readonly selfOut: string;
+      readonly mutual: string;
+      readonly lost: string;
+      readonly wrongGoal: string;
+    };
+    readonly thisShot: string;
+    readonly total: string;
+    readonly timeline: string;
+    readonly timelineEmpty: string;
+    /** `{t}` seconds + one beat. */
+    readonly beatAt: string;
+    readonly beats: Readonly<Record<Exclude<LabAtom, 'push'>, string>>;
+    readonly endOut: string;
+    readonly endCore: string;
+    readonly compare: string;
+    readonly compareFirst: string;
+    readonly time: string;
+    readonly mass: string;
+    readonly parts: string;
+    readonly closest: string;
+    /** Distance unit of the result panel. */
+    readonly meters: string;
+    /** Identity labels: the player's car / the client's car (tags, track legend). */
+    readonly you: string;
+    readonly rival: string;
+    /** Banner at the start of a clash: nothing to do but watch. */
+    readonly watching: string;
+    /** Bubble when the canvas is tapped during a clash. */
+    readonly noControl: string;
+    /** Star-row prefixes: ★ main goal / ☆ bonus star. */
+    readonly mainGoal: string;
+    readonly bonus: string;
+    /** Overclock row of the lab (the shared `hud` keys are left to the main mode). */
+    readonly ocHint: string;
+    readonly overclock: string;
+    readonly zoneBlue: string;
+    readonly zoneYellow: string;
+    readonly zoneRed: string;
+    readonly clients: Readonly<Record<LabClientId, { readonly name: string; readonly car: string; readonly line: string }>>;
+  };
 }
 
 const ZH_MESSAGES: ClashMessages = {
@@ -645,6 +741,9 @@ const ZH_MESSAGES: ClashMessages = {
       uninstall: '卸下',
       uninstalled: '已卸下，可重新选',
       onlyReplace: '之前回合的零件只能被替换',
+      uninstallRepick: '卸下重选',
+      leavesBench: '卸下后离开返修台，回传送带重选',
+      leavesBenchSwap: '卸下后离开返修台，未用的重洗作废；想重洗请先重洗',
     },
     guide: {
       card: '① 点亮着的火箭，先看它的属性',
@@ -682,7 +781,7 @@ const ZH_MESSAGES: ClashMessages = {
     },
     hint: {
       build: '传送带 3 选 1 · 轻点同名零件优先叠星 · 拖到槽位可指定位置或替换，已装零件也可拖到别的槽 · 拧旋钮超频，黄区起发射可能震脱零件 · 按「开始对战」发车',
-      repair: '返修台 · 可重洗传送带换掉 1 个旧件，或拖动已装零件换槽（目标有件则互换）、改超频档位 · 不会白送净零件 · 调好立刻复仇重战',
+      repair: '返修台 · 可重洗传送带换掉 1 个旧件，或拖动已装零件换槽（目标有件则互换）、改超频档位 · 本轮刚装的零件（含升星）可卸下重选 · 不会白送净零件 · 调好立刻复仇重战',
       refit: '这一轮可以点「底盘」换底盘（三选一）· 常规班次稳，越级悬赏险但奖励紫金零件与扩展槽',
       bounty: '常规班次还是越级悬赏 · 点开悬赏看敌方图标与弱点',
       finalRound: '终局 · 调好配装与超频，开始对战',
@@ -690,8 +789,8 @@ const ZH_MESSAGES: ClashMessages = {
     },
     tips: {
       overclock: '超频拧得越高撞得越狠；但从黄区起，发车时零件可能被震脱，拧进红色超临界区更容易掉',
-      repairFull: '返修台：先点「重洗传送带」换 1 个零件，或直接点「复仇重战」即可再打一次；完整性还剩 {left} / {cells} 格，掉光才报废',
-      repairShort: '维修台：重洗传送带或换槽后，点「复仇重战」',
+      repairFull: '返修台：先点「重洗传送带」换 1 个零件；本轮刚装的零件（含升星）点开可卸下重选（会离开返修台，所以要重洗请先重洗）；或直接点「复仇重战」即可再打一次；完整性还剩 {left} / {cells} 格，掉光才报废',
+      repairShort: '维修台：重洗传送带、换槽或卸下本轮零件重选后，点「复仇重战」',
       bounty: '可以试试越级悬赏：对手更重，但赢了会掉紫金零件和一个扩展槽',
       dismiss: '知道了',
     },
@@ -739,7 +838,7 @@ const ZH_MESSAGES: ClashMessages = {
       loseTitle: '输了怎么办',
       loseLines: [
         '完整性 {cells} 格：输一次掉 1 格，进返修台；格子掉光才报废',
-        '返修台会写这次输在哪、往哪调：重洗传送带换件、拖动零件换槽、改超频',
+        '返修台会写这次输在哪、往哪调：重洗传送带换件、拖动零件换槽、改超频，本轮刚装的零件（含升星）也能卸下重选',
         '调好点「复仇重战」，同一个对手再打一次',
       ],
       listSep: '、',
@@ -1356,6 +1455,101 @@ const ZH_MESSAGES: ClashMessages = {
         balanced_rival: '和你的配装势均力敌',
       },
     },
+    lab: {
+      title: '撞车实验室',
+      tagline: '零号调机台专收难缠车。看工单，挑零件，拼一台车把它推下轨道。',
+      chapter: '第一章 · 重量',
+      teachOrder: '新手教学单',
+      stamp: '搞定',
+      starCount: '{n}/{max}',
+      client: '客户',
+      opponent: '对手车',
+      goalLine: '过关目标：{goal}',
+      goal: { out: '把对手车推下轨道', core: '打爆对手车核心（推下轨道不算）' },
+      extrasLabel: '加星挑战',
+      extra: {
+        maxTick: '{sec} 秒内搞定',
+        maxMass: '车重 ≤ {kg} kg',
+        maxParts: '最多装 {n} 件',
+        noPart: '不装「{part}」',
+        noFamily: '不装推进件',
+      },
+      slotCap: '车位上限 {n} 件',
+      capReached: '车位满了（最多 {n} 件），先拆一件',
+      lockedPart: '自带零件，拆不掉',
+      binPage: '零件箱 {page}/{pages}',
+      binEmpty: '零件箱空了',
+      emptyLaunch: '先从零件箱拖一件装上车',
+      launch: '发车',
+      running: '自动对撞中…',
+      again: '回去改车',
+      next: '接下一单',
+      backToOrders: '工单列表',
+      export: '导出试玩记录',
+      copy: '复制到剪贴板',
+      copied: '已复制',
+      copyFailed: '复制失败，请手动选中复制',
+      toEdge: '对手车离轨道边 {m} 米',
+      coreBar: '对手车核心',
+      cleared: '这单搞定！',
+      notCleared: '差一点，再来',
+      fail: {
+        timeout: '时间到，对手车还在轨道上',
+        selfOut: '你的车先掉下轨道了',
+        mutual: '两车一起出局，这次不算',
+        lost: '你的车先散架了',
+        wrongGoal: '推下轨道不算，这单要打爆对手车核心',
+      },
+      thisShot: '这次',
+      total: '本关最佳',
+      timeline: '撞车过程',
+      timelineEmpty: '全程正面硬推，没出别的招',
+      beatAt: '{t}秒 {beat}',
+      beats: {
+        lift: '挑飞对手车',
+        slam: '对手车重摔砸地',
+        steal: '顺走对手车的{part}',
+        yank: '吸走对手车的{part}',
+        slip: '对手车打滑',
+        projectile: '弹射物命中',
+        reflect: '冲击反射回去',
+        stun: '对手车被定住',
+        bomb: '爆炸',
+        saw: '锯中对手车',
+        grapple: '钩住对手车',
+        knock: '顶退 ×{mult}',
+      },
+      endOut: '对手车掉下轨道',
+      endCore: '对手车核心被打爆',
+      compare: '比上一次',
+      compareFirst: '第一次',
+      time: '用时',
+      mass: '车重',
+      parts: '件数',
+      closest: '对手车离轨道边最近',
+      meters: '米',
+      you: '你的车',
+      rival: '对手车',
+      watching: '自动对撞中，看结果就行',
+      noControl: '撞车时不能操作，等结果',
+      mainGoal: '过关',
+      bonus: '加星',
+      ocHint: '越右越猛，红区容易失稳',
+      overclock: '动力超频',
+      zoneBlue: '平稳',
+      zoneYellow: '增压微晃',
+      zoneRed: '过载失稳',
+      clients: {
+        duck: { name: '小黄鸭玩具厂', car: '@DUCK_LORD', line: '我们的鸭子车天天霸着测试轨，请它下去。' },
+        quarry: { name: '矿山运输队', car: '@ORE_HAULER', line: '这台矿车又重又稳，正面谁也推不动。' },
+        pressure: { name: '高压配送站', car: '@HIGH_PSI', line: '这车劲大得离谱，顶它的都被推走了。' },
+        tank: { name: '履带重工', car: '@IRON_TANK', line: '这台重甲坦克，谁都推不动。' },
+        charge: { name: '冲撞俱乐部', car: '@DUCK_LORD', line: '它只会一个劲往前冲，这一箱零件里偏偏没有能推的。' },
+        rush: { name: '极速试车场', car: '@REDLINE', line: '它超频到 1.9 倍，第一下就没人接得住。' },
+        baron: { name: '磁力男爵', car: '@MAG_BARON', line: '男爵的车会把靠近的零件吸走，还压着履带。' },
+        scrap: { name: '报废回收站', car: '@SCRAP_ME', line: '这车要拆了回收，整车推下去我们不收。' },
+      },
+    },
 };
 
 const EN_MESSAGES: ClashMessages = {
@@ -1459,6 +1653,9 @@ const EN_MESSAGES: ClashMessages = {
       uninstall: 'Take off',
       uninstalled: 'Taken off - pick again',
       onlyReplace: "Earlier rounds' parts can only be replaced",
+      uninstallRepick: 'Take off & re-pick',
+      leavesBench: 'Leaves the repair bench to pick from the belt again',
+      leavesBenchSwap: 'Leaves the repair bench and an unused reshuffle is lost - reshuffle first if you want it',
     },
     guide: {
       card: '1. Tap the glowing rocket to read its stats',
@@ -1496,7 +1693,7 @@ const EN_MESSAGES: ClashMessages = {
     },
     hint: {
       build: 'Pick 1 of 3 on the conveyor - tap a part you own to star it up - drag to a slot to place or swap, or drag an installed part to another slot - turn the knob to overclock; from the yellow zone a launch can shake a part loose - press Start battle',
-      repair: 'Repair bench - reshuffle the belt to swap out one old part, or drag an installed part to another slot (it swaps if occupied) and change the detent for free - no free extra parts - fix it and rematch right away',
+      repair: 'Repair bench - reshuffle the belt to swap out one old part, or drag an installed part to another slot (it swaps if occupied) and change the detent for free - the part picked this round (a star-up too) can come off to pick again - no free extra parts - fix it and rematch right away',
       refit: 'This round you can tap Chassis to swap your chassis (1 of 3) - the regular shift is safe, the bounty pays purple-gold parts and an extension slot',
       bounty: 'Regular shift or the bounty - open the card for the enemy icons and weakness',
       finalRound: 'Final round - tune the build and the knob, then start the battle',
@@ -1504,8 +1701,8 @@ const EN_MESSAGES: ClashMessages = {
     },
     tips: {
       overclock: 'The higher the knob, the harder you hit - but from the yellow zone a launch can shake a part loose, and more often in the red supercritical zone',
-      repairFull: 'Tap Reshuffle belt to swap in 1 part, or just rematch straight away with the Rematch button; integrity left {left} of {cells} - only an empty bar scraps the run',
-      repairShort: 'Repair bench: reshuffle the belt or swap a part, then hit Rematch',
+      repairFull: 'Tap Reshuffle belt first to swap in 1 part; tap the part picked this round (a star-up too) to take it off and re-pick (this leaves the bench, so reshuffle before it); or just rematch straight away with the Rematch button; integrity left {left} of {cells} - only an empty bar scraps the run',
+      repairShort: 'Repair bench: reshuffle the belt, swap a part or take the part picked this round off, then hit Rematch',
       bounty: 'Try the bounty: a heavier opponent, but a win drops purple-gold parts and an extension slot',
       dismiss: 'Got it',
     },
@@ -1553,7 +1750,7 @@ const EN_MESSAGES: ClashMessages = {
       loseTitle: 'When you lose',
       loseLines: [
         '{cells} integrity cells: each loss costs one and sends you to the repair bench; only an empty bar scraps the machine',
-        'The bench says what went wrong and which way to adjust: reshuffle the belt, drag parts between slots, change the overclock',
+        'The bench says what went wrong and which way to adjust: reshuffle the belt, drag parts between slots, change the overclock, or take the part picked this round (a star-up too) off and pick again',
         'Then hit Rematch to face the same foe again',
       ],
       listSep: '/',
@@ -2168,6 +2365,101 @@ const EN_MESSAGES: ClashMessages = {
         anti_overclock: 'Punishes your high overclock',
         anti_toybox: 'Counters your toys',
         balanced_rival: 'An even match for your build',
+      },
+    },
+    lab: {
+      title: 'Crash Lab',
+      tagline: 'Workshop RIG-0 takes the awkward cars. Read the order, pick parts, build a car that pushes it off the rail.',
+      chapter: 'Chapter 1 · Weight',
+      teachOrder: 'Starter order',
+      stamp: 'DONE',
+      starCount: '{n}/{max}',
+      client: 'Client',
+      opponent: 'Rival',
+      goalLine: 'Goal: {goal}',
+      goal: { out: 'Push the rival off the rail', core: "Destroy the rival's core (a ring-out does not count)" },
+      extrasLabel: 'Bonus stars',
+      extra: {
+        maxTick: 'Done within {sec}s',
+        maxMass: 'Car weight ≤ {kg} kg',
+        maxParts: 'At most {n} part(s)',
+        noPart: 'No "{part}"',
+        noFamily: 'No thrust parts',
+      },
+      slotCap: 'slot limit {n}',
+      capReached: 'Slots full (max {n}). Remove a part first',
+      lockedPart: "Built-in part, can't be removed",
+      binPage: 'Part crate {page}/{pages}',
+      binEmpty: 'The crate is empty',
+      emptyLaunch: 'Drag a part from the crate onto the car first',
+      launch: 'Launch',
+      running: 'Auto-clash…',
+      again: 'Edit car',
+      next: 'Next order',
+      backToOrders: 'Work orders',
+      export: 'Export playtest log',
+      copy: 'Copy to clipboard',
+      copied: 'Copied',
+      copyFailed: 'Copy failed. Select the text and copy it by hand',
+      toEdge: 'Rival {m} m from the edge',
+      coreBar: 'Rival core',
+      cleared: 'Order cleared!',
+      notCleared: 'Not quite, try again',
+      fail: {
+        timeout: "Time's up and the rival is still on the rail",
+        selfOut: 'Your car fell off the rail first',
+        mutual: 'Both cars went out. This one does not count',
+        lost: 'Your car got wrecked first',
+        wrongGoal: "A ring-out does not count. This order needs the rival's core destroyed",
+      },
+      thisShot: 'This run',
+      total: 'Best',
+      timeline: 'Play-by-play',
+      timelineEmpty: 'Head-on push the whole way, nothing else fired',
+      beatAt: '{t}s {beat}',
+      beats: {
+        lift: 'Flipped the rival',
+        slam: 'Rival slammed down',
+        steal: "Stole the rival's {part}",
+        yank: "Yanked the rival's {part}",
+        slip: 'Rival skidded',
+        projectile: 'Projectile hit',
+        reflect: 'Impact bounced back',
+        stun: 'Rival frozen',
+        bomb: 'Explosion',
+        saw: 'Sawed into the rival',
+        grapple: 'Hooked the rival',
+        knock: 'Knocked back ×{mult}',
+      },
+      endOut: 'Rival off the rail',
+      endCore: 'Rival core destroyed',
+      compare: 'Vs. last run',
+      compareFirst: 'First run',
+      time: 'Time',
+      mass: 'Weight',
+      parts: 'Parts',
+      closest: 'Rival closest to the edge',
+      meters: 'm',
+      you: 'Your car',
+      rival: 'Rival',
+      watching: 'Auto-clash: just watch',
+      noControl: 'No controls during the clash',
+      mainGoal: 'Main goal',
+      bonus: 'Bonus',
+      ocHint: 'Further right hits harder; red gets unstable',
+      overclock: 'Overdrive',
+      zoneBlue: 'Steady',
+      zoneYellow: 'Boosted, a bit shaky',
+      zoneRed: 'Overloaded, unstable',
+      clients: {
+        duck: { name: 'Rubber Duck Toyworks', car: '@DUCK_LORD', line: 'Our duck car hogs the test rail all day. Get it off.' },
+        quarry: { name: 'Quarry Haulage', car: '@ORE_HAULER', line: 'This ore crawler is heavy and steady. Nobody moves it head-on.' },
+        pressure: { name: 'High-Pressure Deliveries', car: '@HIGH_PSI', line: 'This car is absurdly strong. Whatever pushes back gets pushed away.' },
+        tank: { name: 'Crawler Heavy Industries', car: '@IRON_TANK', line: 'Nobody has ever moved this armoured crawler.' },
+        charge: { name: 'Charge Club', car: '@DUCK_LORD', line: 'It only knows how to charge, and this crate has nothing that pushes.' },
+        rush: { name: 'Redline Proving Ground', car: '@REDLINE', line: 'It runs at 1.9× and nobody has taken its first hit.' },
+        baron: { name: 'Baron Magnus', car: '@MAG_BARON', line: "The baron's crawler pulls parts off anything that gets close." },
+        scrap: { name: 'Scrapyard Recovery', car: '@SCRAP_ME', line: 'We need this car taken apart. Pushed off the rail it is no use to us.' },
       },
     },
 };

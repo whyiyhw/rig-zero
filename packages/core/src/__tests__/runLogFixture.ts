@@ -7,7 +7,20 @@ import { runClashLean } from '../clash';
 import { createClashRng } from '../clash';
 import { encodeVsCode } from '../codec';
 import { WALL_TARGET, dailyClashSeed, dailySeed, dailyTarget } from '../daily';
-import { chooseBounty, chooseChassis, createDraft, installOffer, repairReshuffle, resolveClash, retryRound, setOverclock, type DraftOptions, type DraftState } from '../draft';
+import {
+  chooseBounty,
+  chooseChassis,
+  createDraft,
+  installOffer,
+  repairReshuffle,
+  resolveClash,
+  retryRound,
+  setOverclock,
+  undoableSlots,
+  uninstallThisRound,
+  type DraftOptions,
+  type DraftState,
+} from '../draft';
 import type { ClashLogEntry, RunMode } from '../runReplay';
 
 export interface FixtureRun {
@@ -26,6 +39,12 @@ export interface FixtureOptions {
   readonly overclock?: number;
   /** Use the repair re-roll and swap with its first offer after a loss. */
   readonly repairSwap?: boolean;
+  /** After a loss (and the optional swap), take this round's picks off and pick from their belts again. */
+  readonly repick?: boolean;
+  /** With `repick`: take only the round's first pick off (a bounty round then re-picks its belts in the other order). */
+  readonly repickFirstOnly?: boolean;
+  /** After a loss: re-roll and swap the round's first pick out (dragged onto its socket); `repick` then re-picks the rest. */
+  readonly swapOutPick?: boolean;
   /** Round-3 hull. */
   readonly chassis?: 'standard' | 'feather' | 'crawler';
   /** Draft options of the run (overload level, unlocked parts), for either mode: a daily test passes what the entry would. */
@@ -48,6 +67,19 @@ export function playLoggedRun(runSeed: number, mode: RunMode, day: string, optio
       if (options.repairSwap) {
         const rerolled = repairReshuffle(st);
         if (rerolled && rerolled.conveyors[0]?.[0]) st = installOffer(rerolled, rerolled.conveyors[0][0].uid, null) ?? rerolled;
+      }
+      if (options.swapOutPick) {
+        const slot = st.roundPicks?.[0]?.slot;
+        const rerolled = repairReshuffle(st);
+        const offer = rerolled?.conveyors[0]?.find((o) => slot && o.part !== rerolled.build.loadout[slot]);
+        if (rerolled && slot && offer) st = installOffer(rerolled, offer.uid, slot) ?? rerolled;
+      }
+      if (options.repick) {
+        if (options.repickFirstOnly) {
+          const first = st.roundPicks?.find((p) => undoableSlots(st).includes(p.slot));
+          if (first) st = uninstallThisRound(st, first.slot) ?? st;
+        } else for (let slot = undoableSlots(st)[0]; slot !== undefined; slot = undoableSlots(st)[0]) st = uninstallThisRound(st, slot) ?? st;
+        if (st.phase === 'build') continue;
       }
       st = retryRound(st) ?? st;
       continue;

@@ -168,6 +168,14 @@ export interface BuildView {
   readonly previewSlot?: SlotId | null;
   /** Sockets holding this round's picks, which may still be taken off (dragged off the machine). */
   readonly undoSlots?: readonly SlotId[];
+  /** Replaces the stage name plate (chassis | round | opponent), e.g. the crash lab's work order. */
+  readonly plate?: string;
+  /**
+   * Identity markers over each car (player blue, opponent orange: a down-pointing triangle above the
+   * roof and a ring on the floor), in the build view and through the clash. Off by default; the
+   * crash lab turns it on, the main mode leaves it off.
+   */
+  readonly sideMarkers?: boolean;
 }
 
 export type SlotDropKind = 'new' | 'star' | 'replace';

@@ -140,9 +140,17 @@ function pickVariants(kit: Kit, offer: ConveyorOffer, capacity: number): Kit[] {
   return out;
 }
 
-/** Every kit one repair swap can produce: replace an installed part (same part keeps its star). */
-function repairVariants(kit: Kit, offer: ConveyorOffer): Kit[] {
-  return kit.map((it, i) => kit.map((x, j) => (j === i ? item(offer.part, partOf(it) === offer.part ? starOf(it) : 1) : x)));
+/**
+ * Every kit one repair swap can produce: replace an installed part (same part keeps its star).
+ * `swappable` limits which parts may go: the swap happens on the bench, so only to parts that sat
+ * on the machine there.
+ */
+function repairVariants(kit: Kit, offer: ConveyorOffer, swappable: (it: string) => boolean = () => true): Kit[] {
+  const out: Kit[] = [];
+  kit.forEach((it, i) => {
+    if (swappable(it)) out.push(kit.map((x, j) => (j === i ? item(offer.part, partOf(it) === offer.part ? starOf(it) : 1) : x)));
+  });
+  return out;
 }
 
 function expand(kits: Map<string, Kit>, belt: readonly ConveyorOffer[], variants: (k: Kit, o: ConveyorOffer) => Kit[], keepSelf: boolean): Map<string, Kit> {
@@ -156,6 +164,8 @@ function expand(kits: Map<string, Kit>, belt: readonly ConveyorOffer[], variants
 
 interface DraftTrack {
   kit: Kit;
+  /** The kit the current round started from (before its belts were picked from). */
+  start: Kit;
   chassis: ChassisId;
   bountiesWon: number;
   /** Belts to consume before the first clash of the current round. */
@@ -164,7 +174,16 @@ interface DraftTrack {
 
 /**
  * Can `build` be the launch build of this clash? Round start: one pick per belt, in order.
- * Retry after a loss: the previous build, or one swap from the repair re-roll.
+ *
+ * Retry after a loss: the previous build, or one swap from the repair re-roll. The round's picks
+ * can also be taken back on the repair bench (`uninstallThisRound`, after the optional swap), and
+ * their belts picked from again:
+ * - all of them: the round's start kit, with at most one swap of a part that was on the bench,
+ *   then every belt again;
+ * - one of a bounty round's two (the other pick kept or swapped out): the start kit, one belt,
+ *   at most one swap of a part that was on the bench, then the other belt; either belt order,
+ *   since picks come off one at a time.
+ * `INTEGRITY_CELLS` = 2 allows a single retry per run, so this stays a few thousand kits at most.
  */
 function draftAllows(track: DraftTrack, build: MachineBuild, round: number, attempt: number, runSeed: number): boolean {
   if (round < CHASSIS_ROUND ? build.chassis !== 'standard' : round > CHASSIS_ROUND && build.chassis !== track.chassis) return false;
@@ -177,7 +196,24 @@ function draftAllows(track: DraftTrack, build: MachineBuild, round: number, atte
     for (const belt of track.belts) kits = expand(kits, belt, (k, o) => pickVariants(k, o, open.length), false);
   } else {
     const reroll = rollConveyor(round, runSeed + (attempt - 1) * 7919 + 1, 'repair');
+    const pick = (k: Kit, o: ConveyorOffer): Kit[] => pickVariants(k, o, open.length);
+    const onBench = (it: string): boolean => track.kit.includes(it);
+    const swap = (k: Kit, o: ConveyorOffer): Kit[] => repairVariants(k, o, onBench);
+    const start = new Map([[kitKey(track.start), track.start]]);
+    const add = (from: Map<string, Kit>): void => {
+      for (const [key, kit] of from) kits.set(key, kit);
+    };
+    const repicked: Map<string, Kit>[] = [];
+    let all = expand(start, reroll, swap, true);
+    for (const belt of track.belts) all = expand(all, belt, pick, false);
+    repicked.push(all);
+    if (track.belts.length === 2) {
+      for (const [first, second] of [track.belts, [...track.belts].reverse()]) {
+        repicked.push(expand(expand(expand(start, first, pick, false), reroll, swap, true), second, pick, false));
+      }
+    }
     kits = expand(kits, reroll, repairVariants, true);
+    for (const m of repicked) add(m);
   }
   return kits.has(kitKey(kitOf(build)));
 }
@@ -202,7 +238,7 @@ export function replayRun(log: readonly unknown[], mode: RunMode, day: string): 
 
   const daily = mode === 'daily';
   const runSeed = dailySeed(day) >>> 0;
-  const track: DraftTrack = { kit: [], chassis: 'standard', bountiesWon: 0, belts: beltsFor(1, runSeed, false) };
+  const track: DraftTrack = { kit: [], start: [], chassis: 'standard', bountiesWon: 0, belts: beltsFor(1, runSeed, false) };
 
   let round = 1;
   let attempt = 0;
@@ -259,6 +295,7 @@ export function replayRun(log: readonly unknown[], mode: RunMode, day: string): 
         round++;
         attempt = 0;
         track.belts = beltsFor(round, runSeed, bounty);
+        track.start = track.kit;
       }
     } else {
       losses++;

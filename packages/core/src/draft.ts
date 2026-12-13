@@ -292,9 +292,10 @@ export interface DraftState {
   /** Machine handed in through `?vs=CODE`; it waits in round 6. */
   readonly vs: MachineBuild | null;
   /**
-   * Every regular pick of this round (a bounty round has two belts), oldest first, while they can
-   * still be taken back (before the launch): the belt each came from, the socket it sits in now and
-   * what that socket held before. Empty / absent otherwise.
+   * Every regular pick of this round (a bounty round has two belts), oldest first: the belt each
+   * came from, the socket it sits in now and what that socket held before. Kept until the round is
+   * won or the run ends, so a lost round's picks can still come off on the repair bench.
+   * Empty / absent otherwise.
    */
   readonly roundPicks?: readonly LastPick[];
   /** Overload level of this run (`./overload`); 0 / absent = the plain run. */
@@ -519,23 +520,30 @@ export function installOffer(state: DraftState, uid: string, slot: SlotId | null
 /**
  * The pick a take-off on `slot` would undo: the latest of this round's picks that landed there, as
  * long as its part still sits there (a later pick on the same socket has to come off first).
+ * On the repair bench a pick from a one-card belt (round 1's starter) stays: taking it off would
+ * only close the bench for the very same part.
  */
 function pickAt(state: DraftState, slot: SlotId): number {
   const picks = state.roundPicks ?? [];
   for (let i = picks.length - 1; i >= 0; i--) {
     if (picks[i].slot !== slot) continue;
-    return state.build.loadout[slot] === picks[i].part ? i : -1;
+    if (state.build.loadout[slot] !== picks[i].part) return -1;
+    return state.phase === 'repair' && picks[i].belt.length <= 1 ? -1 : i;
   }
   return -1;
 }
 
 /**
- * Take this round's pick back before the launch: the socket gets back what it held (empty, the
- * lower star, or the replaced part) and the belt returns to the rollers. Earlier rounds' parts
- * cannot be taken off, only replaced; the repair bench keeps its own rules.
+ * Take this round's pick back: the socket gets back what it held (empty, the lower star, or the
+ * replaced part) and the belt returns to the rollers. Earlier rounds' parts cannot be taken off,
+ * only replaced.
+ *
+ * The round is not over after a loss, so its picks can still come off on the repair bench: that
+ * closes the bench like `retryRound` (an unused re-roll is dropped) and the returned belt has to
+ * be picked from again before the lever unlocks.
  */
 export function uninstallThisRound(state: DraftState, slot?: SlotId): DraftState | null {
-  if (state.phase !== 'build') return null;
+  if (state.phase !== 'build' && state.phase !== 'repair') return null;
   const picks = state.roundPicks ?? [];
   if (picks.length === 0) return null;
   const at = slot ?? picks[picks.length - 1].slot;
@@ -551,18 +559,21 @@ export function uninstallThisRound(state: DraftState, slot?: SlotId): DraftState
     delete loadout[pick.slot];
     delete stars[pick.slot];
   }
-  return {
+  const next: DraftState = {
     ...state,
     build: { ...state.build, loadout, stars },
-    conveyors: [pick.belt, ...state.conveyors],
     picksTaken: Math.max(0, state.picksTaken - 1),
     roundPicks: picks.filter((_, i) => i !== idx),
   };
+  if (state.phase === 'repair') {
+    return { ...next, phase: 'build', conveyors: [pick.belt], attempts: state.attempts + 1, reshufflesLeft: 0, repairSwapsLeft: 0 };
+  }
+  return { ...next, conveyors: [pick.belt, ...state.conveyors] };
 }
 
 /** Sockets whose part can be taken off right now (this round's picks, latest per socket). */
 export function undoableSlots(state: DraftState): SlotId[] {
-  if (state.phase !== 'build') return [];
+  if (state.phase !== 'build' && state.phase !== 'repair') return [];
   const out: SlotId[] = [];
   for (const p of state.roundPicks ?? []) if (!out.includes(p.slot) && pickAt(state, p.slot) >= 0) out.push(p.slot);
   return out;
@@ -571,7 +582,7 @@ export function undoableSlots(state: DraftState): SlotId[] {
 /** The most recent pick's socket when it can come off, else null. */
 export function undoableSlot(state: DraftState): SlotId | null {
   const picks = state.roundPicks ?? [];
-  if (state.phase !== 'build' || picks.length === 0) return null;
+  if ((state.phase !== 'build' && state.phase !== 'repair') || picks.length === 0) return null;
   const last = picks[picks.length - 1].slot;
   return pickAt(state, last) >= 0 ? last : null;
 }
@@ -629,11 +640,13 @@ export function chooseBounty(state: DraftState, mode: BountyMode): DraftState | 
  * opens one extension slot and queues a purple-and-gold belt); a loss spends
  * one integrity cell and opens the repair bench, or ends the run when the
  * last cell goes.
+ *
+ * A win (or the end of the run) makes this round's picks final; after a loss
+ * the round goes on, so they stay undoable on the repair bench.
  */
 export function resolveClash(input: DraftState, result: ClashResult, clashSeconds: number, seed = 0): DraftState {
   if (input.phase !== 'build') return input;
-  // A launch makes this round's pick final.
-  const state: DraftState = { ...input, roundPicks: [] };
+  const state: DraftState = input;
   const round = state.round;
   const bounty = state.bounty === 'bounty' && roundPlan(round).bountyChoice;
   const won = result.winner === 'player';
@@ -645,7 +658,7 @@ export function resolveClash(input: DraftState, result: ClashResult, clashSecond
     const roundStatus = state.roundStatus.slice() as RoundStatus[];
     roundStatus[round - 1] = state.attempts > 0 ? 'avenged' : 'won';
     const bountiesWon = state.bountiesWon + (bounty ? 1 : 0);
-    const wonState: DraftState = { ...state, roundStatus, history, bountiesWon };
+    const wonState: DraftState = { ...state, roundStatus, history, bountiesWon, roundPicks: [] };
     if (round >= ROUND_COUNT) return { ...wonState, phase: 'done', outcome: 'factory', conveyors: [] };
     const next = enterRound(wonState, round + 1, bounty);
     return { ...next, unlockedSlots: overloadOpenSlots(unlockedSlotsFor(next.round, next.build.chassis, bountiesWon), next.overload ?? 0) };
@@ -655,7 +668,7 @@ export function resolveClash(input: DraftState, result: ClashResult, clashSecond
   if (integrity <= 0) {
     const roundStatus = state.roundStatus.slice() as RoundStatus[];
     roundStatus[round - 1] = 'failed';
-    return { ...state, history, integrity: 0, roundStatus, phase: 'done', outcome: 'scrap', defeatReason: result.reason, conveyors: [] };
+    return { ...state, history, integrity: 0, roundStatus, phase: 'done', outcome: 'scrap', defeatReason: result.reason, conveyors: [], roundPicks: [] };
   }
   return {
     ...state,

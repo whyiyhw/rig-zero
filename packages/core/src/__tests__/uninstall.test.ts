@@ -3,7 +3,11 @@ import {
   undoableSlots,
   createDraft,
   installOffer,
+  isDraftBuildLegal,
+  leverLocked,
   movePart,
+  repairReshuffle,
+  retryRound,
   resolveClash,
   undoableSlot,
   uninstallThisRound,
@@ -13,6 +17,7 @@ import { previewInstall, slotOptions } from '../guidance';
 import type { ClashResult } from '../clashTypes';
 
 const win: ClashResult = { winner: 'player', reason: 'knockout' } as unknown as ClashResult;
+const lose: ClashResult = { winner: 'enemy', reason: 'knockout' } as unknown as ClashResult;
 
 /** Round 2: a full 3-card belt, the round-1 part already on the machine. */
 const round2 = (): DraftState => {
@@ -63,12 +68,73 @@ describe("this round's pick can be taken off before the launch", () => {
     expect(uninstallThisRound(moved)!.build.loadout[to]).toBeUndefined();
   });
 
-  it('a launch makes the pick final', () => {
+  it('a won launch makes the pick final', () => {
     const st = createDraft(42);
     const after = installOffer(st, st.conveyors[0][0].uid, null)!;
     const resolved = resolveClash(after, win, 3);
     expect(resolved.roundPicks ?? []).toEqual([]);
     expect(uninstallThisRound(resolved)).toBeNull();
+  });
+});
+
+describe('after a loss the round is not over: its pick can come off on the repair bench', () => {
+  /** Round 2 with the round-1 rocket already at Lv.2 and a rocket on this round's belt. */
+  const starredThenLost = (): { readonly bench: DraftState; readonly belt: DraftState['conveyors'][0]; readonly slot: keyof DraftState['build']['loadout'] } => {
+    const st = round2();
+    const slot = st.unlockedSlots.find((s) => st.build.loadout[s] === 'rocket')!;
+    const belt = [{ uid: 'regular-r2-0-rocket', part: 'rocket' as const, rarity: 'C' as const, bonus: false }, ...st.conveyors[0].filter((o) => o.part !== 'rocket').slice(0, 2)];
+    const ready: DraftState = { ...st, conveyors: [belt] };
+    const starred = installOffer(ready, belt[0].uid, null)!;
+    expect(starred.build.stars[slot]).toBe(2);
+    const bench = resolveClash(starred, lose, 3);
+    expect(bench.phase).toBe('repair');
+    return { bench, belt, slot };
+  };
+
+  it('a star-up comes back down and the belt returns for a new pick', () => {
+    const { bench, belt, slot } = starredThenLost();
+    expect(undoableSlots(bench)).toEqual([slot]);
+    const back = uninstallThisRound(bench, slot)!;
+    expect(back.phase).toBe('build');
+    expect(back.attempts).toBe(1);
+    expect(back.build.loadout[slot]).toBe('rocket');
+    expect(back.build.stars[slot]).toBe(1);
+    expect(back.conveyors).toEqual([belt]);
+    expect(leverLocked(back)).toBe(true);
+    const other = installOffer(back, belt[1].uid, null)!;
+    expect(other.build.loadout[slot]).toBe('rocket');
+    expect(other.build.stars[slot]).toBe(1);
+    expect(Object.values(other.build.loadout)).toContain(belt[1].part);
+    expect(leverLocked(other)).toBe(false);
+    expect(isDraftBuildLegal(other)).toBe(true);
+  });
+
+  it('an unused re-roll is dropped; a part the repair swap replaced can no longer come off', () => {
+    const { bench, belt, slot } = starredThenLost();
+    const rolled = repairReshuffle(bench)!;
+    const back = uninstallThisRound(rolled, slot)!;
+    expect(back.conveyors).toEqual([belt]);
+    const swapIn = rolled.conveyors[0].find((o) => o.part !== 'rocket')!;
+    const swapped = installOffer(rolled, swapIn.uid, slot)!;
+    expect(swapped.build.loadout[slot]).toBe(swapIn.part);
+    expect(undoableSlots(swapped)).toEqual([]);
+    expect(uninstallThisRound(swapped, slot)).toBeNull();
+  });
+
+  it("round 1's one-card starter belt cannot be taken off on the bench (it would only close it)", () => {
+    const st = createDraft(42);
+    const after = installOffer(st, st.conveyors[0][0].uid, null)!;
+    expect(undoableSlots(after).length).toBe(1); // before the launch it still can
+    const bench = resolveClash(after, lose, 3);
+    expect(undoableSlots(bench)).toEqual([]);
+    expect(uninstallThisRound(bench)).toBeNull();
+  });
+
+  it('the last cell gone ends the run and the pick with it', () => {
+    const { bench } = starredThenLost();
+    const done = resolveClash(retryRound(bench)!, lose, 3);
+    expect(done.phase).toBe('done');
+    expect(uninstallThisRound(done)).toBeNull();
   });
 });
 
