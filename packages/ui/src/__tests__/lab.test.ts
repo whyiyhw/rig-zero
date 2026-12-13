@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LAB_LEVELS, labLevelById, labTimeline, playLab, type LabBeat, type LabJudgement } from '@core/index';
+import { clampMarkerTipPx, sideMarkerSize } from '@core/layout';
 import { MESSAGES } from '@core/i18n';
 import { labExtraText, renderBrief, renderCompare, renderGoalStrip, renderOrderCard, renderResult, renderTimeline, renderTrack } from '../labHud';
 import { EMPTY_LAB_SAVE, LAB_STORAGE_KEY, REVISIT_GAP_MS, createLabStore, parseLabSave, revisitOf, type LabStorageLike } from '../labStorage';
@@ -62,23 +63,67 @@ describe('lab goal picture and rail legend', () => {
   const L8 = labLevelById('lab-08')!;
   const textOf = (html: string): string => html.replace(/<[^>]*>/g, '');
 
-  it('draws the goal with no words: push to the dropping red end, or crack the core', () => {
+  it('draws the same-rail before/after frames with no words: push over the cliff, or crack the core', () => {
     const out = renderGoalStrip('zh', L1);
     expect(textOf(out)).toBe('');
-    expect(out).toContain('lab-goal__drop');
+    expect(out).not.toMatch(/<text[\s>]|<title[\s>]/);
     expect(out).toContain(`aria-label="${MESSAGES.zh.lab.goal.out}"`);
+    // both frames: same cliff and pit, the orange car falling below the rail in the after frame
+    expect(out.match(/lab-goal__pit/g)).toHaveLength(2);
+    expect(out).toContain('lab-goal__fall');
+    // every car wears its identity mark, in both frames
+    expect(out.match(/lab-goal__you/g)).toHaveLength(2);
+    expect(out.match(/lab-goal__rival/g)).toHaveLength(2);
     const core = renderGoalStrip('en', L8);
     expect(textOf(core)).toBe('');
-    expect(core).toContain('lab-goal__core');
-    expect(core).not.toContain('lab-goal__drop');
+    expect(core).not.toMatch(/<text[\s>]|<title[\s>]/);
+    // core order: the rival stays on the rail with a cracked core; the grey ✗ car says pushing off does not count
+    expect(core).toContain('lab-goal__cracked');
+    expect(core).toContain('lab-goal__nofall');
+    expect(core).not.toContain('lab-goal__fall');
+    expect(core.match(/lab-goal__you/g)).toHaveLength(2);
   });
 
-  it('labels the blue and orange rail blocks as your car and the rival', () => {
+  it('offers the about-to-tip variant and the empty baseline variant', () => {
+    const tip = renderGoalStrip('zh', L1, 'b');
+    expect(textOf(tip)).toBe('');
+    expect(tip).not.toContain('lab-goal__fall'); // still on the rail edge, just tipping
+    expect(renderGoalStrip('zh', L8, 'b')).toContain('lab-goal__nofall');
+    expect(renderGoalStrip('zh', L1, 'none')).toBe('');
+  });
+
+  it('labels the legend with the identity icons and keeps a watch-only hint after the intro', () => {
     const html = renderTrack('zh', { view: 'clash', level: L1, playerX: -1, enemyX: 1, coreHp: null });
-    expect(html).toMatch(/lab-key is-player"><i><\/i><em>你的车<\/em>/);
-    expect(html).toMatch(/lab-key is-enemy"><i><\/i><em>对手车<\/em>/);
+    expect(html).toMatch(/lab-key is-player"><svg[^>]*>.*?<em>你的车<\/em>/);
+    expect(html).toMatch(/lab-key is-enemy"><svg[^>]*>.*?<em>对手车<\/em>/);
+    expect(html).toMatch(/lab-key is-watch">.*?观看中/); // intro is null here: the eye stays
     expect(html.match(/lab-track__end/g)).toHaveLength(2);
-    expect(hasHan(renderTrack('en', { view: 'clash', level: L8, playerX: 0, enemyX: 1, coreHp: 0.5 }))).toBe(false);
+    const en = renderTrack('en', { view: 'clash', level: L8, playerX: 0, enemyX: 1, coreHp: 0.5 });
+    expect(hasHan(en)).toBe(false);
+    expect(en).toContain('Watching');
+    const intro = renderTrack('zh', { view: 'clash', level: L1, playerX: 0, enemyX: 1, coreHp: null, intro: { you: null, rival: null } });
+    expect(intro).not.toContain('lab-key is-watch'); // the banner owns the moment
+  });
+
+  it('swaps the rail colours for the mirrored retest shots, legend stays identity', () => {
+    const html = renderTrack('zh', { view: 'clash', level: L1, playerX: -1, enemyX: 1, coreHp: null }, true);
+    expect(html).toMatch(/lab-track__car is-enemy" style="left:41\.1%"/);
+    expect(html).toMatch(/lab-track__car is-player" style="left:58\.9%"/);
+    expect(html).toMatch(/lab-key is-player"><svg[^>]*>.*?<em>你的车<\/em>/);
+  });
+});
+
+describe('marker sizes and the build-page clamp', () => {
+  it('keeps one breakpoint source for the scene and the HUD', () => {
+    expect(sideMarkerSize(1280)).toEqual({ player: { w: 36, h: 44 }, rival: { w: 40, h: 42 } });
+    expect(sideMarkerSize(480)).toEqual({ player: { w: 26, h: 32 }, rival: { w: 28, h: 30 } });
+    expect(sideMarkerSize(320)).toEqual(sideMarkerSize(480));
+  });
+
+  it('clamps the marker tip so its top edge stays under the goal strip (Y only)', () => {
+    expect(clampMarkerTipPx(100, 44, 50)).toBe(100); // room to spare: unchanged
+    expect(clampMarkerTipPx(80, 44, 60)).toBe(104); // would poke above 60: pushed down
+    expect(clampMarkerTipPx(80, 44, 36)).toBe(80); // boundary: top edge exactly at the limit
   });
 });
 
@@ -131,6 +176,25 @@ describe('lab result panel', () => {
     expect(html.match(/class="lab-star[ "]/g)).toHaveLength(1 + L4.stars.length);
     expect(html.match(/lab-star is-got/g)).toHaveLength(2);
     expect(html).toContain('本关最佳');
+  });
+
+  it('locks the bonus rows behind a clear on a lost run and stars only the main row', () => {
+    const miss = { judgement: { ...j, cleared: false, tick: null, stars: [false, false, false] as const }, closest: 0.8 };
+    const html = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: miss, prev: null, fail: 'timeout' as never, timeline: [], hasNext: false });
+    expect(html).toContain('过关后才评加星');
+    const lock = html.slice(html.indexOf('<div class="lab-lock">'));
+    const lockBody = lock.slice(0, lock.indexOf('</div></div>'));
+    expect(lockBody).not.toMatch(/[☆★]/); // the locked box carries conditions, never stars
+    const thisShot = html.match(/这次 <b>(.*?)<\/b>/)![1]!;
+    expect(thisShot.startsWith('☆')).toBe(true);
+    expect(thisShot.match(/☆/g)).toHaveLength(1); // main star only — no empty bonus stars this time
+    expect(thisShot).toContain('lab-lock__ico'); // and the lock after it
+    expect(html.match(/lab-lock__ico/g)!.length).toBeGreaterThanOrEqual(2); // box head + the "this shot" lock
+    // no bonus rows at all: no lock box (the "this shot" lock icon stays); a clear run: neither
+    const noBonus = renderResult('zh', { view: 'result', level: { ...L4, stars: [] }, best: [true, false, false], shot: miss, prev: null, fail: 'timeout' as never, timeline: [], hasNext: false });
+    expect(noBonus).not.toContain('<div class="lab-lock">');
+    const won = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: view, prev: null, fail: null, timeline: [], hasNext: false });
+    expect(won).not.toContain('lab-lock');
   });
 
   it('every work order has client copy in every language', () => {

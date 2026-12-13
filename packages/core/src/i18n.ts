@@ -625,6 +625,12 @@ export interface ClashMessages {
     readonly rival: string;
     /** Banner at the start of a clash: nothing to do but watch. */
     readonly watching: string;
+    /** Short watch-only hint that stays beside the legend after the banner fades. */
+    readonly watchingShort: string;
+    /** Locked bonus box on a lost run: bonus stars need a clear first. */
+    readonly bonusLocked: string;
+    /** Slot pips next to the launch button: order capacity used. */
+    readonly slotPips: string;
     /** Bubble when the canvas is tapped during a clash. */
     readonly noControl: string;
     /** Star-row prefixes: ★ main goal / ☆ bonus star. */
@@ -1531,6 +1537,9 @@ const ZH_MESSAGES: ClashMessages = {
       you: '你的车',
       rival: '对手车',
       watching: '自动对撞中，看结果就行',
+      watchingShort: '观看中',
+      bonusLocked: '过关后才评加星',
+      slotPips: '车位 {n}/{cap}',
       noControl: '撞车时不能操作，等结果',
       mainGoal: '过关',
       bonus: '加星',
@@ -2443,6 +2452,9 @@ const EN_MESSAGES: ClashMessages = {
       you: 'Your car',
       rival: 'Rival',
       watching: 'Auto-clash: just watch',
+      watchingShort: 'Watching',
+      bonusLocked: 'Bonus stars count only after a clear',
+      slotPips: 'Slots {n}/{cap}',
       noControl: 'No controls during the clash',
       mainGoal: 'Main goal',
       bonus: 'Bonus',

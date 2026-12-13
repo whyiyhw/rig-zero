@@ -7,7 +7,7 @@ import { CLASH_TICK_HZ, HAMMER_KNOCK_MULT, TRACK_HALF } from '@core/clash';
 import { formatMessage, LOCALES, MESSAGES, type Locale } from '@core/i18n';
 import { labCapacity, type LabBeat, type LabClientId, type LabFail, type LabJudgement, type LabKind, type LabLevel, type StarRule } from '@core/lab';
 import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf } from '@core/parts';
-import { PREP_OC_PX, PREP_STRIP_PX, SIDE_MARKER_GAP_PX, SIDE_MARKER_PX, TOPBAR_PX } from '@core/layout';
+import { PREP_OC_PX, PREP_STRIP_PX, SIDE_MARKER_GAP_PX, TOPBAR_PX, sideMarkerSize } from '@core/layout';
 import { renderLangButton, renderLangSheet, renderMuteButton } from './brawlerHud';
 import { getLocale, setLocale as setSharedLocale } from './locale';
 import type { LabStars } from './labStorage';
@@ -201,6 +201,11 @@ export function renderCompare(locale: Locale, now: LabShotView, prev: LabShotVie
   return `<div class="lab-cmp"><div class="lab-cmp__title">${esc(prev ? L.compare : L.compareFirst)}</div>${rows.join('')}</div>`;
 }
 
+const LOCK_SVG = '<svg class="lab-lock__ico" viewBox="0 0 12 14" aria-hidden="true"><path d="M3 6V4.5A3 3 0 0 1 9 4.5V6M2 6h8v7H2Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="9.4" r="1.1" fill="currentColor"/></svg>';
+const EYE_SVG = '<svg class="lab-eye" viewBox="0 0 16 12" aria-hidden="true"><path d="M1 6C3 2.7 5.4 1.2 8 1.2S13 2.7 15 6C13 9.3 10.6 10.8 8 10.8S3 9.3 1 6Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="6" r="2.2" fill="currentColor"/></svg>';
+/** Small cliff for the track-rail ends: same edge language as the goal picture. */
+const CLIFF_SVG = '<svg viewBox="0 0 8 20" aria-hidden="true"><path d="M0 0H6V9Q6 12 3.5 13V20H0Z" fill="#77797e"/></svg>';
+
 export function renderResult(locale: Locale, s: Extract<LabHudState, { view: 'result' }>): string {
   const L = MESSAGES[locale].lab;
   const j = s.shot.judgement;
@@ -208,9 +213,23 @@ export function renderResult(locale: Locale, s: Extract<LabHudState, { view: 're
   const head = j.cleared
     ? `<div class="lab-result__verdict is-ok">${esc(L.cleared)}</div>`
     : `<div class="lab-result__verdict">${esc(L.notCleared)}</div><div class="lab-result__why">${esc(s.fail ? L.fail[s.fail] : '')}</div>`;
+  // Lost run: the main row keeps its empty main star; the bonus rows collapse into one locked grey
+  // box with no stars inside — bonus stars only ever count after a clear.
+  const cap = `<span class="lab-star__cap"> · ${esc(formatMessage(L.slotCap, { n: labCapacity(s.level) }))}</span>`;
+  const mainRow =
+    `<div class="lab-stars"><div class="lab-star"><i>☆</i><span class="lab-star__tag">${esc(L.mainGoal)}</span>${esc(L.goal[s.level.win])}${cap}</div></div>`;
+  const lock =
+    !j.cleared && s.level.stars.length > 0
+      ? `<div class="lab-lock"><div class="lab-lock__head">${LOCK_SVG}${esc(L.bonusLocked)}</div>` +
+        s.level.stars.map((rule) => `<div class="lab-lock__row">${esc(labExtraText(locale, rule))}</div>`).join('') +
+        `</div>`
+      : '';
+  const thisStars = j.cleared
+    ? starGlyphs(j.stars.slice(0, slots))
+    : `${j.stars[0] ? '★' : '☆'}${LOCK_SVG}`;
   const stars =
-    renderStarRows(locale, s.level, j.stars) +
-    `<div class="lab-result__stars"><span>${esc(L.thisShot)} <b>${starGlyphs(j.stars.slice(0, slots))}</b></span>` +
+    (j.cleared ? renderStarRows(locale, s.level, j.stars) : mainRow + lock) +
+    `<div class="lab-result__stars"><span>${esc(L.thisShot)} <b>${thisStars}</b></span>` +
     `<span>${esc(L.total)} <b>${starGlyphs(s.best.slice(0, slots))}</b></span></div>`;
   const buttons =
     `<div class="lab-result__btns"><button class="pb-btn pb-btn--primary" type="button" data-act="again">${esc(L.again)}</button>` +
@@ -224,17 +243,26 @@ export function renderResult(locale: Locale, s: Extract<LabHudState, { view: 're
   );
 }
 
-/** Rail readout during the clash: both cars on the rail with a colour legend, distance to the edge or the core bar. */
-export function renderTrack(locale: Locale, s: Extract<LabHudState, { view: 'clash' }>): string {
+/** Rail readout during the clash: both cars on the rail with an identity legend, distance to the edge or the core bar. */
+export function renderTrack(locale: Locale, s: Extract<LabHudState, { view: 'clash' }>, swap = false): string {
   const L = MESSAGES[locale].lab;
   const pos = (x: number): string => `${(((x + TRACK_HALF) / (2 * TRACK_HALF)) * 100).toFixed(1)}%`;
-  const enemy = s.enemyX !== null ? `<span class="lab-track__car is-enemy" style="left:${pos(Math.max(-TRACK_HALF, Math.min(TRACK_HALF, s.enemyX)))}"></span>` : '';
+  const playerCls = swap ? 'is-enemy' : 'is-player';
+  const enemyCls = swap ? 'is-player' : 'is-enemy';
+  const enemy =
+    s.enemyX !== null
+      ? `<span class="lab-track__car ${enemyCls}" style="left:${pos(Math.max(-TRACK_HALF, Math.min(TRACK_HALF, s.enemyX)))}"></span>`
+      : '';
   const rail =
-    `<div class="lab-track__rail"><span class="lab-track__end is-l"></span><span class="lab-track__end is-r"></span>` +
-    `<span class="lab-track__car is-player" style="left:${pos(Math.max(-TRACK_HALF, Math.min(TRACK_HALF, s.playerX)))}"></span>${enemy}</div>`;
+    `<div class="lab-track__rail"><span class="lab-track__end is-l">${CLIFF_SVG}</span><span class="lab-track__end is-r">${CLIFF_SVG}</span>` +
+    `<span class="lab-track__car ${playerCls}" style="left:${pos(Math.max(-TRACK_HALF, Math.min(TRACK_HALF, s.playerX)))}"></span>${enemy}</div>`;
+  // The legend is identity, not position: it keeps meaning the player icon / rival icon whatever the
+  // `swap` retest shots do to the rail colours. After the intro banner fades the watch-only eye stays.
   const legend =
-    `<div class="lab-track__legend"><span class="lab-key is-player"><i></i><em>${esc(L.you)}</em></span>` +
-    `<span class="lab-key is-enemy"><i></i><em>${esc(L.rival)}</em></span></div>`;
+    `<div class="lab-track__legend"><span class="lab-key is-player">${iconSvg(PLAYER_ICON)}<em>${esc(L.you)}</em></span>` +
+    `<span class="lab-key is-enemy">${iconSvg(RIVAL_ICON)}<em>${esc(L.rival)}</em></span>` +
+    (!s.intro ? `<span class="lab-key is-watch">${EYE_SVG}<em>${esc(L.watchingShort)}</em></span>` : '') +
+    `</div>`;
   if (s.level.win === 'core') {
     const hp = Math.max(0, Math.min(1, s.coreHp ?? 1));
     return `${rail}<div class="lab-track__row">${legend}<div class="lab-track__core"><span>${esc(L.coreBar)}</span><span class="lab-track__hp"><i style="width:${(hp * 100).toFixed(0)}%"></i></span></div></div>`;
@@ -243,20 +271,102 @@ export function renderTrack(locale: Locale, s: Extract<LabHudState, { view: 'cla
   return `${rail}<div class="lab-track__row">${legend}<div class="lab-track__text">${esc(formatMessage(L.toEdge, { m: edge.toFixed(1) }))}</div></div>`;
 }
 
+// ---- shared mini identity marks (goal picture + clash legend) ----------------
+// Same shapes as the scene's marker sprites: blue drop with a person (player), orange diamond with
+// a car silhouette (rival). Pure shapes — no <text>/<title>, the wordless e2e asserts none.
+const PLAYER_ICON = '<path d="M5 0.6A3.9 3.9 0 0 1 8.9 4.5C8.9 6.6 7.4 8.1 5 11.4 2.6 8.1 1.1 6.6 1.1 4.5A3.9 3.9 0 0 1 5 0.6Z" fill="#2f6bff" stroke="#101216"/>' +
+  '<circle cx="5" cy="3.7" r="1.5" fill="#ffffff"/><path d="M2.6 7.2A2.4 2.4 0 0 1 7.4 7.2Z" fill="#ffffff"/>';
+const RIVAL_ICON = '<path d="M5 0.4L9.6 5 5 9.6 0.4 5Z" fill="#ff5a1f" stroke="#101216"/>' +
+  '<path d="M3.5 4.6L4.3 3.2H6.2L7 4.6H8.1V6.2H2.2V4.6Z" fill="#ffffff"/>' +
+  '<circle cx="3.7" cy="6.2" r="0.8" fill="#ffffff"/><circle cx="6.4" cy="6.2" r="0.8" fill="#ffffff"/>';
+const playerIconAt = (x: number, y: number, s = 1.2): string => `<g class="lab-goal__you" transform="translate(${x},${y}) scale(${s})">${PLAYER_ICON}</g>`;
+const rivalIconAt = (x: number, y: number, s = 1.2): string => `<g class="lab-goal__rival" transform="translate(${x},${y}) scale(${s})">${RIVAL_ICON}</g>`;
+const iconSvg = (inner: string): string => `<svg viewBox="0 0 10 12" aria-hidden="true">${inner}</svg>`;
+
+/** A goal-picture car: body + wheels, 2px black outline, extra shapes drawn in car-local coords. */
+const goalCar = (x: number, y: number, color: string, extra = '', tilt = 0): string =>
+  `<g transform="translate(${x},${y})${tilt ? ` rotate(${tilt})` : ''}">` +
+  `<rect x="0" y="0" width="34" height="14" rx="4" fill="${color}" stroke="#141416" stroke-width="2"/>` +
+  `<circle cx="8" cy="14" r="3.5" fill="#141416"/><circle cx="26" cy="14" r="3.5" fill="#141416"/>${extra}</g>`;
+
+const hexCore = (cx: number, cy: number, cracked: boolean): string => {
+  const hex = 'M5 0L2.5 4.33L-2.5 4.33L-5 0L-2.5 -4.33L2.5 -4.33Z';
+  if (!cracked) return `<path transform="translate(${cx},${cy})" d="${hex}" fill="#ffffff" stroke="#141416" stroke-width="1.5"/>`;
+  return `<g class="lab-goal__cracked">` +
+    `<path transform="translate(${cx - 0.9},${cy}) rotate(-4)" d="M0 -4.8L-2.4 -4.2L-4.8 0L-2.4 4.2L0 4.8L-0.7 0Z" fill="#ffffff" stroke="#141416" stroke-width="1.3"/>` +
+    `<path transform="translate(${cx + 0.9},${cy}) rotate(5)" d="M0 -4.8L2.4 -4.2L4.8 0L2.4 4.2L0 4.8L0.7 0Z" fill="#ffffff" stroke="#141416" stroke-width="1.3"/>` +
+    `<path d="M${cx + 7} ${cy + 4}l2.6 0.9l-1.9 1.5Z" fill="#ffffff" stroke="#141416"/>` +
+    `<path d="M${cx + 10} ${cy - 1}l2.2 -0.6l-0.5 2Z" fill="#ffffff" stroke="#141416"/></g>`;
+};
+
+/** Grey car tumbling off the cliff with a red ✗ pressed on it: pushing it off does not count. */
+const fallenGreyCar = (x: number, y: number): string =>
+  `<g class="lab-goal__nofall" transform="translate(${x},${y}) rotate(28)">` +
+  `<rect x="0" y="0" width="24" height="11" rx="3" fill="#9a9ca2" stroke="#141416" stroke-width="1.5"/>` +
+  `<circle cx="6" cy="11" r="2.6" fill="#141416"/><circle cx="18" cy="11" r="2.6" fill="#141416"/>` +
+  `<path d="M5 2l6 6M11 2l-6 6" stroke="#c0261b" stroke-width="2.4" stroke-linecap="round"/></g>`;
+
+/** One same-rail frame: rail with the cliff at the same spot and a rimmed dark pit under it. */
+const goalFrame = (ox: number, core: boolean): string => {
+  const railX = ox + 10;
+  const cliffX = railX + 130;
+  return (
+    `<rect x="${railX}" y="46" width="130" height="5" rx="1.5" fill="#77797e"/>` +
+    `<rect class="lab-goal__pit" x="${cliffX}" y="51" width="53" height="21" fill="#0b0d10" stroke="#45494f" stroke-width="1.5"/>` +
+    (core ? fallenGreyCar(cliffX + 5, 48) : '')
+  );
+};
+
 /**
- * The goal as a picture (build page, no text nodes): your blue car pushes the orange one towards
- * the red end, which drops away; a `core` order shows a cracked core on the orange car instead.
+ * The goal as a picture (build page, no text nodes): the same stretch of rail before / after —
+ * your blue car pushes the orange one over the cliff into the pit; a `core` order shows the orange
+ * car cracked on the rail instead, with a grey car + ✗ on the cliff saying pushing off does not
+ * count. Both cars wear the same mini identity mark as the real cars. Variant `b` is the single
+ * "about to tip" frame (retest comparison only); `none` draws nothing (retest baseline).
  * `aria-label` carries the goal for screen readers.
  */
-export function renderGoalStrip(locale: Locale, level: LabLevel): string {
+export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 'b' | 'none' = 'a'): string {
+  if (variant === 'none') return '';
   const L = MESSAGES[locale].lab;
   const core = level.win === 'core';
-  return (
-    `<div class="lab-goal__rail${core ? ' is-core' : ''}" role="img" aria-label="${esc(L.goal[level.win])}">` +
-    `<span class="lab-goal__end is-l"></span><span class="lab-goal__car is-player"></span><span class="lab-goal__arrow"></span>` +
-    `<span class="lab-goal__car is-enemy">${core ? '<span class="lab-goal__core"></span>' : ''}</span>` +
-    `<span class="lab-goal__end is-r"></span>${core ? '' : '<span class="lab-goal__drop"></span>'}</div>`
-  );
+  const carY = 28.5;
+  const speed = (x: number, y: number): string =>
+    `<path d="M${x} ${y}h8M${x - 4} ${y + 4}h10M${x} ${y + 8}h8" stroke="#ededeb" stroke-width="1.6" stroke-linecap="round" opacity="0.75"/>`;
+  const contact = (x: number, y: number): string =>
+    `<path d="M${x} ${y}v-4M${x - 3} ${y + 2}l-3 -3M${x + 3} ${y + 2}l3 -3" stroke="#ffd000" stroke-width="1.4" stroke-linecap="round"/>`;
+  const fallLines = (x: number, y: number): string =>
+    `<path d="M${x} ${y}v8M${x + 8} ${y - 3}v8" stroke="#ededeb" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/>`;
+  const separator =
+    `<path d="M220 8V64" stroke="#3a3d43" stroke-width="2"/><path d="M215 30l10 6l-10 6Z" fill="#55575c"/>`;
+  let body: string;
+  if (variant === 'b') {
+    // single "about to tip" frame: nose over the cliff edge, tipping down
+    body =
+      `<rect x="10" y="46" width="320" height="5" rx="1.5" fill="#77797e"/>` +
+      `<rect class="lab-goal__pit" x="330" y="51" width="100" height="21" fill="#0b0d10" stroke="#45494f" stroke-width="1.5"/>` +
+      speed(214, carY + 5) + contact(300, carY + 9) +
+      goalCar(266, carY, '#2f6bff', '', 0) + playerIconAt(277, carY - 17) +
+      goalCar(300, carY, '#ff5a1f', core ? hexCore(17, 7, true) : '', -9) + rivalIconAt(310, carY - 17) +
+      (core ? fallenGreyCar(340, 50) : '');
+  } else {
+    const p1 =
+      goalFrame(0, false) +
+      speed(46, carY + 5) + contact(96, carY + 9) +
+      goalCar(62, carY, '#2f6bff') + playerIconAt(73, carY - 17) +
+      goalCar(96, carY, '#ff5a1f', core ? hexCore(17, 7, false) : '') + rivalIconAt(107, carY - 17);
+    const p2 =
+      goalFrame(230, core) +
+      goalCar(240, carY, '#2f6bff') + playerIconAt(251, carY - 17) +
+      (core
+        ? goalCar(300, carY, '#ff5a1f', hexCore(17, 7, true)) + rivalIconAt(311, carY - 17)
+        : fallLines(382, 34) +
+          `<g class="lab-goal__fall" transform="translate(376,47) rotate(40) scale(0.82)">` +
+          `<rect x="0" y="0" width="34" height="14" rx="4" fill="#ff5a1f" stroke="#141416" stroke-width="2"/>` +
+          `<circle cx="8" cy="14" r="3.5" fill="#141416"/><circle cx="26" cy="14" r="3.5" fill="#141416"/></g>` +
+          rivalIconAt(388, 30));
+    body = p1 + separator + p2;
+  }
+  return `<svg viewBox="0 0 440 72" role="img" aria-label="${esc(L.goal[level.win])}">${body}</svg>`;
 }
 
 function zoneOf(locale: Locale, oc: number): { zone: 'blue' | 'yellow' | 'red'; text: string } {
@@ -271,6 +381,8 @@ export interface LabHud {
   render(state: LabHudState, muted: boolean): void;
   /** Short message under the top bar (refusals, locked parts); null clears it. */
   notice(text: string | null): void;
+  /** Brief amber blink on the slot pips (order capacity hit); the lab's socket-flash replacement. */
+  flashPips(): void;
   /** Short bubble at a page point (a tap on the stage during the clash), gone after a moment. */
   bubble(text: string, x: number, y: number): void;
   setLocale(locale: Locale): void;
@@ -319,42 +431,38 @@ export const LAB_CSS = `
 .lab-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 76px; padding: 10px; display: none; align-items: stretch; gap: 8px; background: #1e1f22; border-top: 3px solid #141416; pointer-events: auto; z-index: 20; }
 .lab-bar__page { flex: none; display: flex; align-items: center; gap: 6px; color: #ededeb; font-weight: 800; font-size: 12px; }
 .lab-bar__page .pb-btn { min-width: 40px; padding: 0 8px; }
+.lab-pips { flex: none; display: flex; align-items: center; gap: 5px; padding: 0 4px; }
+.lab-pip { width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid #55575c; }
+.lab-pip.is-full { border-color: #e0a800; background: #e0a800; }
+@keyframes labPipFlash { 0%, 40%, 80% { background: #ffa000; border-color: #ffa000; } 20%, 60%, 100% { background: transparent; border-color: #55575c; } }
+.lab-pips--flash .lab-pip { animation: labPipFlash 0.72s linear; }
 .lab-notice { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; background: #1e1f22; color: #ffd000; font-weight: 800; font-size: 13px; border-radius: 8px; z-index: 125; display: none; text-align: center; }
 .lab-track { position: fixed; top: 52px; left: 8px; right: 8px; max-width: 640px; margin: 0 auto; padding: 6px 10px; background: rgba(30, 31, 34, 0.88); color: #ededeb; border-radius: 10px; display: none; flex-direction: column; gap: 4px; z-index: 15; font-size: 13px; font-weight: 800; }
 .lab-track__rail { position: relative; height: 10px; margin: 0 8px; background: #55575c; border-radius: 2px; }
-.lab-track__end { position: absolute; top: -5px; width: 8px; height: 20px; background: repeating-linear-gradient(45deg, #ff4040 0 4px, #8a1010 4px 8px); border-radius: 2px; }
+.lab-track__end { position: absolute; top: -5px; width: 8px; height: 20px; }
+.lab-track__end svg { display: block; width: 8px; height: 20px; }
+.lab-track__end.is-l svg { transform: scaleX(-1); }
 .lab-track__end.is-l { left: -10px; }
 .lab-track__end.is-r { right: -10px; }
 .lab-track__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .lab-track__row > :last-child { flex: 1; text-align: right; }
-.lab-track__legend { flex: none; display: flex; gap: 10px; font-size: 12px; }
+.lab-track__legend { flex: none; display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .lab-key { display: inline-flex; align-items: center; gap: 4px; }
-.lab-key i { width: 10px; height: 12px; border-radius: 2px; }
-.lab-key.is-player i { background: #2f6bff; }
-.lab-key.is-enemy i { background: #ff5a1f; }
+.lab-key svg { width: 14px; height: 14px; }
+.lab-key.is-watch { color: #ffd000; }
+.lab-key.is-watch svg { width: 16px; height: 12px; }
 .lab-key em { font-style: normal; }
+@media (max-width: 420px) { .lab-track__legend { gap: 6px; } }
+@media (max-width: 340px) { .lab-key.is-watch em { display: none; } }
 .lab-track__car { position: absolute; top: -3px; width: 12px; height: 16px; margin-left: -6px; border-radius: 3px; }
 .lab-track__car.is-player { background: #2f6bff; }
 .lab-track__car.is-enemy { background: #ff5a1f; }
 .lab-track__core { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lab-track__hp { flex: 1; height: 10px; background: #55575c; border-radius: 3px; overflow: hidden; }
 .lab-track__hp i { display: block; height: 100%; background: #ff5a1f; }
-.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: min(320px, calc(100% - 24px)); height: 46px; display: none; padding: 0 18px; background: rgba(30, 31, 34, 0.9); border-radius: 10px; z-index: 13; pointer-events: none; }
-.lab-goal__rail { position: relative; flex: 1; height: 100%; }
-.lab-goal__rail::before { content: ''; position: absolute; left: 0; right: 0; top: 25px; height: 6px; background: #77797e; border-radius: 2px; }
-.lab-goal__end { position: absolute; top: 18px; width: 9px; height: 20px; background: repeating-linear-gradient(45deg, #ff4040 0 4px, #8a1010 4px 8px); border-radius: 2px; }
-.lab-goal__end.is-l { left: -11px; }
-.lab-goal__end.is-r { right: -11px; }
-.lab-goal__car { position: absolute; top: 9px; width: 28px; height: 16px; border-radius: 4px; }
-.lab-goal__car.is-player { left: 16%; background: #2f6bff; }
-.lab-goal__car.is-enemy { left: 68%; background: #ff5a1f; }
-.lab-goal__arrow { position: absolute; left: 31%; top: 14px; width: 28%; height: 6px; background: linear-gradient(90deg, rgba(237, 237, 235, 0.15), #ededeb); }
-.lab-goal__arrow::after { content: ''; position: absolute; right: -8px; top: -5px; border-left: 10px solid #ededeb; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }
-.lab-goal__drop { position: absolute; right: -14px; top: 8px; width: 4px; height: 12px; background: #ff4040; }
-.lab-goal__drop::after { content: ''; position: absolute; left: -6px; top: 12px; border-top: 10px solid #ff4040; border-left: 8px solid transparent; border-right: 8px solid transparent; }
-.lab-goal__rail.is-core .lab-goal__car.is-enemy { left: 64%; }
-.lab-goal__core { position: absolute; left: 6px; top: -10px; width: 16px; height: 16px; border-radius: 50%; background: #ffd000; border: 2px solid #141416; overflow: hidden; }
-.lab-goal__core::after { content: ''; position: absolute; left: 5px; top: -3px; width: 2px; height: 20px; background: #141416; transform: rotate(28deg); }
+.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: 440px; height: 72px; display: none; background: rgba(30, 31, 34, 0.9); border-radius: 10px; z-index: 13; pointer-events: none; }
+.lab-goal svg { display: block; width: 100%; height: 100%; }
+@media (max-width: 480px) { .lab-goal { width: min(358px, calc(100% - 24px)); height: 68px; } }
 .lab-tag { position: fixed; display: none; transform: translate(-50%, -100%); padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 900; color: #fff; white-space: nowrap; z-index: 16; opacity: 0; transition: opacity 0.35s; }
 .lab-tag.is-on { opacity: 1; }
 .lab-tag.is-player { background: #2f6bff; }
@@ -363,7 +471,7 @@ export const LAB_CSS = `
 .lab-watch.is-on { opacity: 1; }
 .lab-bubble { position: fixed; display: none; transform: translate(-50%, calc(-100% - 10px)); padding: 5px 10px; border-radius: 8px; background: #141416; color: #ededeb; font-size: 12px; font-weight: 800; white-space: nowrap; z-index: 130; }
 .lab--notext .lab-top__title, .lab--notext .lab-brief, .lab--notext .lab-tag, .lab--notext .lab-watch, .lab--notext .lab-key em,
-.lab--notext .lab-track__text, .lab--notext .lab-track__core > span:first-child, .lab--notext .pb-oc__label { visibility: hidden !important; }
+.lab--notext .lab-lock__head, .lab--notext .lab-track__text, .lab--notext .lab-track__core > span:first-child, .lab--notext .pb-oc__label { visibility: hidden !important; }
 .lab--notext .lab-top__title .pb-btn { visibility: visible !important; }
 .lab-result { position: fixed; left: 0; right: 0; bottom: 0; max-height: 62%; overflow-y: auto; padding: 10px 12px 12px; background: #ededeb; border-top: 3px solid #141416; display: none; flex-direction: column; gap: 8px; pointer-events: auto; z-index: 25; font-size: 13px; }
 .lab-result > * { max-width: 640px; width: 100%; margin: 0 auto; }
@@ -372,6 +480,11 @@ export const LAB_CSS = `
 .lab-result__why { color: #3a3d43; font-weight: 700; }
 .lab-result__stars { display: flex; gap: 16px; }
 .lab-result__stars b { color: #e0a800; font-size: 16px; }
+.lab-result__stars .lab-lock__ico { width: 13px; height: 15px; vertical-align: -2px; margin-left: 4px; color: #55575c; }
+.lab-lock { border: 2px solid #9a9ca2; border-radius: 8px; background: #d9d9d3; padding: 4px 8px; display: flex; flex-direction: column; gap: 2px; }
+.lab-lock__head { display: flex; align-items: center; gap: 5px; font-weight: 800; font-size: 12px; color: #55575c; }
+.lab-lock__ico { width: 12px; height: 14px; flex: none; }
+.lab-lock__row { font-size: 12px; color: #3a3d43; }
 .lab-result__cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .lab-timeline { list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .lab-timeline .is-end { font-weight: 900; }
@@ -384,8 +497,11 @@ export const LAB_CSS = `
 `;
 
 const LAB_STYLE_ID = 'lab-styles';
-/** Tag bottom this far above the car top: just over the scene's identity triangle (32:36 cone). */
-const TAG_LIFT_PX = Math.ceil(SIDE_MARKER_GAP_PX + (SIDE_MARKER_PX * 32) / 36 + 3);
+/** Name tags sit just above the player marker; same breakpoint source as the scene's sprites. */
+const tagLiftPx = (): number => {
+  const h = sideMarkerSize(document.documentElement.clientWidth).player.h;
+  return Math.ceil(SIDE_MARKER_GAP_PX + h + 3);
+};
 const BUBBLE_MS = 1400;
 
 export function createLabHud(
@@ -396,6 +512,10 @@ export function createLabHud(
     persistLocale?: (l: Locale) => void;
     /** Retest control (`?test=1&labnotext=1` only): hide the tags, legend words and brief; colours and the goal picture stay. */
     noText?: boolean;
+    /** Retest control (`?test=1&labswap=1`): rail colours swap — markers follow the cars, not the sides. */
+    swap?: boolean;
+    /** Retest control (`?test=1&labgoal=b|none`): goal-picture variant, `a` is the shipping two-panel strip. */
+    goalVariant?: 'a' | 'b' | 'none';
   } = {},
 ): LabHud {
   ensureStyles(parent);
@@ -451,6 +571,7 @@ export function createLabHud(
   const watch = make('lab-watch');
   const bubbleEl = make('lab-bubble');
   let bubbleTimer: ReturnType<typeof setTimeout> | null = null;
+  let pipTimer: ReturnType<typeof setTimeout> | null = null;
   // A phone on its side cannot fit the build page: same "hold it upright" card as the main game.
   const upright = make('pb-upright');
   const langEl = make('pb-lang__sheet');
@@ -485,7 +606,7 @@ export function createLabHud(
       if (!at) return null;
       el.style.left = `${Math.round(at.x)}px`;
       // over the car (and its marker), never up into the banner
-      el.style.top = `${Math.round(Math.max(at.y - TAG_LIFT_PX, floor))}px`;
+      el.style.top = `${Math.round(Math.max(at.y - tagLiftPx(), floor))}px`;
       return el.getBoundingClientRect();
     };
     if (!intro) return;
@@ -529,7 +650,7 @@ export function createLabHud(
       brief.style.bottom = `${deck}px`;
       ocRow.style.bottom = `${deck + PREP_STRIP_PX}px`;
       ocRow.style.height = `${PREP_OC_PX}px`;
-      put(goal, renderGoalStrip(locale, build.level));
+      put(goal, renderGoalStrip(locale, build.level, options.goalVariant ?? 'a'));
       const z = zoneOf(locale, build.overclock);
       put(
         ocLabel,
@@ -545,12 +666,19 @@ export function createLabHud(
           : build.left === 0
             ? `<div class="lab-bar__page">${esc(L.binEmpty)}</div>`
             : '';
-      put(bar, `${pager}<button class="pb-bar__go" type="button" data-act="launch">▶ ${esc(L.launch)}</button>`);
+      // Slot pips sit on the launch-button row, left of it: capacity as rings, filled when mounted.
+      const cap = labCapacity(build.level);
+      const pips = Array.from({ length: cap }, (_, i) => `<span class="lab-pip${i < build.mounted ? ' is-full' : ''}"></span>`).join('');
+      put(
+        bar,
+        `${pager}<div class="lab-pips" role="img" aria-label="${esc(formatMessage(L.slotPips, { n: build.mounted, cap }))}">${pips}</div>` +
+          `<button class="pb-bar__go" type="button" data-act="launch">▶ ${esc(L.launch)}</button>`,
+      );
     }
 
     const clash = s?.view === 'clash' ? s : null;
     show(track, !!clash);
-    if (clash) put(track, renderTrack(locale, clash));
+    if (clash) put(track, renderTrack(locale, clash, options.swap ?? false));
     paintIntro(clash, L.you, L.rival, L.watching);
 
     show(result, s?.view === 'result');
@@ -658,6 +786,18 @@ export function createLabHud(
     notice(text) {
       noticeText = text;
       paint();
+    },
+    flashPips() {
+      const pips = bar.querySelector('.lab-pips');
+      if (!pips) return;
+      pips.classList.remove('lab-pips--flash');
+      void (pips as HTMLElement).offsetWidth; // restart the CSS animation even if it was just on
+      pips.classList.add('lab-pips--flash');
+      if (pipTimer) clearTimeout(pipTimer);
+      pipTimer = setTimeout(() => {
+        pips.classList.remove('lab-pips--flash');
+        pipTimer = null;
+      }, 750);
     },
     bubble(text, x, y) {
       put(bubbleEl, esc(text));
