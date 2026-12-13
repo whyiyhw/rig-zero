@@ -42,8 +42,10 @@ function findChromium() {
 
 const FPS = 10;
 const LOOPS = 2;
-const TOTAL_S = 3.6 * LOOPS; // two full loops of the timeline
-const FRAMES = Math.round(TOTAL_S * FPS);
+const FRAMES_FOR = (tag) => {
+  const total = tag.includes('core') ? 6.0 : 3.6; // core variant runs its own 6s timeline
+  return Math.round(total * LOOPS * FPS);
+};
 
 const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
@@ -85,7 +87,8 @@ const openOrder = async (id) => {
 };
 
 /** Burst-capture the live animation from its current phase and assemble an MP4. */
-async function record(tag) {
+async function record(page, tag) {
+  const FRAMES = FRAMES_FOR(tag);
   const dir = join(OUT, `frames-${tag}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -97,7 +100,11 @@ async function record(tag) {
   }
   const mp4 = join(OUT, `${tag}.mp4`);
   const ff = spawn('ffmpeg', ['-y', '-framerate', String(FPS), '-i', join(dir, 'f%03d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '23', mp4], { stdio: 'ignore' });
-  await new Promise((resolve) => ff.on('close', resolve));
+  const code = await new Promise((resolve) => ff.on('close', resolve));
+  if (code !== 0) {
+    console.error(`ffmpeg failed (exit ${code}); frames kept in ${dir}`);
+    throw new Error(`ffmpeg failed for ${tag}`);
+  }
   rmSync(dir, { recursive: true, force: true });
   console.log(`recorded ${mp4} (${FRAMES} frames @ ${FPS}fps)`);
 }
@@ -106,13 +113,13 @@ await page.goto(`${BASE}/?lab=1&test=1&seed=7&lang=zh`);
 await waitFor(async () => (await page.evaluate(() => window.__RIG0_TEST__?.getView?.())) === 'orders');
 await openOrder('lab-01');
 await sleep(600); // conveyor settles; the goal animation runs from the build render
-await record('push-l1');
+await record(page, 'push-l1');
 await install('rocket', 'back');
 await install('anvil', 'front');
 await tapDom('.lab-top [data-act="orders"]');
 await openOrder('lab-08');
 await sleep(600);
-await record('core-l8');
+await record(page, 'core-l8');
 await browser.close();
 
 // narrow viewport (390x844): the push-off goal on the 420x132 composition
@@ -157,23 +164,7 @@ await waitN(async () => (await pageN.evaluate(() => window.__RIG0_TEST__?.getVie
 await tapN('[data-act="open"][data-arg="lab-01"]');
 await waitN(async () => (await stN()).view === 'build');
 await sleep(600);
-// record the narrow goal animation (same burst/ffmpeg pipeline, reuse record() via a shim)
-const recordN = async (tag) => {
-  const dir = join(OUT, `frames-${tag}`);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  for (let i = 0; i < FRAMES; i++) {
-    const due = Date.now() + 100;
-    await pageN.screenshot({ path: join(dir, `f${String(i).padStart(3, '0')}.png`) });
-    const rest = due - Date.now();
-    if (rest > 0) await sleep(rest);
-  }
-  const mp4 = join(OUT, `${tag}.mp4`);
-  const ff = spawn('ffmpeg', ['-y', '-framerate', String(FPS), '-i', join(dir, 'f%03d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '23', mp4], { stdio: 'ignore' });
-  await new Promise((resolve) => ff.on('close', resolve));
-  rmSync(dir, { recursive: true, force: true });
-  console.log(`recorded ${mp4} (${FRAMES} frames @ ${FPS}fps)`);
-};
-await recordN('push-narrow');
+// the narrow goal animation goes through the same parameterized burst/ffmpeg pipeline
+await record(pageN, 'push-narrow');
 await bn.close();
 process.exit(0);

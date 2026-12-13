@@ -284,8 +284,11 @@ async function run(label, viewport, touch) {
       const r = document.querySelector('.lab-goal').getBoundingClientRect();
       return { l: r.left, t: r.top, w: r.width, h: r.height };
     });
-    const vp2 = (vx, vy, name) => ({ name, x: g.l + (vx / 640) * g.w, y: g.t + (vy / 160) * g.h });
-    return sample([vp2(328, 92, 'flash'), vp2(436, 59, 'win')]);
+    // probe coords are per-composition: narrow serves the 420x132 svg with its own car geometry
+    const narrow = g.w <= 430;
+    const marks = narrow ? { flash: [230, 76.5], win: [287, 44], vw: 420, vh: 132 } : { flash: [328, 92], win: [436, 59], vw: 640, vh: 160 };
+    const vp2 = (p, name) => ({ name, x: g.l + (p[0] / marks.vw) * g.w, y: g.t + (p[1] / marks.vh) * g.h });
+    return sample([vp2(marks.flash, 'flash'), vp2(marks.win, 'win')]);
   };
   const f1 = await sliceSample('frame1');
   const f3 = await sliceSample('frame3');

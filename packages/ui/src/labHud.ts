@@ -397,16 +397,26 @@ export function goalAnimCss(): string {
     [T.fallEnd, 'linear', 'opacity:0.45'],
     [T.total, 'linear', 'opacity:0.45'],
   ]));
+  for (const suffix of ['W', 'N']) {
+    // core-variant trace on its own 6s timeline (a 3.6s trace would drift against the 6s loop)
+    parts.push(kf(C.total, `lgTraceCore${suffix}`, [
+      [0, 'linear', 'opacity:0'],
+      [C.pushEnd - 0.4, 'linear', 'opacity:0'],
+      [C.pushEnd, 'linear', 'opacity:0.45'],
+      [C.bounceEnd, 'linear', 'opacity:0'],
+      [C.total, 'linear', 'opacity:0'],
+    ]));
+  }
   parts.push(kf(T.total, 'lgWin', [
     [0, 'linear', 'opacity:0;transform:scale(0.5)'],
     [T.fallEnd, 'linear', 'opacity:0;transform:scale(0.5)'],
-    [3.1, 'ease-out', 'opacity:1;transform:scale(1.05)'],
+    [T.fallEnd + 0.3, 'ease-out', 'opacity:1;transform:scale(1.05)'],
     [T.total, 'linear', 'opacity:1;transform:scale(1)'],
   ]));
   parts.push(kf(C.total, 'lgNoCount', [
     [0, 'linear', 'opacity:0'],
     [C.pushEnd, 'linear', 'opacity:0'],
-    [2.5, 'ease-out', 'opacity:1'],
+    [C.pushEnd + 0.3, 'ease-out', 'opacity:1'],
     [C.bounceEnd, 'ease-in', 'opacity:0'],
     [C.total, 'linear', 'opacity:0'],
   ]));
@@ -444,6 +454,7 @@ export function goalAnimCss(): string {
     `.lab-goal.is-core .lg-foe{animation-name:lgCoreFoeW}.lab-goal.is-core .lg-me{animation-name:lgCoreMeW}` +
     `.lg-flash{animation:lgFlash ${T.total}s linear infinite}` +
     `.lg-trace{animation:lgTrace ${T.total}s linear infinite}` +
+    `.lab-goal.is-core .lg-trace{animation:lgTraceCoreW ${C.total}s linear infinite}` +
     `.lg-win{animation:lgWin ${T.total}s linear infinite}` +
     `.lg-nocount{animation:lgNoCount ${C.total}s linear infinite}` +
     `.lg-pulse{animation:lgPulse ${C.total}s linear infinite}` +
@@ -452,7 +463,8 @@ export function goalAnimCss(): string {
     `.lg-win-core{animation:lgWinCore ${C.total}s linear infinite}` +
     `@media (max-width:${LAB_GOAL_NARROW_MAX}px){` +
     `.lab-goal .lg-foe{animation-name:lgFoeN}.lab-goal .lg-me{animation-name:lgMeN}` +
-    `.lab-goal.is-core .lg-foe{animation-name:lgCoreFoeN}.lab-goal.is-core .lg-me{animation-name:lgCoreMeN}}` +
+    `.lab-goal.is-core .lg-foe{animation-name:lgCoreFoeN}.lab-goal.is-core .lg-me{animation-name:lgCoreMeN}` +
+    `.lab-goal .lg-trace{animation-name:lgTraceN}.lab-goal.is-core .lg-trace{animation-name:lgTraceCoreN}}` +
     `.lab-goal.is-frame1 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_FRAME_AT.frame1}s !important;}` +
     `.lab-goal.is-frame2 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_FRAME_AT.frame2}s !important;}` +
     `.lab-goal.is-frame3 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_FRAME_AT.frame3}s !important;}` +
@@ -605,7 +617,7 @@ export const LAB_CSS = `
 .lab-track__core { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lab-track__hp { flex: 1; height: 10px; background: #55575c; border-radius: 3px; overflow: hidden; }
 .lab-track__hp i { display: block; height: 100%; background: #ff5a1f; }
-.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: 640px; height: ${LAB_GOAL_H}px; display: none; background: #ededeb; border: 2.5px solid #141416; border-radius: 10px; box-shadow: 3px 3px 0 #141416; z-index: 13; pointer-events: none; }
+.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: min(640px, calc(100% - 24px)); height: ${LAB_GOAL_H}px; display: none; background: #ededeb; border: 2.5px solid #141416; border-radius: 10px; box-shadow: 3px 3px 0 #141416; z-index: 13; pointer-events: none; }
 .lab-goal .lg-svg { display: block; width: 100%; height: 100%; }
 .lab-goal .lg-svg--narrow { display: none; }
 @media (max-width: ${LAB_GOAL_NARROW_MAX}px) { .lab-goal { width: min(420px, calc(100% - 24px)); height: ${LAB_GOAL_H_NARROW}px; } .lab-goal .lg-svg--wide { display: none; } .lab-goal .lg-svg--narrow { display: block; } }

@@ -127,7 +127,8 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
    * live DOM rect, so the value never depends on whether the HUD happened to paint first.
    */
   const goalMarkerLimit = (): number => {
-    const goalH = canvas.clientWidth <= LAB_GOAL_NARROW_MAX ? LAB_GOAL_H_NARROW : LAB_GOAL_H;
+    // matchMedia 与目标面板 CSS 的 media query 同源（canvas 宽在有滚动条时可能与视口宽分裂）
+    const goalH = window.matchMedia(`(max-width: ${LAB_GOAL_NARROW_MAX}px)`).matches ? LAB_GOAL_H_NARROW : LAB_GOAL_H;
     return TOPBAR_PX + 8 + goalH + 12 - canvas.getBoundingClientRect().top;
   };
   const buildView = (): BuildView => {
