@@ -114,4 +114,66 @@ await openOrder('lab-08');
 await sleep(600);
 await record('core-l8');
 await browser.close();
+
+// narrow viewport (390x844): the push-off goal on the 420x132 composition
+const bn = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const ctxN = await bn.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+const pageN = await ctxN.newPage();
+const cdpN = await ctxN.newCDPSession(pageN);
+const stN = () => pageN.evaluate(() => window.__RIG0_TEST__.getStatus());
+const ptsN = () => pageN.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+const waitN = async (fn, ms = 20000) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await fn()) return true;
+    await sleep(100);
+  }
+  return false;
+};
+async function dragN(from, to) {
+  await cdpN.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
+  for (let i = 1; i <= 12; i++)
+    await cdpN.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + ((to.x - from.x) * i) / 12, y: from.y + ((to.y - from.y) * i) / 12 }] });
+  await cdpN.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(400);
+}
+const tapN = async (sel) => {
+  const el = pageN.locator(sel).first();
+  await el.waitFor({ state: 'visible', timeout: 10000 });
+  const b = await el.boundingBox();
+  await pageN.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  await sleep(350);
+};
+const installN = async (part, slot) => {
+  for (let i = 0; i < 3 && !(await stN()).conveyor.some((c) => c.part === part); i++) {
+    await tapN('.lab-bar [data-act="page"][data-arg="1"]');
+    await sleep(500);
+  }
+  const p = await ptsN();
+  await dragN(p.parts[part], { x: p.slots[slot].x, y: p.slots[slot].y + (p.dragLift ?? 0) });
+};
+await pageN.goto(`${BASE}/?lab=1&test=1&seed=7&lang=zh`);
+await waitN(async () => (await pageN.evaluate(() => window.__RIG0_TEST__?.getView?.())) === 'orders');
+await tapN('[data-act="open"][data-arg="lab-01"]');
+await waitN(async () => (await stN()).view === 'build');
+await sleep(600);
+// record the narrow goal animation (same burst/ffmpeg pipeline, reuse record() via a shim)
+const recordN = async (tag) => {
+  const dir = join(OUT, `frames-${tag}`);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  for (let i = 0; i < FRAMES; i++) {
+    const due = Date.now() + 100;
+    await pageN.screenshot({ path: join(dir, `f${String(i).padStart(3, '0')}.png`) });
+    const rest = due - Date.now();
+    if (rest > 0) await sleep(rest);
+  }
+  const mp4 = join(OUT, `${tag}.mp4`);
+  const ff = spawn('ffmpeg', ['-y', '-framerate', String(FPS), '-i', join(dir, 'f%03d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '23', mp4], { stdio: 'ignore' });
+  await new Promise((resolve) => ff.on('close', resolve));
+  rmSync(dir, { recursive: true, force: true });
+  console.log(`recorded ${mp4} (${FRAMES} frames @ ${FPS}fps)`);
+};
+await recordN('push-narrow');
+await bn.close();
 process.exit(0);
