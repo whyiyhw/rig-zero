@@ -279,8 +279,8 @@ const PLAYER_ICON = '<path d="M5 0.6A3.9 3.9 0 0 1 8.9 4.5C8.9 6.6 7.4 8.1 5 11.
 const RIVAL_ICON = '<path d="M5 0.4L9.6 5 5 9.6 0.4 5Z" fill="#ff5a1f" stroke="#101216"/>' +
   '<path d="M3.5 4.6L4.3 3.2H6.2L7 4.6H8.1V6.2H2.2V4.6Z" fill="#ffffff"/>' +
   '<circle cx="3.7" cy="6.2" r="0.8" fill="#ffffff"/><circle cx="6.4" cy="6.2" r="0.8" fill="#ffffff"/>';
-const playerIconAt = (x: number, y: number, s = 1.2): string => `<g class="lab-goal__you" transform="translate(${x},${y}) scale(${s})">${PLAYER_ICON}</g>`;
-const rivalIconAt = (x: number, y: number, s = 1.2): string => `<g class="lab-goal__rival" transform="translate(${x},${y}) scale(${s})">${RIVAL_ICON}</g>`;
+const playerIconAt = (x: number, y: number, s = 1.35): string => `<g class="lab-goal__you" transform="translate(${x},${y}) scale(${s})">${PLAYER_ICON}</g>`;
+const rivalIconAt = (x: number, y: number, s = 1.35): string => `<g class="lab-goal__rival" transform="translate(${x},${y}) scale(${s})">${RIVAL_ICON}</g>`;
 const iconSvg = (inner: string): string => `<svg viewBox="0 0 10 12" aria-hidden="true">${inner}</svg>`;
 
 /** A goal-picture car: body + wheels, 2px black outline, extra shapes drawn in car-local coords. */
@@ -312,7 +312,7 @@ const goalFrame = (ox: number, core: boolean): string => {
   const cliffX = railX + 130;
   return (
     `<rect x="${railX}" y="46" width="130" height="5" rx="1.5" fill="#77797e"/>` +
-    `<rect class="lab-goal__pit" x="${cliffX}" y="51" width="53" height="21" fill="#0b0d10" stroke="#45494f" stroke-width="1.5"/>` +
+    `<rect class="lab-goal__pit" x="${cliffX}" y="51" width="53" height="21" fill="#000000" stroke="#6a6e76" stroke-width="2"/>` +
     (core ? fallenGreyCar(cliffX + 5, 48) : '')
   );
 };
@@ -331,9 +331,9 @@ export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 
   const core = level.win === 'core';
   const carY = 28.5;
   const speed = (x: number, y: number): string =>
-    `<path d="M${x} ${y}h8M${x - 4} ${y + 4}h10M${x} ${y + 8}h8" stroke="#ededeb" stroke-width="1.6" stroke-linecap="round" opacity="0.75"/>`;
+    `<path d="M${x} ${y}h12M${x - 5} ${y + 4}h14M${x} ${y + 8}h12" stroke="#ededeb" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>`;
   const contact = (x: number, y: number): string =>
-    `<path d="M${x} ${y}v-4M${x - 3} ${y + 2}l-3 -3M${x + 3} ${y + 2}l3 -3" stroke="#ffd000" stroke-width="1.4" stroke-linecap="round"/>`;
+    `<path d="M${x} ${y}v-5M${x - 4} ${y + 3}l-4 -4M${x + 4} ${y + 3}l4 -4" stroke="#ffd000" stroke-width="1.8" stroke-linecap="round"/>`;
   const fallLines = (x: number, y: number): string =>
     `<path d="M${x} ${y}v8M${x + 8} ${y - 3}v8" stroke="#ededeb" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/>`;
   const separator =
@@ -343,7 +343,7 @@ export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 
     // single "about to tip" frame: nose over the cliff edge, tipping down
     body =
       `<rect x="10" y="46" width="320" height="5" rx="1.5" fill="#77797e"/>` +
-      `<rect class="lab-goal__pit" x="330" y="51" width="100" height="21" fill="#0b0d10" stroke="#45494f" stroke-width="1.5"/>` +
+      `<rect class="lab-goal__pit" x="330" y="51" width="100" height="21" fill="#000000" stroke="#6a6e76" stroke-width="2"/>` +
       speed(214, carY + 5) + contact(300, carY + 9) +
       goalCar(266, carY, '#2f6bff', '', 0) + playerIconAt(277, carY - 17) +
       goalCar(300, carY, '#ff5a1f', core ? hexCore(17, 7, true) : '', -9) + rivalIconAt(310, carY - 17) +
