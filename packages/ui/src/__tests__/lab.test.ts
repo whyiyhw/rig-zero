@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LAB_LEVELS, labLevelById, labTimeline, playLab, type LabBeat, type LabJudgement } from '@core/index';
 import { clampMarkerTipPx, sideMarkerSize } from '@core/layout';
 import { MESSAGES } from '@core/i18n';
-import { labExtraText, renderBrief, renderCompare, renderGoalStrip, renderOrderCard, renderResult, renderTimeline, renderTrack } from '../labHud';
+import { GOAL_CORE_FRAME_AT, GOAL_FRAME_AT, goalAnimCss, labExtraText, renderBrief, renderCompare, renderGoalStrip, renderOrderCard, renderResult, renderTimeline, renderTrack } from '../labHud';
 import { EMPTY_LAB_SAVE, LAB_STORAGE_KEY, REVISIT_GAP_MS, createLabStore, parseLabSave, revisitOf, type LabStorageLike } from '../labStorage';
 
 const L1 = labLevelById('lab-01')!;
@@ -59,37 +59,68 @@ describe('lab brief and extra requests', () => {
   });
 });
 
-describe('lab goal picture and rail legend', () => {
+describe('lab goal animation and rail legend', () => {
   const L8 = labLevelById('lab-08')!;
   const textOf = (html: string): string => html.replace(/<[^>]*>/g, '');
 
-  it('draws the same-rail before/after frames with no words: push over the cliff, or crack the core', () => {
+  it('draws the animated goal with no words: rival still, our car pushes it into the abyss', () => {
     const out = renderGoalStrip('zh', L1);
     expect(textOf(out)).toBe('');
     expect(out).not.toMatch(/<text[\s>]|<title[\s>]/);
     expect(out).toContain(`aria-label="${MESSAGES.zh.lab.goal.out}"`);
-    // both frames: same cliff and pit, the orange car falling below the rail in the after frame
+    // wide + narrow compositions of the same scene
+    expect(out.match(/lg-svg--wide/g)).toHaveLength(1);
+    expect(out.match(/lg-svg--narrow/g)).toHaveLength(1);
+    // abyss pit, falling trace, contact flash, victory signal, identity marks on both cars
     expect(out.match(/lab-goal__pit/g)).toHaveLength(2);
-    expect(out).toContain('lab-goal__fall');
-    // every car wears its identity mark, in both frames
+    expect(out).toContain('lg-trace');
+    expect(out).toContain('lg-flash');
+    expect(out).toContain('lg-win');
     expect(out.match(/lab-goal__you/g)).toHaveLength(2);
     expect(out.match(/lab-goal__rival/g)).toHaveLength(2);
-    const core = renderGoalStrip('en', L8);
-    expect(textOf(core)).toBe('');
-    expect(core).not.toMatch(/<text[\s>]|<title[\s>]/);
-    // core order: the rival stays on the rail with a cracked core; the grey ✗ car says pushing off does not count
-    expect(core).toContain('lab-goal__cracked');
-    expect(core).toContain('lab-goal__nofall');
-    expect(core).not.toContain('lab-goal__fall');
-    expect(core.match(/lab-goal__you/g)).toHaveLength(2);
+    // real-vehicle paint: white bodies with orange wheels — identity stays on the marks, not the body
+    expect(out.match(/fill="#f4f4ef"/g)).toHaveLength(4); // two cars × two compositions
+    expect(out.match(/fill="#2f6bff"/g)).toHaveLength(2); // the blue identity marks are the only blue
   });
 
-  it('offers the about-to-tip variant and the empty baseline variant', () => {
-    const tip = renderGoalStrip('zh', L1, 'b');
-    expect(textOf(tip)).toBe('');
-    expect(tip).not.toContain('lab-goal__fall'); // still on the rail edge, just tipping
-    expect(renderGoalStrip('zh', L8, 'b')).toContain('lab-goal__nofall');
+  it('core order shows the pulsing core, the bounce-back with a pit-mouth ✗, and a green win check', () => {
+    const core = renderGoalStrip('en', L8);
+    expect(textOf(core)).toBe('');
+    expect(core).toContain('#ffd000');
+    expect(core).toContain('lg-pulse');
+    expect(core).toContain('lg-core-ok');
+    expect(core).toContain('lg-core-crack');
+    expect(core).toContain('lg-nocount'); // red ✗ flashes at the pit mouth while the bump happens
+    expect(core).toContain('lg-win-core'); // green check, not the settlement star (shape clash with the flash)
+    expect(core).not.toContain('lab-goal__nofall');
+    expect(core.match(/lg-svg--wide/g)).toHaveLength(1);
+  });
+
+  it('freezes timeline slices per variant and keeps the empty baseline', () => {
+    // frame classes land on the .lab-goal container in paint(); the strip itself renders for all
+    expect(renderGoalStrip('zh', L1, 'frame1')).toContain('lg-svg--wide');
+    expect(renderGoalStrip('zh', L8, 'frame2')).toContain('lg-core-ok');
     expect(renderGoalStrip('zh', L1, 'none')).toBe('');
+  });
+
+  it('timeline tables drive the generated keyframes and the per-variant frozen slices', () => {
+    const css = goalAnimCss();
+    for (const name of ['lgFoeW', 'lgFoeN', 'lgCoreFoeW', 'lgCoreFoeN', 'lgMeW', 'lgMeN', 'lgCoreMeW', 'lgCoreMeN', 'lgNoCount', 'lgWinCore']) {
+      expect(css).toContain(`@keyframes ${name}`);
+    }
+    // approach ends at 1.4s of 3.6s → its 38.89% stop exists in the four push sets + the flash
+    expect(css.match(/38\.89%/g)!.length).toBeGreaterThanOrEqual(5);
+    // frozen slices: push-off samples its timeline, core samples its own (per-variant delays)
+    for (const at of [GOAL_FRAME_AT.frame1, GOAL_FRAME_AT.frame2, GOAL_FRAME_AT.frame3]) {
+      expect(css).toContain(`animation-delay:-${at}s !important`);
+    }
+    for (const at of [GOAL_CORE_FRAME_AT.frame1, GOAL_CORE_FRAME_AT.frame2, GOAL_CORE_FRAME_AT.frame3]) {
+      expect(css).toContain(`animation-delay:-${at}s !important`);
+    }
+    expect(css).toMatch(/is-core\.is-frame1 svg \*\{[^}]*animation-delay:-2\.6s/);
+    // reduced-motion parks each variant on its own frame3; never resets to none
+    expect(css).toMatch(/prefers-reduced-motion:reduce\)\{\.lab-goal svg \*\{animation-play-state:paused !important;animation-delay:-3\.2s !important;\}\.lab-goal\.is-core svg \*\{animation-play-state:paused !important;animation-delay:-5\.5s !important;\}\}/);
+    expect(css).not.toMatch(/animation:\s*none/);
   });
 
   it('labels the legend with the identity icons and keeps a watch-only hint after the intro', () => {

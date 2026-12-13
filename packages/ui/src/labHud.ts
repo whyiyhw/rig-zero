@@ -7,7 +7,7 @@ import { CLASH_TICK_HZ, HAMMER_KNOCK_MULT, TRACK_HALF } from '@core/clash';
 import { formatMessage, LOCALES, MESSAGES, type Locale } from '@core/i18n';
 import { labCapacity, type LabBeat, type LabClientId, type LabFail, type LabJudgement, type LabKind, type LabLevel, type StarRule } from '@core/lab';
 import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf } from '@core/parts';
-import { PREP_OC_PX, PREP_STRIP_PX, SIDE_MARKER_GAP_PX, TOPBAR_PX, sideMarkerSize } from '@core/layout';
+import { LAB_GOAL_H, LAB_GOAL_H_NARROW, LAB_GOAL_NARROW_MAX, PREP_OC_PX, PREP_STRIP_PX, SIDE_MARKER_GAP_PX, TOPBAR_PX, sideMarkerSize } from '@core/layout';
 import { renderLangButton, renderLangSheet, renderMuteButton } from './brawlerHud';
 import { getLocale, setLocale as setSharedLocale } from './locale';
 import type { LabStars } from './labStorage';
@@ -283,92 +283,235 @@ const playerIconAt = (x: number, y: number, s = 1.35): string => `<g class="lab-
 const rivalIconAt = (x: number, y: number, s = 1.35): string => `<g class="lab-goal__rival" transform="translate(${x},${y}) scale(${s})">${RIVAL_ICON}</g>`;
 const iconSvg = (inner: string): string => `<svg viewBox="0 0 10 12" aria-hidden="true">${inner}</svg>`;
 
-/** A goal-picture car: body + wheels, 2px black outline, extra shapes drawn in car-local coords. */
-const goalCar = (x: number, y: number, color: string, extra = '', tilt = 0): string =>
-  `<g transform="translate(${x},${y})${tilt ? ` rotate(${tilt})` : ''}">` +
-  `<rect x="0" y="0" width="34" height="14" rx="4" fill="${color}" stroke="#141416" stroke-width="2"/>` +
-  `<circle cx="8" cy="14" r="3.5" fill="#141416"/><circle cx="26" cy="14" r="3.5" fill="#141416"/>${extra}</g>`;
+/** A goal-picture car: real-vehicle paint (white body, orange wheels) + black outline. */
+const goalCar = (x: number, y: number, w: number, h: number, extra = ''): string =>
+  `<g transform="translate(${x},${y})">` +
+  `<rect x="0" y="0" width="${w}" height="${h}" rx="4" fill="#f4f4ef" stroke="#141416" stroke-width="2"/>` +
+  `<circle cx="${(w * 0.24).toFixed(1)}" cy="${h}" r="4" fill="#ff5a1f" stroke="#141416" stroke-width="1.5"/>` +
+  `<circle cx="${(w * 0.76).toFixed(1)}" cy="${h}" r="4" fill="#ff5a1f" stroke="#141416" stroke-width="1.5"/>${extra}</g>`;
 
-const hexCore = (cx: number, cy: number, cracked: boolean): string => {
-  const hex = 'M5 0L2.5 4.33L-2.5 4.33L-5 0L-2.5 -4.33L2.5 -4.33Z';
-  if (!cracked) return `<path transform="translate(${cx},${cy})" d="${hex}" fill="#ffffff" stroke="#141416" stroke-width="1.5"/>`;
-  return `<g class="lab-goal__cracked">` +
-    `<path transform="translate(${cx - 0.9},${cy}) rotate(-4)" d="M0 -4.8L-2.4 -4.2L-4.8 0L-2.4 4.2L0 4.8L-0.7 0Z" fill="#ffffff" stroke="#141416" stroke-width="1.3"/>` +
-    `<path transform="translate(${cx + 0.9},${cy}) rotate(5)" d="M0 -4.8L2.4 -4.2L4.8 0L2.4 4.2L0 4.8L0.7 0Z" fill="#ffffff" stroke="#141416" stroke-width="1.3"/>` +
-    `<path d="M${cx + 7} ${cy + 4}l2.6 0.9l-1.9 1.5Z" fill="#ffffff" stroke="#141416"/>` +
-    `<path d="M${cx + 10} ${cy - 1}l2.2 -0.6l-0.5 2Z" fill="#ffffff" stroke="#141416"/></g>`;
+/** Contact-point star burst, drawn inside the moving group (local coords, shared keyframes). */
+const contactFlash = (x: number, y: number): string =>
+  `<g transform="translate(${x},${y})"><g class="lg-flash"><path d="M0 -9L2.4 -2.4L9 0L2.4 2.4L0 9L-2.4 2.4L-9 0L-2.4 -2.4Z" fill="#ffd000" stroke="#141416" stroke-width="1.4"/></g></g>`;
+/** Wordless victory signal (the settlement's star language), above the player car. */
+const victorySignal = (x: number, y: number): string =>
+  `<g transform="translate(${x},${y})"><g class="lg-win">` +
+  `<path d="M0 -10L2.6 -3L10 -2.6L4.4 2.2L6 9.6L0 5.6L-6 9.6L-4.4 2.2L-10 -2.6L-2.6 -3Z" fill="#ffd000" stroke="#141416" stroke-width="1.6"/>` +
+  `<circle cx="16" cy="-6" r="1.8" fill="#ffd000" stroke="#141416"/><circle cx="-15" cy="-4" r="1.4" fill="#ffd000" stroke="#141416"/></g></g>`;
+
+/** The power core of a `core` order: #ffd000 solid so it stays loud on the white body. */
+const hexCore = {
+  ok: (cx: number, cy: number): string =>
+    `<g class="lg-core-ok"><path transform="translate(${cx},${cy})" d="M5 0L2.5 4.33L-2.5 4.33L-5 0L-2.5 -4.33L2.5 -4.33Z" fill="#ffd000" stroke="#141416" stroke-width="1.5"/></g>`,
+  crack: (cx: number, cy: number): string =>
+    `<g class="lg-core-crack">` +
+    `<path transform="translate(${cx - 0.9},${cy}) rotate(-4)" d="M0 -4.8L-2.4 -4.2L-4.8 0L-2.4 4.2L0 4.8L-0.7 0Z" fill="#ffd000" stroke="#141416" stroke-width="1.3"/>` +
+    `<path transform="translate(${cx + 0.9},${cy}) rotate(5)" d="M0 -4.8L2.4 -4.2L4.8 0L2.4 4.2L0 4.8L0.7 0Z" fill="#ffd000" stroke="#141416" stroke-width="1.3"/>` +
+    `<path d="M${cx + 7} ${cy + 4}l2.6 0.9l-1.9 1.5Z" fill="#ffd000" stroke="#141416"/>` +
+    `<path d="M${cx + 10} ${cy - 1}l2.2 -0.6l-0.5 2Z" fill="#ffd000" stroke="#141416"/></g>`,
+  pulse: (cx: number, cy: number): string =>
+    `<circle class="lg-pulse" cx="${cx}" cy="${cy}" r="11" fill="none" stroke="#ffd000" stroke-width="2"/>`,
 };
 
-/** Grey car tumbling off the cliff with a red ✗ pressed on it: pushing it off does not count. */
-const fallenGreyCar = (x: number, y: number): string =>
-  `<g class="lab-goal__nofall" transform="translate(${x},${y}) rotate(28)">` +
-  `<rect x="0" y="0" width="24" height="11" rx="3" fill="#9a9ca2" stroke="#141416" stroke-width="1.5"/>` +
-  `<circle cx="6" cy="11" r="2.6" fill="#141416"/><circle cx="18" cy="11" r="2.6" fill="#141416"/>` +
-  `<path d="M5 2l6 6M11 2l-6 6" stroke="#c0261b" stroke-width="2.4" stroke-linecap="round"/></g>`;
+// ---- goal area v2: animated main visual (timeline tables → generated CSS) ---------------------
+/** Beat table of the push-off goal animation; CSS keyframe percentages derive from it. */
+export const GOAL_TIMELINE = { idleEnd: 0.5, approachEnd: 1.4, contactEnd: 1.7, pushEnd: 2.3, fallEnd: 2.8, total: 3.6 };
+/** Beat table of the `core` variant: two beats on a longer timeline (video sampling needs room). */
+export const GOAL_CORE_TIMELINE = { pushEnd: 2.2, bounceEnd: 3.0, pulseEnd: 4.0, crackEnd: 5.0, total: 6.0 };
+/** Frozen slices (`labgoal=frame*`, reduced-motion), per variant. */
+export const GOAL_FRAME_AT = { frame1: 1.5, frame2: 2.4, frame3: 3.2 } as const;
+export const GOAL_CORE_FRAME_AT = { frame1: 2.6, frame2: 4.5, frame3: 5.5 } as const;
+const GOAL_PCT = (total: number, t: number): string => `${((t / total) * 100).toFixed(2)}%`;
 
-/** One same-rail frame: rail with the cliff at the same spot and a rimmed dark pit under it. */
-const goalFrame = (ox: number, core: boolean): string => {
-  const railX = ox + 10;
-  const cliffX = railX + 130;
+interface GoalGeom {
+  readonly w: number; readonly h: number; readonly railY: number;
+  readonly railX0: number; readonly railX1: number;
+  readonly carW: number; readonly carH: number;
+  readonly foeX: number; readonly foeY: number; readonly meX: number; readonly meY: number;
+  readonly travel: number; readonly fallDX: number; readonly fallY: number; readonly foeTilt: number;
+}
+const GOAL_GEO_WIDE: GoalGeom = {
+  w: 640, h: 160, railY: 104, railX0: 30, railX1: 470,
+  carW: 40, carH: 15, foeX: 330, foeY: 85, meX: 286, meY: 85, travel: 130, fallDX: 42, fallY: 52, foeTilt: 9,
+};
+const GOAL_GEO_NARROW: GoalGeom = {
+  w: 420, h: 132, railY: 86, railX0: 16, railX1: 306,
+  carW: 34, carH: 13, foeX: 216, foeY: 70, meX: 194, meY: 70, travel: 76, fallDX: 32, fallY: 40, foeTilt: 9,
+};
+
+const kf = (total: number, name: string, stops: Array<[number, string, string]>): string =>
+  `@keyframes ${name}{` + stops.map(([t, ease, body]) => `${GOAL_PCT(total, t)}{animation-timing-function:${ease};${body}}`).join('') + '}';
+
+/** Generated keyframes + freeze/reduced-motion rules for the goal animation (pure, unit-tested). */
+export function goalAnimCss(): string {
+  const T = GOAL_TIMELINE;
+  const C = GOAL_CORE_TIMELINE;
+  const parts: string[] = [];
+  for (const [suffix, g] of [['W', GOAL_GEO_WIDE], ['N', GOAL_GEO_NARROW]] as const) {
+    // relative translations only: the base position lives on the inner attribute-positioning
+    // group (CSS transform on the same element would stack on it and fling the cars off-canvas)
+    const off = `translate(-${g.travel + g.carW + 20}px,0)`;
+    const foeFall = `translate(${g.travel + g.fallDX}px,${g.fallY}px) rotate(38deg)`;
+    parts.push(kf(T.total, `lgFoe${suffix}`, [
+      [0, 'linear', 'transform:translate(0px,0px)'],
+      [T.idleEnd, 'linear', 'transform:translate(1px,0px)'],
+      [T.approachEnd, 'linear', 'transform:translate(0px,0px)'],
+      [T.contactEnd, 'ease-out', 'transform:translate(6px,0px) rotate(-3deg)'],
+      [T.pushEnd, 'ease-in', `transform:translate(${g.travel}px,0px) rotate(-${g.foeTilt}deg)`],
+      [T.fallEnd, 'ease-in', foeFall],
+      [T.total, 'linear', foeFall],
+    ]));
+    parts.push(kf(T.total, `lgMe${suffix}`, [
+      [0, 'linear', `transform:${off}`],
+      [T.idleEnd, 'linear', `transform:${off}`],
+      [T.approachEnd, 'ease-out', 'transform:translate(0px,0px)'],
+      [T.contactEnd, 'linear', 'transform:translate(0px,0px)'],
+      [T.pushEnd, 'ease-out', `transform:translate(${g.travel}px,0px)`],
+      [T.total, 'linear', `transform:translate(${g.travel}px,0px)`],
+    ]));
+    parts.push(kf(C.total, `lgCoreFoe${suffix}`, [
+      [0, 'linear', 'transform:translate(0px,0px)'],
+      [T.contactEnd, 'ease-out', 'transform:translate(6px,0px) rotate(-3deg)'],
+      [C.pushEnd, 'ease-in', foeFall],
+      [C.bounceEnd, 'ease-out', 'transform:translate(0px,0px)'],
+      [C.total, 'linear', 'transform:translate(0px,0px)'],
+    ]));
+    parts.push(kf(C.total, `lgCoreMe${suffix}`, [
+      [0, 'linear', `transform:${off}`],
+      [T.approachEnd, 'ease-out', 'transform:translate(0px,0px)'],
+      [C.bounceEnd, 'linear', 'transform:translate(0px,0px)'],
+      [C.crackEnd, 'ease-out', 'transform:translate(36px,0px)'],
+      [C.total, 'linear', 'transform:translate(36px,0px)'],
+    ]));
+  }
+  parts.push(kf(T.total, 'lgFlash', [
+    [0, 'linear', 'opacity:0;transform:scale(0.5)'],
+    [T.approachEnd, 'linear', 'opacity:0;transform:scale(0.5)'],
+    [T.contactEnd, 'ease-out', 'opacity:1;transform:scale(1.1)'],
+    [T.pushEnd, 'ease-in', 'opacity:0;transform:scale(1.4)'],
+    [T.total, 'linear', 'opacity:0;transform:scale(0.5)'],
+  ]));
+  parts.push(kf(T.total, 'lgTrace', [
+    [0, 'linear', 'opacity:0'],
+    [T.pushEnd, 'linear', 'opacity:0'],
+    [T.fallEnd, 'linear', 'opacity:0.45'],
+    [T.total, 'linear', 'opacity:0.45'],
+  ]));
+  parts.push(kf(T.total, 'lgWin', [
+    [0, 'linear', 'opacity:0;transform:scale(0.5)'],
+    [T.fallEnd, 'linear', 'opacity:0;transform:scale(0.5)'],
+    [3.1, 'ease-out', 'opacity:1;transform:scale(1.05)'],
+    [T.total, 'linear', 'opacity:1;transform:scale(1)'],
+  ]));
+  parts.push(kf(C.total, 'lgNoCount', [
+    [0, 'linear', 'opacity:0'],
+    [C.pushEnd, 'linear', 'opacity:0'],
+    [2.5, 'ease-out', 'opacity:1'],
+    [C.bounceEnd, 'ease-in', 'opacity:0'],
+    [C.total, 'linear', 'opacity:0'],
+  ]));
+  parts.push(kf(C.total, 'lgPulse', [
+    [0, 'linear', 'opacity:0;transform:scale(0.6)'],
+    [C.bounceEnd, 'linear', 'opacity:0;transform:scale(0.6)'],
+    [C.pulseEnd, 'ease-out', 'opacity:0.9;transform:scale(1.15)'],
+    [C.crackEnd, 'ease-in', 'opacity:0;transform:scale(1.3)'],
+    [C.total, 'linear', 'opacity:0;transform:scale(0.6)'],
+  ]));
+  parts.push(kf(C.total, 'lgCoreOk', [
+    [0, 'linear', 'opacity:1'],
+    [C.crackEnd - 0.15, 'linear', 'opacity:1'],
+    [C.crackEnd, 'linear', 'opacity:0'],
+    [C.total, 'linear', 'opacity:0'],
+  ]));
+  parts.push(kf(C.total, 'lgCoreCrack', [
+    [0, 'linear', 'opacity:0'],
+    [C.crackEnd - 0.15, 'linear', 'opacity:0'],
+    [C.crackEnd, 'linear', 'opacity:1'],
+    [C.total, 'linear', 'opacity:1'],
+  ]));
+  parts.push(kf(C.total, 'lgWinCore', [
+    [0, 'linear', 'opacity:0;transform:scale(0.5)'],
+    [C.crackEnd, 'linear', 'opacity:0;transform:scale(0.5)'],
+    [C.crackEnd + 0.4, 'ease-out', 'opacity:1;transform:scale(1.05)'],
+    [C.total, 'linear', 'opacity:1;transform:scale(1)'],
+  ]));
+  const dur = (total: number): string => `animation-duration:${total}s;animation-iteration-count:infinite;animation-timing-function:linear;`;
   return (
-    `<rect x="${railX}" y="46" width="130" height="5" rx="1.5" fill="#77797e"/>` +
-    `<rect class="lab-goal__pit" x="${cliffX}" y="51" width="53" height="21" fill="#000000" stroke="#6a6e76" stroke-width="2"/>` +
-    (core ? fallenGreyCar(cliffX + 5, 48) : '')
+    parts.join('') +
+    `.lg-animated{${dur(GOAL_TIMELINE.total)}}` +
+    `.lab-goal.is-core .lg-animated{${dur(C.total)}}` +
+    `.lg-foe{animation-name:lgFoeW}.lg-me{animation-name:lgMeW}` +
+    `.lab-goal.is-core .lg-foe{animation-name:lgCoreFoeW}.lab-goal.is-core .lg-me{animation-name:lgCoreMeW}` +
+    `.lg-flash{animation:lgFlash ${T.total}s linear infinite}` +
+    `.lg-trace{animation:lgTrace ${T.total}s linear infinite}` +
+    `.lg-win{animation:lgWin ${T.total}s linear infinite}` +
+    `.lg-nocount{animation:lgNoCount ${C.total}s linear infinite}` +
+    `.lg-pulse{animation:lgPulse ${C.total}s linear infinite}` +
+    `.lg-core-ok{animation:lgCoreOk ${C.total}s linear infinite}` +
+    `.lg-core-crack{animation:lgCoreCrack ${C.total}s linear infinite}` +
+    `.lg-win-core{animation:lgWinCore ${C.total}s linear infinite}` +
+    `@media (max-width:${LAB_GOAL_NARROW_MAX}px){` +
+    `.lab-goal .lg-foe{animation-name:lgFoeN}.lab-goal .lg-me{animation-name:lgMeN}` +
+    `.lab-goal.is-core .lg-foe{animation-name:lgCoreFoeN}.lab-goal.is-core .lg-me{animation-name:lgCoreMeN}}` +
+    `.lab-goal.is-frame1 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_FRAME_AT.frame1}s !important;}` +
+    `.lab-goal.is-frame2 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_FRAME_AT.frame2}s !important;}` +
+    `.lab-goal.is-frame3 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_FRAME_AT.frame3}s !important;}` +
+    `.lab-goal.is-core.is-frame1 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_CORE_FRAME_AT.frame1}s !important;}` +
+    `.lab-goal.is-core.is-frame2 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_CORE_FRAME_AT.frame2}s !important;}` +
+    `.lab-goal.is-core.is-frame3 svg *{animation-play-state:paused !important;animation-delay:-${GOAL_CORE_FRAME_AT.frame3}s !important;}` +
+    `@media (prefers-reduced-motion:reduce){` +
+    `.lab-goal svg *{animation-play-state:paused !important;animation-delay:-${GOAL_FRAME_AT.frame3}s !important;}` +
+    `.lab-goal.is-core svg *{animation-play-state:paused !important;animation-delay:-${GOAL_CORE_FRAME_AT.frame3}s !important;}}`
   );
-};
+}
 
 /**
- * The goal as a picture (build page, no text nodes): the same stretch of rail before / after —
- * your blue car pushes the orange one over the cliff into the pit; a `core` order shows the orange
- * car cracked on the rail instead, with a grey car + ✗ on the cliff saying pushing off does not
- * count. Both cars wear the same mini identity mark as the real cars. Variant `b` is the single
- * "about to tip" frame (retest comparison only); `none` draws nothing (retest baseline).
- * `aria-label` carries the goal for screen readers.
+ * The goal as an animated main visual (build page, no text nodes): the rival car sits still, our
+ * car drives in alone, a contact flash pops and the rival is bumped over the cliff into the abyss
+ * (dashed trajectory), then the wordless victory signal confirms this is the good ending. A `core`
+ * order plays two beats instead: the bumped car bounces back out of the pit (pushing off does not
+ * count — a red ✗ flashes at the pit mouth while it happens), then the pulsing core gets cracked.
+ * Frozen slices (`labgoal=frame*`) and reduced-motion sample each variant's own timeline. `none`
+ * draws nothing (retest baseline).
  */
-export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 'b' | 'none' = 'a'): string {
+export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 'frame1' | 'frame2' | 'frame3' | 'none' = 'a'): string {
   if (variant === 'none') return '';
   const L = MESSAGES[locale].lab;
   const core = level.win === 'core';
-  const carY = 28.5;
-  const speed = (x: number, y: number): string =>
-    `<path d="M${x} ${y}h12M${x - 5} ${y + 4}h14M${x} ${y + 8}h12" stroke="#ededeb" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>`;
-  const contact = (x: number, y: number): string =>
-    `<path d="M${x} ${y}v-5M${x - 4} ${y + 3}l-4 -4M${x + 4} ${y + 3}l4 -4" stroke="#ffd000" stroke-width="1.8" stroke-linecap="round"/>`;
-  const fallLines = (x: number, y: number): string =>
-    `<path d="M${x} ${y}v8M${x + 8} ${y - 3}v8" stroke="#ededeb" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/>`;
-  const separator =
-    `<path d="M220 8V64" stroke="#3a3d43" stroke-width="2"/><path d="M215 30l10 6l-10 6Z" fill="#55575c"/>`;
-  let body: string;
-  if (variant === 'b') {
-    // single "about to tip" frame: nose over the cliff edge, tipping down
-    body =
-      `<rect x="10" y="46" width="320" height="5" rx="1.5" fill="#77797e"/>` +
-      `<rect class="lab-goal__pit" x="330" y="51" width="100" height="21" fill="#000000" stroke="#6a6e76" stroke-width="2"/>` +
-      speed(214, carY + 5) + contact(300, carY + 9) +
-      goalCar(266, carY, '#2f6bff', '', 0) + playerIconAt(277, carY - 17) +
-      goalCar(300, carY, '#ff5a1f', core ? hexCore(17, 7, true) : '', -9) + rivalIconAt(310, carY - 17) +
-      (core ? fallenGreyCar(340, 50) : '');
-  } else {
-    const p1 =
-      goalFrame(0, false) +
-      speed(46, carY + 5) + contact(96, carY + 9) +
-      goalCar(62, carY, '#2f6bff') + playerIconAt(73, carY - 17) +
-      goalCar(96, carY, '#ff5a1f', core ? hexCore(17, 7, false) : '') + rivalIconAt(107, carY - 17);
-    const p2 =
-      goalFrame(230, core) +
-      (core
-        ? goalCar(240, carY, '#2f6bff') + playerIconAt(251, carY - 17) +
-          goalCar(300, carY, '#ff5a1f', hexCore(17, 7, true)) + rivalIconAt(311, carY - 17)
-        : // the blue car has travelled with the push: it stops just before the cliff, not back at the start
-          goalCar(296, carY, '#2f6bff') + playerIconAt(307, carY - 17) +
-          fallLines(382, 34) +
-          `<g class="lab-goal__fall" transform="translate(376,47) rotate(40) scale(0.82)">` +
-          `<rect x="0" y="0" width="34" height="14" rx="4" fill="#ff5a1f" stroke="#141416" stroke-width="2"/>` +
-          `<circle cx="8" cy="14" r="3.5" fill="#141416"/><circle cx="26" cy="14" r="3.5" fill="#141416"/></g>` +
-          rivalIconAt(388, 30));
-    body = p1 + separator + p2;
-  }
-  return `<svg viewBox="0 0 440 72" role="img" aria-label="${esc(L.goal[level.win])}">${body}</svg>`;
+  const scene = (g: GoalGeom, cls: string): string => {
+    const coreBits = core
+      ? { ok: hexCore.ok(g.carW / 2, g.carH / 2), crack: hexCore.crack(g.carW / 2, g.carH / 2), pulse: hexCore.pulse(g.carW / 2, g.carH / 2), nocount: `<g class="lg-nocount" transform="translate(${g.railX1 + 26},${g.railY - 10})"><path d="M-8 -8L8 8M8 -8L-8 8" stroke="#c0261b" stroke-width="4" stroke-linecap="round"/></g>` }
+      : { ok: '', crack: '', pulse: '', nocount: '' };
+    const flash = core ? '' : contactFlash(g.carW + 2, g.carH / 2);
+    const win = core
+      ? `<g transform="translate(${g.carW / 2},-30)"><g class="lg-win-core"><circle r="10" fill="#0a8f3c" stroke="#141416" stroke-width="2"/><path d="M-4.5 0.5L-1.5 3.5L5 -3" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></g>`
+      : victorySignal(g.carW / 2, -30);
+    const duck = `<g transform="translate(${g.carW - 6},-10)"><circle r="5.5" fill="#ffd000" stroke="#141416" stroke-width="1.5"/><path d="M4.5 -1.5l6 1.5l-6 1.5Z" fill="#ff9a2a" stroke="#141416" stroke-width="1"/><circle cx="1.6" cy="-1.8" r="1" fill="#141416"/></g>`;
+    return (
+      `<svg class="lg-svg ${cls}" viewBox="0 0 ${g.w} ${g.h}" role="img" aria-label="${esc(L.goal[level.win])}">` +
+      `<g transform="translate(10,10)"><path d="M0 0V14" stroke="#55575c" stroke-width="2"/><path d="M0 0h11l-3.5 4.5L11 9H0Z" fill="#55575c"/></g>` +
+      `<rect x="${g.railX0}" y="${g.railY}" width="${g.railX1 - g.railX0}" height="6" rx="2" fill="#77797e"/>` +
+      `<rect class="lab-goal__pit" x="${g.railX1}" y="${g.railY + 4}" width="${g.w - g.railX1 - 6}" height="${g.h - g.railY - 12}" fill="#050607" stroke="#6a6e76" stroke-width="2"/>` +
+      `<path class="lg-trace" d="M${g.railX1 + 4} ${g.railY - 2}Q${g.railX1 + 26} ${g.railY + 26} ${g.railX1 + 48} ${g.h - 14}" fill="none" stroke="#ff5a1f" stroke-width="2" stroke-dasharray="5 5"/>` +
+      `<g class="lg-animated lg-foe"><g transform="translate(${g.foeX},${g.foeY})">` +
+      goalCar(0, 0, g.carW, g.carH) +
+      rivalIconAt(g.carW / 2 - 12, -18, 2.35) +
+      duck +
+      coreBits.pulse + coreBits.ok + coreBits.crack +
+      `</g></g>` +
+      `<g class="lg-animated lg-me"><g transform="translate(${g.meX},${g.meY})">` +
+      goalCar(0, 0, g.carW, g.carH) +
+      playerIconAt(g.carW / 2 - 12, -32, 2.35) +
+      flash + win +
+      `</g></g>` +
+      (core ? `<g class="lg-nocount-holder">${coreBits.nocount}</g>` : '') +
+      `</svg>`
+    );
+  };
+  const cls = core ? 'is-core ' : '';
+  // bare svgs: the .lab-goal container already carries role/aria (a nested .lab-goal wrapper would
+  // eat the class's display:none default and hide the whole strip — that bug shipped once)
+  return scene(GOAL_GEO_WIDE, `${cls}lg-svg--wide`) + scene(GOAL_GEO_NARROW, `${cls}lg-svg--narrow`);
 }
 
 function zoneOf(locale: Locale, oc: number): { zone: 'blue' | 'yellow' | 'red'; text: string } {
@@ -462,9 +605,10 @@ export const LAB_CSS = `
 .lab-track__core { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lab-track__hp { flex: 1; height: 10px; background: #55575c; border-radius: 3px; overflow: hidden; }
 .lab-track__hp i { display: block; height: 100%; background: #ff5a1f; }
-.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: 440px; height: 72px; display: none; background: rgba(30, 31, 34, 0.97); border-radius: 10px; z-index: 13; pointer-events: none; }
-.lab-goal svg { display: block; width: 100%; height: 100%; }
-@media (max-width: 480px) { .lab-goal { width: min(358px, calc(100% - 24px)); height: 68px; } }
+.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: 640px; height: ${LAB_GOAL_H}px; display: none; background: #ededeb; border: 2.5px solid #141416; border-radius: 10px; box-shadow: 3px 3px 0 #141416; z-index: 13; pointer-events: none; }
+.lab-goal .lg-svg { display: block; width: 100%; height: 100%; }
+.lab-goal .lg-svg--narrow { display: none; }
+@media (max-width: ${LAB_GOAL_NARROW_MAX}px) { .lab-goal { width: min(420px, calc(100% - 24px)); height: ${LAB_GOAL_H_NARROW}px; } .lab-goal .lg-svg--wide { display: none; } .lab-goal .lg-svg--narrow { display: block; } }
 .lab-tag { position: fixed; display: none; transform: translate(-50%, -100%); padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 900; color: #fff; white-space: nowrap; z-index: 16; opacity: 0; transition: opacity 0.35s; }
 .lab-tag.is-on { opacity: 1; }
 .lab-tag.is-player { background: #2f6bff; }
@@ -472,6 +616,7 @@ export const LAB_CSS = `
 .lab-watch { position: fixed; display: none; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 4px 12px; border-radius: 8px; background: #1e1f22; color: #ffd000; font-size: 13px; font-weight: 800; white-space: nowrap; z-index: 17; opacity: 0; transition: opacity 0.35s; }
 .lab-watch.is-on { opacity: 1; }
 .lab-bubble { position: fixed; display: none; transform: translate(-50%, calc(-100% - 10px)); padding: 5px 10px; border-radius: 8px; background: #141416; color: #ededeb; font-size: 12px; font-weight: 800; white-space: nowrap; z-index: 130; }
+${goalAnimCss()}
 .lab--notext .lab-top__title, .lab--notext .lab-brief, .lab--notext .lab-tag, .lab--notext .lab-watch, .lab--notext .lab-key em,
 .lab--notext .lab-lock__head, .lab--notext .lab-track__text, .lab--notext .lab-track__core > span:first-child, .lab--notext .pb-oc__label,
 .lab--notext .pb-bar__go-word { visibility: hidden !important; }
@@ -517,8 +662,8 @@ export function createLabHud(
     noText?: boolean;
     /** Retest control (`?test=1&labswap=1`): rail colours swap — markers follow the cars, not the sides. */
     swap?: boolean;
-    /** Retest control (`?test=1&labgoal=b|none`): goal-picture variant, `a` is the shipping two-panel strip. */
-    goalVariant?: 'a' | 'b' | 'none';
+    /** Retest control (`?test=1&labgoal=frame1|frame2|frame3|none`): freeze a timeline slice or hide the strip. */
+    goalVariant?: 'a' | 'frame1' | 'frame2' | 'frame3' | 'none';
   } = {},
 ): LabHud {
   ensureStyles(parent);
@@ -642,6 +787,8 @@ export function createLabHud(
 
     const build = s?.view === 'build' ? s : null;
     root.className = `${rootClass}${build ? ' pb-hud--prep' : ''}`;
+    // the goal panel's frame class rides on the container (frozen timeline slices / reduced-motion)
+    goal.className = `lab-goal${options.goalVariant && options.goalVariant.startsWith('frame') ? ` is-${options.goalVariant}` : ''}`;
     put(upright, `<span class="pb-upright__icon" aria-hidden="true"></span><span>${esc(MESSAGES[locale].info.holdUpright)}</span>`);
     show(brief, !!build);
     show(goal, !!build);

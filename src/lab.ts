@@ -7,7 +7,7 @@ import type { ClashSnapshot, Clash, PartId, SlotId } from '@core/clashTypes';
 import type { BuildView, ClashSceneHandle, ConveyorOfferView, ScreenPoint, SlotDropKind } from '@core/contracts';
 import { createClash } from '@core/clash';
 import { MESSAGES, formatMessage } from '@core/i18n';
-import { TOPBAR_PX } from '@core/layout';
+import { LAB_GOAL_H, LAB_GOAL_H_NARROW, LAB_GOAL_NARROW_MAX, TOPBAR_PX } from '@core/layout';
 import {
   labBuild,
   labCapacity,
@@ -95,8 +95,8 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
   const swapMode = opts.testMode && retestParams.get('labswap') === '1';
   const notextMode = opts.testMode && retestParams.get('labnotext') === '1';
   const goalParam = opts.testMode ? retestParams.get('labgoal') : null;
-  const goalVariant: 'a' | 'b' | 'none' | undefined =
-    goalParam === 'b' ? 'b' : goalParam === 'none' ? 'none' : undefined;
+  const goalVariant: 'a' | 'frame1' | 'frame2' | 'frame3' | 'none' | undefined =
+    goalParam === 'frame1' || goalParam === 'frame2' || goalParam === 'frame3' || goalParam === 'none' ? goalParam : undefined;
 
   const M = () => MESSAGES[localeStore.get()];
   const carName = (l: LabLevel): string => M().lab.clients[l.client].car;
@@ -122,11 +122,14 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
 
   // ---- the build the stage draws ----------------------------------------------------------------
   /**
-   * Canvas-px ceiling for the build-page player marker: the goal strip's bottom + 12. Derived from
-   * layout constants (top bar + 8 gap + the 72 px strip) instead of the live DOM rect, so the value
-   * never depends on whether the HUD happened to paint before the scene's last snapshot.
+   * Canvas-px ceiling for the build-page player marker: the goal panel's bottom + 12. Derived from
+   * layout constants (top bar + 8 gap + the panel height at the current breakpoint) instead of the
+   * live DOM rect, so the value never depends on whether the HUD happened to paint first.
    */
-  const goalMarkerLimit = (): number => TOPBAR_PX + 8 + 72 + 12 - canvas.getBoundingClientRect().top;
+  const goalMarkerLimit = (): number => {
+    const goalH = canvas.clientWidth <= LAB_GOAL_NARROW_MAX ? LAB_GOAL_H_NARROW : LAB_GOAL_H;
+    return TOPBAR_PX + 8 + goalH + 12 - canvas.getBoundingClientRect().top;
+  };
   const buildView = (): BuildView => {
     const lo = loadout();
     const conveyor: ConveyorOfferView[] =

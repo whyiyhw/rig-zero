@@ -46,6 +46,12 @@ export function clampMarkerTipPx(tipPx: number, markerH: number, limitPx: number
   return Math.max(tipPx, limitPx + markerH);
 }
 
+/** Goal-panel heights (lab goal area v2, animated): CSS and markerTopPx derive from these. */
+export const LAB_GOAL_H = 160;
+export const LAB_GOAL_H_NARROW = 132;
+/** Narrow breakpoint shared by the goal-panel CSS and the marker size. */
+export const LAB_GOAL_NARROW_MAX = 480;
+
 export const KNOB_ROUND = 2;
 export const CHIPS_ROUND = 3;
 
