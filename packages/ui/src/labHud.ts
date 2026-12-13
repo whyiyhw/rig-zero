@@ -356,10 +356,12 @@ export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 
       goalCar(96, carY, '#ff5a1f', core ? hexCore(17, 7, false) : '') + rivalIconAt(107, carY - 17);
     const p2 =
       goalFrame(230, core) +
-      goalCar(240, carY, '#2f6bff') + playerIconAt(251, carY - 17) +
       (core
-        ? goalCar(300, carY, '#ff5a1f', hexCore(17, 7, true)) + rivalIconAt(311, carY - 17)
-        : fallLines(382, 34) +
+        ? goalCar(240, carY, '#2f6bff') + playerIconAt(251, carY - 17) +
+          goalCar(300, carY, '#ff5a1f', hexCore(17, 7, true)) + rivalIconAt(311, carY - 17)
+        : // the blue car has travelled with the push: it stops just before the cliff, not back at the start
+          goalCar(296, carY, '#2f6bff') + playerIconAt(307, carY - 17) +
+          fallLines(382, 34) +
           `<g class="lab-goal__fall" transform="translate(376,47) rotate(40) scale(0.82)">` +
           `<rect x="0" y="0" width="34" height="14" rx="4" fill="#ff5a1f" stroke="#141416" stroke-width="2"/>` +
           `<circle cx="8" cy="14" r="3.5" fill="#141416"/><circle cx="26" cy="14" r="3.5" fill="#141416"/></g>` +
@@ -460,7 +462,7 @@ export const LAB_CSS = `
 .lab-track__core { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lab-track__hp { flex: 1; height: 10px; background: #55575c; border-radius: 3px; overflow: hidden; }
 .lab-track__hp i { display: block; height: 100%; background: #ff5a1f; }
-.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: 440px; height: 72px; display: none; background: rgba(30, 31, 34, 0.9); border-radius: 10px; z-index: 13; pointer-events: none; }
+.lab-goal { position: fixed; top: ${TOPBAR_PX + 8}px; left: 50%; transform: translateX(-50%); width: 440px; height: 72px; display: none; background: rgba(30, 31, 34, 0.97); border-radius: 10px; z-index: 13; pointer-events: none; }
 .lab-goal svg { display: block; width: 100%; height: 100%; }
 @media (max-width: 480px) { .lab-goal { width: min(358px, calc(100% - 24px)); height: 68px; } }
 .lab-tag { position: fixed; display: none; transform: translate(-50%, -100%); padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 900; color: #fff; white-space: nowrap; z-index: 16; opacity: 0; transition: opacity 0.35s; }
