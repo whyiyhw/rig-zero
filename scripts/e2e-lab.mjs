@@ -191,15 +191,24 @@ async function run(label, viewport, touch) {
       text: el.textContent ?? '',
       inner: el.innerText ?? '',
       shown: getComputedStyle(el).display !== 'none' && r.height > 0,
-      fall: !!el.querySelector('.lab-goal__fall'),
+      trace: !!el.querySelector('.lg-trace'),
+      flash: !!el.querySelector('.lg-flash'),
+      win: !!el.querySelector('.lg-win'),
       marks: el.querySelectorAll('.lab-goal__you,.lab-goal__rival').length,
+      rect: { l: r.left, t: r.top, w: r.width, h: r.height },
     };
   });
   check(
-    `${label}: build page shows the wordless two-panel goal picture`,
-    !!goalStrip && goalStrip.shown && goalStrip.text.trim() === '' && goalStrip.inner.trim() === '' && goalStrip.fall && goalStrip.marks >= 4,
+    `${label}: build page shows the wordless animated goal picture`,
+    !!goalStrip && goalStrip.shown && goalStrip.text.trim() === '' && goalStrip.inner.trim() === '' && goalStrip.trace && goalStrip.flash && goalStrip.win && goalStrip.marks >= 4,
     JSON.stringify(goalStrip),
   );
+  // the animation must actually be running (a broken timeline would render a static panel)
+  const anim = await page.evaluate(() => ({
+    all: document.getAnimations().length,
+    panel: [...document.querySelectorAll('.lab-goal .lg-animated')].filter((el) => el.getAnimations().length > 0).length,
+  }));
+  check(`${label}: the goal animation is live on both cars`, anim.all > 0 && anim.panel >= 2, JSON.stringify(anim));
   check(`${label}: brief lists one row per star (main goal + 1 bonus)`, (await page.locator('.lab-brief .lab-star').count()) === 2);
 
   // ---- build-page layout + quiet sockets: pale rings, marker headroom, pips ----------------------
@@ -258,6 +267,37 @@ async function run(label, viewport, touch) {
   const crossProbe = pagePt(p0.slots.ext_front);
   const cross = await sample([{ name: 'ext_front', x: crossProbe.x, y: crossProbe.y }]);
   check(`${label}: the chassis-less slot shows no grey cross`, dist2(cross[0].rgb, CROSS) > 40 * 40, JSON.stringify(cross[0]));
+  // the abyss must read as a hole: brightness delta between pit and adjacent ground ≥60/255
+  const goalH = rects.goal.b - rects.goal.t;
+  const vp = (vx, vy, name) => ({ name, x: rects.goal.l + (vx / 640) * rects.goal.w, y: rects.goal.t + (vy / 160) * goalH });
+  const pitProbes = await sample([vp(552, 130, 'pit'), vp(452, 107, 'ground')]);
+  const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  const pitDelta = Math.abs(lum(pitProbes[0].rgb) - lum(pitProbes[1].rgb));
+  check(`${label}: the abyss pit reads as a hole (brightness delta vs ground ≥60)`, pitDelta >= 60, JSON.stringify({ pitDelta, pitProbes }));
+  // frozen slices must differ deterministically: frame1 shows the contact flash, frame3 the victory
+  const sliceSample = async (variant) => {
+    await page.goto(`${BASE}/?lab=1&test=1&seed=7&lang=zh&test=1&labgoal=${variant}`);
+    await waitFor(async () => (await page.evaluate(() => window.__RIG0_TEST__?.getView?.())) === 'orders');
+    await tapDom('[data-act="open"][data-arg="lab-01"]');
+    await sleep(600);
+    const g = await page.evaluate(() => {
+      const r = document.querySelector('.lab-goal').getBoundingClientRect();
+      return { l: r.left, t: r.top, w: r.width, h: r.height };
+    });
+    const vp2 = (vx, vy, name) => ({ name, x: g.l + (vx / 640) * g.w, y: g.t + (vy / 160) * g.h });
+    return sample([vp2(328, 92, 'flash'), vp2(436, 59, 'win')]);
+  };
+  const f1 = await sliceSample('frame1');
+  const f3 = await sliceSample('frame3');
+  check(
+    `${label}: frozen slices differ (frame1 contact flash vs frame3 victory signal)`,
+    dist2(f1[0].rgb, f3[0].rgb) > 8 || dist2(f1[1].rgb, f3[1].rgb) > 8,
+    JSON.stringify([f1, f3]),
+  );
+  await page.goto(`${BASE}/?lab=1&test=1&seed=7&lang=zh`);
+  await waitFor(async () => (await page.evaluate(() => window.__RIG0_TEST__?.getView?.())) === 'orders');
+  await sleep(600);
+  await openOrder('lab-01'); // back to the build view: the installs below need the crate and slots
 
   await install('rocket', 'back');
   let s = await st();
@@ -388,7 +428,7 @@ async function run(label, viewport, touch) {
   await tapDom('[data-act="export"]');
   const exported = JSON.parse(await page.evaluate(() => window.__RIG0_TEST__.getExport()));
   const rec = exported.shots?.[0] ?? {};
-  const [, s2, s3] = exported.shots ?? [];
+  const [, shotB, shotC] = exported.shots ?? [];
   check(
     `${label}: export has one record per shot with every field and exportedAt`,
     exported.shots?.length === 3 && typeof exported.exportedAt === 'number' && ['levelId', 'parts', 'overclock', 'stars', 'cleared', 'tick', 'at', 'session'].every((k) => k in rec),
@@ -396,8 +436,8 @@ async function run(label, viewport, touch) {
   );
   check(
     `${label}: the knob-only shot keeps the parts and changes the overclock`,
-    !!s2 && !!s3 && s2.parts.join() === s3.parts.join() && s2.overclock !== s3.overclock,
-    JSON.stringify([s2?.overclock, s3?.overclock]),
+    !!shotB && !!shotC && shotB.parts.join() === shotC.parts.join() && shotB.overclock !== shotC.overclock,
+    JSON.stringify([shotB?.overclock, shotC?.overclock]),
   );
   check(`${label}: the export text is on screen to copy`, (await page.locator('.lab-export__text').count()) === 1);
   await shot('08-export');
