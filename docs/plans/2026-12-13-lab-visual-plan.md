@@ -12,7 +12,7 @@
 | 1 定档 | 本文件：只动实验室；共享场景新增的行为都挂在默认关闭的开关下，主模式不变 |
 | 2 方案 | 本文件 |
 | 3 方案评审 | 2026-12-13 triage-review 第 1 轮：设计工程师（高 4 / 中 8 / 低 8）+ 红队（高 6 / 中 7 / 低 5），已合入（见文末）；修复验证员已核（网页版 Gemini Neon 独立核查）：评审表全部落地、无未处理高危，9 处口径修补已合入（见文末验证记录） |
-| 4 实施 | 2026-12-13 开工（批准后） |
+| 4 实施 | 2026-12-13 进行中：步骤 1–3 代码完成（typecheck / test 过；e2e 三视口见验收 3）。实施中五处偏离方案字面（均记录在案）：① `BuildView` 新增 `capacity?` 字段——方案漏了「装满变灰」需要容量数据这个载体，实验室传 `labCapacity`；② 夹紧纯函数定名 `clampMarkerTipPx`（返回夹紧后的尖端 y）；③ `stageLayout.computeFraming` 未加参数——pair 框上沿在调用侧（clashScene）用上一帧 ppu 抬升，只在 `sideMarkers` 开关下生效；④ `renderGoalStrip` 返回裸 `<svg>`（内层 div 复用 `.lab-goal` 类会吃掉容器的 `display:none` 默认值，第一版因此整幅不渲染）；⑤ `goalMarkerLimit` 用布局常量（TOPBAR+8+72+12−画布上沿）而非 DOM rect——实测 DOM 方案在「场景快照先于 HUD 绘制」时拿到 undefined，而在 render() 里补 refreshBuild 又会打断拖拽 |
 | 5 代码评审+简化 | — |
 | 6 本机真实路径 | — |
 | 7 测试环境 | 本次不部署（实验室尚未上线） |
@@ -115,7 +115,7 @@
   - `BuildView` 新增可选字段 `markerTopPx`，表示标的屏幕上沿不得高于这个画布 px。
   - 实验室传入「目标图下沿 + 12 − 画布上偏移」。
   - 场景在必要时把标往下压，**只动 Y、不做横向避让**；最低可以压到与车身顶部齐平。
-  - 夹紧写成 `layout.ts` 纯函数 `clampMarkerTopPx(topPx, markerH, limitPx) → topPx`，带单测（只测 Y）。
+  - 夹紧写成 `layout.ts` 纯函数 `clampMarkerTipPx(tipPx, markerH, limitPx) → tipPx`（返回夹紧后的尖端 y），带单测（只测 Y）。
 - **图例**：对撞顶栏图例的色块换成同款 16px 小图标（DOM 内联 SVG），文字照旧。
 - 开场文字标签「你的车 / 对手车」照旧在 1.5 秒后淡出，标记本身常驻。`TAG_LIFT_PX` 改为调用 `sideMarkerSize` 推算。
 
@@ -342,6 +342,6 @@
 4. 验收 2 漏 `.lab-result__stars` 失败形态断言 → 补；
 5. 竖屏「只留图标」会退回红队警告的图标误读 → 390px 保文字，≤ 340px 才只留图标，验收 3 同步断言；
 6. 验收 5 答卷账目对不上 32 份 → 补各组「图数 × 评审数」（12+2+2+8+7+1=32）；
-7. `markerTopPx` 夹紧口径模糊 → 明确只动 Y、纯函数签名 `clampMarkerTopPx(topPx, markerH, limitPx)`；
+7. `markerTopPx` 夹紧口径模糊 → 明确只动 Y、纯函数签名 `clampMarkerTipPx(tipPx, markerH, limitPx)`；
 8. 落选目标图变体的清理只写了选 b → 改为无论选谁，落选变体与 `labgoal` 开关都删；
 9. `TAG_LIFT_PX` 改函数未定名、§8 标题过期 → 定名 `tagLiftPx()`，§8 改「已拍板」。

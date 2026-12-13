@@ -7,6 +7,7 @@ import type { ClashSnapshot, Clash, PartId, SlotId } from '@core/clashTypes';
 import type { BuildView, ClashSceneHandle, ConveyorOfferView, ScreenPoint, SlotDropKind } from '@core/contracts';
 import { createClash } from '@core/clash';
 import { MESSAGES, formatMessage } from '@core/i18n';
+import { TOPBAR_PX } from '@core/layout';
 import {
   labBuild,
   labCapacity,
@@ -87,6 +88,14 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
   let frameCount = 0;
   let clashStartedAt = -Infinity;
   let lastBubble = -Infinity;
+  // Retest controls (?test=1 only): `labswap` puts the rival's car on the left and the player's on
+  // the right for the mirrored identity shots (no pixels flip — LED text stays readable);
+  // `labgoal` picks the goal-picture variant (a = shipping two-panel, b = about-to-tip, none = baseline).
+  const retestParams = new URLSearchParams(window.location.search);
+  const swapMode = opts.testMode && retestParams.get('labswap') === '1';
+  const goalParam = opts.testMode ? retestParams.get('labgoal') : null;
+  const goalVariant: 'a' | 'b' | 'none' | undefined =
+    goalParam === 'b' ? 'b' : goalParam === 'none' ? 'none' : undefined;
 
   const M = () => MESSAGES[localeStore.get()];
   const carName = (l: LabLevel): string => M().lab.clients[l.client].car;
@@ -111,6 +120,12 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
   };
 
   // ---- the build the stage draws ----------------------------------------------------------------
+  /**
+   * Canvas-px ceiling for the build-page player marker: the goal strip's bottom + 12. Derived from
+   * layout constants (top bar + 8 gap + the 72 px strip) instead of the live DOM rect, so the value
+   * never depends on whether the HUD happened to paint before the scene's last snapshot.
+   */
+  const goalMarkerLimit = (): number => TOPBAR_PX + 8 + 72 + 12 - canvas.getBoundingClientRect().top;
   const buildView = (): BuildView => {
     const lo = loadout();
     const conveyor: ConveyorOfferView[] =
@@ -147,6 +162,12 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
       undoSlots: labUndoSlots(level, lo),
       plate: `${L.clients[level.client].name} | ${carName(level)}`,
       sideMarkers: true,
+      quietSockets: true,
+      capacity: labCapacity(level),
+      // The build-page marker must stay clear of the goal strip (its bottom + 12, in canvas px);
+      // with the baseline variant the strip is gone, so no ceiling.
+      ...(goalVariant === 'none' ? {} : { markerTopPx: goalMarkerLimit() }),
+      markerSwap: swapMode,
     };
   };
 
@@ -157,7 +178,10 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
     if (!m) return { you: null, rival: null };
     const box = canvas.getBoundingClientRect();
     const at = (b: { l: number; r: number; t: number }): LabPoint => ({ x: box.left + (b.l + b.r) / 2, y: box.top + b.t });
-    return { you: at(m.player), rival: m.target ? at(m.target) : null };
+    // labswap: the player's car stands on the target side, so the "you" tag follows it there.
+    return swapMode
+      ? { you: m.target ? at(m.target) : null, rival: at(m.player) }
+      : { you: at(m.player), rival: m.target ? at(m.target) : null };
   };
 
   // ---- HUD state ----------------------------------------------------------------------------------
@@ -241,19 +265,19 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
     if (view !== 'build' || !level.bin.includes(part) || selection.includes(part)) return;
     const L = M().lab;
     if (slot && level.locked?.[slot]) {
-      scene.flashSlots();
+      hud.flashPips();
       notice(L.lockedPart);
       return;
     }
     if (selection.length >= labCapacity(level)) {
-      scene.flashSlots();
+      hud.flashPips();
       notice(formatMessage(L.capReached, { n: labCapacity(level) }));
       return;
     }
     const next = labSelection(level, [...selection, part]);
     const lo = labLayout(level, next);
     if (!lo) {
-      scene.flashSlots();
+      hud.flashPips();
       return;
     }
     selection = next;
@@ -279,7 +303,7 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
   const launch = (): void => {
     if (view !== 'build') return;
     if (selection.length === 0) {
-      scene.flashSlots();
+      hud.flashPips();
       notice(M().lab.emptyLaunch);
       return;
     }
@@ -310,7 +334,16 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
     frame = { playerX: 0, enemyX: null, coreHp: null };
     clashStartedAt = performance.now();
     // The clash on screen is the judged run: same build, same target, the order's fixed seed.
-    const clash: Clash = createClash({ player: build, target: labTarget(level, carName(level)), seed: level.seed });
+    // labswap (retest only) displays the mirrored pairing — rival's construction on the player
+    // side, the player's car as the ghost target — while the judgement above stays the normal run.
+    const rivalTarget = labTarget(level, carName(level));
+    const clash: Clash = swapMode
+      ? createClash({
+          player: rivalTarget.kind === 'ghost' ? rivalTarget.build : build,
+          target: { kind: 'ghost', name: carName(level), build },
+          seed: level.seed,
+        })
+      : createClash({ player: build, target: rivalTarget, seed: level.seed });
     render();
     scene.playClash(clash);
   };
@@ -344,7 +377,7 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
       onMovePart(_from, to) {
         if (view !== 'build') return;
         if (level.locked?.[to]) {
-          scene.flashSlots();
+          hud.flashPips();
           notice(M().lab.lockedPart);
         }
         scene.refreshBuild();
@@ -393,8 +426,10 @@ export function bootLab(canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: {
   const hud = createLabHud(hudRoot, {
     locale: localeStore.get(),
     persistLocale: (l) => localeStore.set(l),
-    // Retest control only: never honoured outside ?test=1.
-    noText: opts.testMode && new URLSearchParams(window.location.search).get('labnotext') === '1',
+    // Retest controls only: never honoured outside ?test=1.
+    noText: opts.testMode && retestParams.get('labnotext') === '1',
+    swap: swapMode,
+    goalVariant,
     actions: {
       onOpen: openLevel,
       onOrders: toOrders,

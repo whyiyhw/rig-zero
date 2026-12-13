@@ -2,14 +2,20 @@
  * Crash lab e2e (`?lab=1&test=1&seed=7`) with REAL pointer gestures: desktop mouse and phone touch.
  * Only reads `window.__RIG0_TEST__` (getStatus / getScreenPoints / getExport); never calls core.
  *   - order 1: drag rocket + anvil onto the machine, tap the DOM launch button, the order clears (★1);
- *     the build page has the wordless goal picture and one row per star; the clash opens with
- *     "your car / rival" tags over the right cars and a watching banner (faded by ~2.3 s), a tap on
- *     the stage pops the "no controls" bubble, none of them overlap; the result lights its star rows
+ *     the build page has the wordless two-panel goal picture (cliff + pit + falling car, both cars
+ *     wearing their identity marks) and one row per star; quiet socket rings are pale yellow while
+ *     the order still takes parts and grey once it is full; the launch row carries the slot pips
+ *     (fill with mounts, flash on a cap refusal); the identity marker stays under the goal strip;
+ *     the clash opens with "your car / rival" tags over the right cars and a watching banner
+ *     (faded by ~2.3 s, the watch-only eye stays by the legend), a tap on the stage pops the
+ *     "no controls" bubble, none of them overlap; the result lights its star rows
  *   - order 4: the part crate pages (8 parts, 3 per page)
  *   - order 2: a training order refuses a third part (cap 2); a part dragged off the machine comes off
  *   - order 8: dragging the pre-fitted part off is refused with a notice
  *   - export: the playtest log has one record per shot and `exportedAt`
+ *   - a lost run (order 1, cast-iron anvil only) shows the locked bonus box; a clear run does not
  *   - `?lang=en`: no Chinese left on the lab pages
+ * Viewports: desktop 1280x800, desktop-wide 1366x768 (goal strip vs marker headroom) and phone 390x844.
  * Usage: node scripts/e2e-lab.mjs [outDir]    (starts its own vite dev server)
  * Exit code: 0 only when every check passed.
  */
@@ -112,6 +118,55 @@ async function run(label, viewport, touch) {
     const topY = Math.min(...Object.values(p.slots).map((q) => q.y));
     await drag(from, { x: from.x, y: Math.max(70, topY - 3 * R - 30) });
   }
+  /** Hold a crate card mid-drag (button stays down) so the drag-branch rings light, then let go. */
+  async function holdDrag(part, release, probes = []) {
+    const p = await pts();
+    const from = p.parts[part];
+    if (!from) return [];
+    const mid = { x: from.x + 30, y: from.y - 30 };
+    if (!touch) {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 4; i++) await page.mouse.move(from.x + ((mid.x - from.x) * i) / 4, from.y + ((mid.y - from.y) * i) / 4);
+    } else {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
+      for (let i = 1; i <= 4; i++)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + ((mid.x - from.x) * i) / 4, y: from.y + ((mid.y - from.y) * i) / 4 }] });
+    }
+    await sleep(260);
+    const sampled = await sample(probes);
+    if (!touch) await page.mouse.up();
+    else await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    if (release) await drag(mid, release);
+    await sleep(200);
+    return sampled;
+  }
+  const dist2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  /**
+   * Decode the fresh screenshot inside the page and sample 1 px at each probe (page CSS px).
+   * Read-only on the test bridge; the screenshot is the only thing that crosses the boundary.
+   */
+  async function sample(probes = []) {
+    const b64 = (await page.screenshot()).toString('base64');
+    const dpr = touch ? 2 : 1;
+    return page.evaluate(
+      async ({ b64, dpr, probes }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const cv = document.createElement('canvas');
+        cv.width = img.width;
+        cv.height = img.height;
+        const c = cv.getContext('2d');
+        c.drawImage(img, 0, 0);
+        return probes.map((p) => {
+          const d = c.getImageData(Math.round(p.x * dpr), Math.round(p.y * dpr), 1, 1).data;
+          return { name: p.name, rgb: [d[0], d[1], d[2]] };
+        });
+      },
+      { b64, dpr, probes },
+    );
+  }
   const openOrder = async (id) => {
     if ((await st()).view !== 'orders') await tapDom('.lab-top [data-act="orders"]');
     await tapDom(`[data-act="open"][data-arg="${id}"]`);
@@ -132,14 +187,88 @@ async function run(label, viewport, touch) {
     const el = document.querySelector('.lab-goal');
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { text: el.textContent ?? '', inner: el.innerText ?? '', shown: getComputedStyle(el).display !== 'none' && r.height > 0, drop: !!el.querySelector('.lab-goal__drop') };
+    return {
+      text: el.textContent ?? '',
+      inner: el.innerText ?? '',
+      shown: getComputedStyle(el).display !== 'none' && r.height > 0,
+      fall: !!el.querySelector('.lab-goal__fall'),
+      marks: el.querySelectorAll('.lab-goal__you,.lab-goal__rival').length,
+    };
   });
-  check(`${label}: build page shows the wordless goal picture`, !!goalStrip && goalStrip.shown && goalStrip.text.trim() === '' && goalStrip.inner.trim() === '' && goalStrip.drop, JSON.stringify(goalStrip));
+  check(
+    `${label}: build page shows the wordless two-panel goal picture`,
+    !!goalStrip && goalStrip.shown && goalStrip.text.trim() === '' && goalStrip.inner.trim() === '' && goalStrip.fall && goalStrip.marks >= 4,
+    JSON.stringify(goalStrip),
+  );
   check(`${label}: brief lists one row per star (main goal + 1 bonus)`, (await page.locator('.lab-brief .lab-star').count()) === 2);
+
+  // ---- build-page layout + quiet sockets: pale rings, marker headroom, pips ----------------------
+  const PALE = [214, 189, 88];
+  const BRIGHT = [255, 208, 0];
+  const GREY = [125, 135, 148];
+  const GREEN = [47, 210, 122];
+  const CROSS = [85, 90, 99];
+  const MARKER_BLUE = [47, 107, 255];
+  const p0 = await pts();
+  const rects = await page.evaluate(() => {
+    const box = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width };
+    };
+    return { canvas: box('canvas'), goal: box('.lab-goal'), oc: box('.lab-oc'), brief: box('.lab-brief'), pips: box('.lab-pips') };
+  });
+  const cR = rects.canvas;
+  const pagePt = (q) => ({ x: cR.l + q.x, y: cR.t + q.y });
+  const overlaps = (a, b) => a && b && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+  const R0 = p0.slotRadius ?? 30;
+  const framePts = Object.values(p0.slots).map(pagePt);
+  const frame = { l: Math.min(...framePts.map((q) => q.x)) - R0, t: Math.min(...framePts.map((q) => q.y)) - R0, r: Math.max(...framePts.map((q) => q.x)) + R0, b: Math.max(...framePts.map((q) => q.y)) + R0 };
+  const cardRects = Object.values(p0.parts).map((q) => {
+    const c = pagePt(q);
+    return { l: c.x - 5, t: c.y - 5, r: c.x + 5, b: c.y + 5 };
+  });
+  const goalHits = [frame, rects.oc, rects.brief, ...cardRects].filter((b) => overlaps(rects.goal, b));
+  check(`${label}: the goal picture never meets the car, the overclock row, the brief or a crate card`, goalHits.length === 0, JSON.stringify(goalHits));
+  const pipHits = [rects.brief, rects.oc, ...cardRects].filter((b) => overlaps(rects.pips, b));
+  check(`${label}: the slot pips sit on the launch row clear of brief, overclock row and crate cards`, !!rects.pips && rects.pips.w > 0 && pipHits.length === 0, JSON.stringify(pipHits));
+  const bandProbes = [];
+  for (let x = rects.goal.l + 12; x < rects.goal.r - 12; x += 10) bandProbes.push({ name: 'band', x, y: rects.goal.b + 6 });
+  const band = await sample(bandProbes);
+  const bandHits = band.filter((q) => dist2(q.rgb, MARKER_BLUE) <= 50 * 50);
+  check(`${label}: no marker blue in the band under the goal picture`, bandHits.length === 0, JSON.stringify(bandHits));
+  const ringProbes = async (slot) => {
+    // the drawn ring is smaller than the hit radius (RING_REST * 0.72 in quiet mode), and the
+    // on-screen size tracks the viewport: scan a disc of radii, keep the closest pixel
+    const p = await pts();
+    const c = pagePt(p.slots[slot]);
+    const R = p.slotRadius ?? 30;
+    const out = [];
+    for (let rr = 4; rr <= R * 0.95; rr += 2.5) {
+      for (let a = 0; a < 12; a++) {
+        const ang = (a / 12) * Math.PI * 2;
+        out.push({ name: `${slot}@${rr.toFixed(0)}`, x: c.x + rr * Math.cos(ang), y: c.y + rr * Math.sin(ang) });
+      }
+    }
+    return out;
+  };
+  const ringIs = async (slot, rgb) => Math.min(...(await sample(await ringProbes(slot))).map((q) => dist2(q.rgb, rgb))) < 45 * 45;
+  check(`${label}: quiet rings are pale yellow while the order still takes parts`, (await ringIs('top', PALE)) && (await ringIs('core', PALE)));
+  const crossProbe = pagePt(p0.slots.ext_front);
+  const cross = await sample([{ name: 'ext_front', x: crossProbe.x, y: crossProbe.y }]);
+  check(`${label}: the chassis-less slot shows no grey cross`, dist2(cross[0].rgb, CROSS) > 40 * 40, JSON.stringify(cross[0]));
+
   await install('rocket', 'back');
-  await install('anvil', 'front');
   let s = await st();
+  check(`${label}: slot pips fill as parts go on`, (await page.locator('.lab-pip.is-full').count()) === 1 && (await page.locator('.lab-pip').count()) === s.capacity, JSON.stringify({ cap: s.capacity }));
+  await install('anvil', 'front');
+  s = await st();
   check(`${label}: two parts installed by real drags`, s.selection.length === 2 && s.loadout.back === 'rocket' && s.loadout.front === 'anvil', JSON.stringify(s.loadout));
+  check(`${label}: pips show the full order`, (await page.locator('.lab-pip.is-full').count()) === 2);
+  check(`${label}: open rings turn grey once the order is full`, (await ringIs('top', GREY)) && (await ringIs('core', GREY)));
+  const held = await holdDrag('mini_welder', null, await ringProbes('top'));
+  check(`${label}: holding a crate card lights the rings green`, held.some((q) => dist2(q.rgb, GREEN) < 45 * 45), JSON.stringify(held));
   await tapDom('.lab-bar [data-act="launch"]');
   const launchedAt = Date.now();
   check(`${label}: launch goes to the clash`, await waitFor(async () => ['clash', 'result'].includes((await st()).view), 5000));
@@ -181,6 +310,13 @@ async function run(label, viewport, touch) {
   await sleep(Math.max(0, 2300 - (Date.now() - launchedAt)));
   const later = await overlay();
   check(`${label}: tags and banner fade after the opening`, !later.you?.on && !later.rival?.on && !later.watch?.on, JSON.stringify({ you: later.you?.on, rival: later.rival?.on, watch: later.watch?.on }));
+  const watchKey = await page.evaluate(() => {
+    const el = document.querySelector('.lab-key.is-watch');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { on: r.width > 0 && getComputedStyle(el).visibility !== 'hidden', text: el.textContent };
+  });
+  check(`${label}: the watch-only eye stays by the legend after the banner fades`, !!watchKey?.on && /观看中/.test(watchKey.text ?? ''), JSON.stringify(watchKey));
   check(`${label}: result panel after the clash`, await waitFor(async () => (await st()).view === 'result', 30000));
   s = await st();
   check(`${label}: order 1 cleared, ★1 earned`, s.lab.stars[0] === true && s.lab.lastResult?.cleared === true, JSON.stringify(s.lab));
@@ -192,6 +328,7 @@ async function run(label, viewport, touch) {
     (await page.locator('.lab-result .lab-star').count()) === 2 && (await page.locator('.lab-result .lab-star.is-got').count()) === lit,
     JSON.stringify(s.lab.lastResult.stars),
   );
+  check(`${label}: a clear run shows no lock box`, (await page.locator('.lab-result .lab-lock').count()) === 0);
   await shot('04-order1-result');
   // change a part and go again keeps the car
   await tapDom('.lab-result [data-act="again"]');
@@ -231,6 +368,7 @@ async function run(label, viewport, touch) {
   await install('spring', 'top');
   s = await st();
   check(`${label}: a third part is refused (cap 2) with a notice`, s.selection.length === 2 && /车位满了（最多 2 件）/.test(s.notice ?? ''), JSON.stringify({ sel: s.selection, notice: s.notice }));
+  check(`${label}: refusing a third part flashes the slot pips`, (await page.locator('.lab-pips--flash').count()) === 1);
   await shot('06-order2-cap');
   await dragOff('back');
   s = await st();
@@ -267,6 +405,25 @@ async function run(label, viewport, touch) {
   await page.reload();
   await waitFor(async () => (await page.evaluate(() => window.__RIG0_TEST__?.getView?.())) === 'orders');
   check(`${label}: ?test=1 keeps the save in memory (empty after a reload)`, JSON.parse(await page.evaluate(() => window.__RIG0_TEST__.getExport())).shots.length === 0);
+
+  // ---- a lost run: the locked bonus box -----------------------------------------------------------
+  await openOrder('lab-01');
+  await install('anvil', 'back'); // cast-iron anvil only — the retest confirmed this run loses
+  s = await st();
+  check(`${label}: the losing run carries exactly one part`, s.selection.length === 1 && (await page.locator('.lab-pip.is-full').count()) === 1, JSON.stringify(s.selection));
+  await tapDom('.lab-bar [data-act="launch"]');
+  check(`${label}: the losing run reaches the result`, await waitFor(async () => (await st()).view === 'result', 30000));
+  const lock = await page.evaluate(() => {
+    const el = document.querySelector('.lab-lock');
+    if (!el) return null;
+    return {
+      head: el.querySelector('.lab-lock__head')?.textContent ?? '',
+      stars: /[☆★]/.test(el.textContent ?? ''),
+      rows: el.querySelectorAll('.lab-lock__row').length,
+    };
+  });
+  check(`${label}: the lost run locks the bonus rows (no stars inside)`, !!lock && /过关后才评加星/.test(lock.head) && !lock.stars && lock.rows === 1, JSON.stringify(lock));
+  check(`${label}: the lost run's "this shot" keeps only the main star and a lock`, (await page.locator('.lab-result__stars .lab-lock__ico').count()) >= 1);
 
   // ---- English: no Chinese left ---------------------------------------------------------------------
   await page.goto(`${BASE}/?lab=1&test=1&seed=7&lang=en`);
@@ -350,6 +507,7 @@ async function landscape() {
 
 try {
   await run('desktop', { width: 1280, height: 800 }, false);
+  await run('desktop-wide', { width: 1366, height: 768 }, false);
   await run('phone', { width: 390, height: 844 }, true);
   if (process.env.E2E_LAB_TOUR === '1') await landscape();
 } catch (e) {
