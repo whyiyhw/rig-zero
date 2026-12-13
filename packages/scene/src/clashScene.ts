@@ -38,7 +38,7 @@ import type {
 import { applyRoomEnvironment, createAssetLoader, type AssetLoader, type RoomEnvironmentHandle } from '@assets/loader';
 import { SHARED_ASSET_FLAG, STAR_DECOR_NAME, disposeObject3D } from '@assets/proceduralParts';
 import { PALETTE, updateOutlineResolution } from './toonOutline';
-import { prepReserveAbove } from '@core/layout';
+import { SIDE_MARKER_GAP_PX, SIDE_MARKER_PX, prepReserveAbove } from '@core/layout';
 import {
   applyFraming,
   PREP_BAR_PX,
@@ -353,6 +353,54 @@ export function createClashScene(
   const player = makeCar('player');
   const enemy = makeCar('enemy');
   enemy.root.visible = false;
+
+  // ---- identity markers (`BuildView.sideMarkers`, crash lab only) -------
+  // A down-pointing triangle over the car and a ring on the floor, own geometry and materials (never
+  // the shared car materials), in the stage only (not in portraits). Placed every frame, so they follow
+  // a flipped or falling car without lag; `dispose()` frees them with the stage. The triangle keeps a
+  // fixed screen size (SIDE_MARKER_PX); in the clash its tip sits SIDE_MARKER_GAP_PX above the car's
+  // box (the box `getScreenPoints().machines` reports), on the build page above the sockets.
+  const MARKER_TRI_W = 0.36;
+  const MARKER_TRI_H = 0.32;
+  const makeMarker = (color: number): { tri: THREE.Mesh; ring: THREE.Mesh } => {
+    const triMat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
+    const tri = new THREE.Mesh(new THREE.ConeGeometry(MARKER_TRI_W / 2, MARKER_TRI_H, 3), triMat);
+    tri.rotation.x = Math.PI; // apex down, at the car
+    tri.renderOrder = 20;
+    tri.visible = false;
+    const ringMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.88, 40), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.renderOrder = 2;
+    ring.visible = false;
+    stage.add(tri, ring);
+    return { tri, ring };
+  };
+  const markers = { player: makeMarker(0x2f6bff), enemy: makeMarker(0xff5a1f) };
+  const markerTmpA = new THREE.Vector3();
+  const markerTmpB = new THREE.Vector3();
+  function updateMarkers(): void {
+    const on = !!build?.sideMarkers;
+    for (const side of ['player', 'enemy'] as const) {
+      const car = side === 'player' ? player : enemy;
+      const m = markers[side];
+      const show = on && car.root.visible && (side === 'player' || mode === 'clash');
+      m.tri.visible = show;
+      m.ring.visible = show;
+      if (!show) continue;
+      const p = car.root.position;
+      m.ring.position.set(p.x, p.y + 0.02, 0);
+      // screen px per world metre at the car
+      const a = projectToCanvasPx(stageCam, markerTmpA.set(p.x, p.y + CAR_VIEW_H, 0), W, stageHeight());
+      const b = projectToCanvasPx(stageCam, markerTmpB.set(p.x + 1, p.y + CAR_VIEW_H, 0), W, stageHeight());
+      const ppu = Math.max(1e-3, Math.abs(b.x - a.x));
+      const k = SIDE_MARKER_PX / (MARKER_TRI_W * ppu);
+      m.tri.scale.setScalar(k);
+      const half = (MARKER_TRI_H * k) / 2;
+      const y = mode === 'clash' ? carBox(car).y1 + SIDE_MARKER_GAP_PX / ppu + half : p.y + CAR_VIEW_H + 0.45;
+      m.tri.position.set(p.x, y, 0);
+    }
+  }
   const debris = new Map<number, { key: string; obj: THREE.Object3D }>();
   const blocks = new Map<number, { key: string; obj: THREE.Object3D }>();
 
@@ -556,6 +604,10 @@ export function createClashScene(
   // ---- labels ----------------------------------------------------------
   function drawNamePlate(): void {
     if (!build) return;
+    if (build.plate !== undefined) {
+      namePlate.setText(build.plate);
+      return;
+    }
     const m = MESSAGES[locale];
     const round = formatMessage(m.hud.roundOf, { n: build.round, total: 6 });
     const tail = build.target.kind === 'ghost' ? `  ${build.target.name}` : '';
@@ -1728,6 +1780,8 @@ export function createClashScene(
     }
 
     deck.update(dt, elapsed);
+
+    updateMarkers();
 
     // ---- draw ----
     const stageH = stageHeight();

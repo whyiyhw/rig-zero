@@ -394,7 +394,7 @@ function partRows(
   locale: Locale,
   p: PreviewCardData | null,
   closeAct: string,
-  mounted: { readonly undoable: boolean; readonly slot: SlotId } | null = null,
+  mounted: MountedInfo | null = null,
 ): string {
   const M = MESSAGES[locale];
   const info = partInfoOf(part, star);
@@ -408,13 +408,15 @@ function partRows(
   const action = p
     ? `<button class="pb-btn pb-strip__go" type="button" data-act="confirmInstall" data-uid="${esc(p.uid)}" data-slot="${p.slot}">${esc(goLabel(p, locale))}</button>`
     : mounted?.undoable
-      ? `<button class="pb-btn pb-strip__go pb-strip__go--off" type="button" data-act="uninstall" data-arg="${mounted.slot}">${esc(M.preview.uninstall)}</button>`
+      ? `<button class="pb-btn pb-strip__go pb-strip__go--off" type="button" data-act="uninstall" data-arg="${mounted.slot}">${esc(mounted.bench ? M.preview.uninstallRepick : M.preview.uninstall)}</button>`
       : '';
   const row3 = p
     ? `${esc(M.preview.tapSlot)}`
     : mounted && !mounted.undoable
       ? `${esc(M.preview.onlyReplace)}`
-      : esc(M.parts[part].effect);
+      : mounted?.bench
+        ? `${esc(mounted.bench.forfeitsSwap ? M.preview.leavesBenchSwap : M.preview.leavesBench)}`
+        : esc(M.parts[part].effect);
   // A part going into an empty socket has nothing to compare with: its delta would just repeat the value.
   const d = p && p.kind !== 'new' ? p : { massDelta: 0, hpDelta: 0, thrustDelta: 0, powerDelta: 0 };
   return (
@@ -460,16 +462,31 @@ export function renderRepairStrip(state: HudState, locale: Locale, folded: boole
   return head + (folded ? renderDefeatHint(input, locale) : renderDefeatDiagnosis(input, locale));
 }
 
+/**
+ * A part on the machine, as its info card needs it. `undoable` = this round's pick (offer the
+ * take-off); `bench` = it sits on the repair bench, where the take-off also leaves the bench, and
+ * `forfeitsSwap` says the bench's one swap is still unused (and would be lost).
+ */
+export interface MountedInfo {
+  readonly undoable: boolean;
+  readonly slot: SlotId;
+  readonly bench?: { readonly forfeitsSwap: boolean };
+}
+
 /** The single compact info strip above the candidates: at most three lines, never over the machine. */
 export function renderStrip(
   state: HudState,
   locale: Locale,
-  info: { part: PartId; star: StarLevel; mounted?: { readonly undoable: boolean; readonly slot: SlotId } | null } | null,
+  info: { part: PartId; star: StarLevel; mounted?: MountedInfo | null } | null,
   diagnosisFolded = false,
 ): string {
   const x = state as HudState & HudViewExtras;
   const M = MESSAGES[locale];
-  if (state.phase === 'repair') return renderRepairStrip(state, locale, diagnosisFolded);
+  if (state.phase === 'repair') {
+    // This round's pick can still come off on the bench (it reopens the belt); its card offers that.
+    if (info?.mounted?.undoable) return partRows(info.part, info.star, locale, null, 'closeInfo', info.mounted);
+    return renderRepairStrip(state, locale, diagnosisFolded);
+  }
   if (x.notice) return `<div class="pb-strip__say pb-strip__say--notice" role="status">${esc(x.notice)}</div>`;
   if (x.preview) return partRows(x.preview.part, x.preview.toStar, locale, x.preview, 'closePreview');
   if (info) return partRows(info.part, info.star, locale, null, 'closeInfo', info.mounted ?? null);
@@ -636,7 +653,7 @@ export interface BrawlerHud extends HudController {
   getLocale(): Locale;
   getView(): HudView;
   /** `mounted`: the part sits on the machine; `undoable` = this round's pick (offer "Take off"). */
-  showPartInfo(part: PartId, star?: StarLevel, mounted?: { readonly undoable: boolean; readonly slot: SlotId }): void;
+  showPartInfo(part: PartId, star?: StarLevel, mounted?: MountedInfo): void;
   /** Both machines' durability fractions for the battle page; null clears it. */
   setBattle(status: { playerName: string; enemyName: string; player: number; enemy: number } | null): void;
   /** One short key-event line on the battle page. */
@@ -743,7 +760,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   let diagRepairsThisRun = 0;
   let diagOccasion = '';
   let view: HudView | null = null;
-  let info: { part: PartId; star: StarLevel; hover: boolean; mounted?: { readonly undoable: boolean; readonly slot: SlotId } | null } | null = null;
+  let info: { part: PartId; star: StarLevel; hover: boolean; mounted?: MountedInfo | null } | null = null;
   let detail: { part: PartId; star: StarLevel } | null = null;
   let predDelta: { from: number; to: number } | null = null;
   let lastPred: number | null = null;
