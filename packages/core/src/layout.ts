@@ -18,11 +18,33 @@ export const PREP_CHIPS_PX = 40;
 export const TOPBAR_PX = 48;
 
 /**
- * Identity marker over each car (`BuildView.sideMarkers`): the triangle is this wide on screen at any
- * zoom, its tip this far above the car during the clash. DOM name tags sit just above it.
+ * Identity marker over each car (`BuildView.sideMarkers`), drawn in the scene as a textured
+ * sprite: a blue drop with a person silhouette (player) and an orange diamond with a car
+ * silhouette (rival), black outline plus a thin white rim. Sizes are screen px at any zoom; the
+ * 480px break matches the HUD's narrow layout, and both the scene and the HUD call this so the
+ * numbers stay in sync.
  */
-export const SIDE_MARKER_PX = 22;
-export const SIDE_MARKER_GAP_PX = 6;
+export interface SideMarkerSize {
+  readonly w: number;
+  readonly h: number;
+}
+export function sideMarkerSize(widthPx: number): { player: SideMarkerSize; rival: SideMarkerSize } {
+  return widthPx <= 480
+    ? { player: { w: 26, h: 32 }, rival: { w: 28, h: 30 } }
+    : { player: { w: 36, h: 44 }, rival: { w: 40, h: 42 } };
+}
+/** Screen gap between the marker tip and the car roof during the clash. */
+export const SIDE_MARKER_GAP_PX = 10;
+
+/**
+ * Build-page ceiling for the player marker (`BuildView.markerTopPx`): the marker's screen top
+ * edge must not rise above `limitPx`. `tipPx` is where the tip (bottom anchor) would sit without
+ * clamping and `markerH` the on-screen height; returns the tip screen y to draw at (Y only —
+ * there is no horizontal avoidance).
+ */
+export function clampMarkerTipPx(tipPx: number, markerH: number, limitPx: number): number {
+  return Math.max(tipPx, limitPx + markerH);
+}
 
 export const KNOB_ROUND = 2;
 export const CHIPS_ROUND = 3;
