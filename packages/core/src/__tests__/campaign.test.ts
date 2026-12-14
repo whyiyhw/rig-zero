@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCampaignMachine,
+  campaignCollectionSummary,
   claimSalvage,
   createInitialCampaignSave,
   gatePhaseTarget,
@@ -18,6 +19,7 @@ import {
   prototypeSlotsView,
   settleRogueReward,
   settleStageClear,
+  stageMaxStars,
   STAR_BONUS_SCRAP,
   STARTER_PARTS,
   syncUnlockablesToMeta,
@@ -47,8 +49,11 @@ import {
   TRACK_HALF,
 } from '../clash';
 import { LAB_OVERCLOCKS } from '../lab';
-import { UNLOCKABLE_PART_IDS } from '../clashTypes';
-import { EMPTY_META } from '../postgame';
+import { PART_IDS, UNLOCKABLE_PART_IDS, type PartId } from '../clashTypes';
+import { dailySeed } from '../daily';
+import { createDraft } from '../draft';
+import { OVERLOAD_MAX } from '../overload';
+import { draftOptionsFor, EMPTY_META } from '../postgame';
 import { makeBuild, PART_SPECS, partMaxHp, partPower, partThrust, STAR_EFFECT_MULT, starEffectMult, UNLOCKABLE_STAR3_MULT } from '../parts';
 
 /** A maximal GATE-0 build used by the finale checks (all slots, ★3). */
@@ -431,5 +436,76 @@ describe('campaign save, salvage, blueprint weld & deterministic upgrades', () =
     const replay = settleStageClear(broken.save, GATE_STAGE, both);
     expect(replay.gateBrokenNow).toBe(false);
     expect(parseCampaignSave(JSON.parse(JSON.stringify(broken.save))).gateBroken).toBe(true);
+  });
+
+  it('breaking GATE-0 unlocks Endless Overload 1-5 in MetaProgress while keeping daily zero-impact', () => {
+    const sealed = createInitialCampaignSave();
+    expect(syncUnlockablesToMeta(sealed, EMPTY_META)).toBe(EMPTY_META);
+
+    const broken = { ...sealed, gateBroken: true };
+    expect(isRogueUnlocked(broken)).toBe(true);
+    const synced = syncUnlockablesToMeta(broken, EMPTY_META);
+    expect(synced.overload).toBe(OVERLOAD_MAX);
+    // Idempotent when already unlocked
+    expect(syncUnlockablesToMeta(broken, synced)).toBe(synced);
+    // Free mode receives overload 1..5
+    expect(draftOptionsFor('free', synced, 5).overload).toBe(5);
+    expect(draftOptionsFor('free', synced, 3).overload).toBe(3);
+    // Daily mode is 100% isolated (empty draft options, identical belts/targets)
+    expect(draftOptionsFor('daily', synced, OVERLOAD_MAX)).toEqual({});
+    const day = '2026-12-14';
+    expect(createDraft(dailySeed(day), draftOptionsFor('daily', synced, OVERLOAD_MAX))).toEqual(
+      createDraft(dailySeed(day), draftOptionsFor('daily', EMPTY_META, 0)),
+    );
+  });
+
+  it('computes 27-part collection, ★3 max count, and 30-stage full-star mastery respecting 2-star conveyor stages', () => {
+    const fresh = createInitialCampaignSave();
+    const init = campaignCollectionSummary(fresh, CAMPAIGN_STAGES);
+    expect(init.totalParts).toBe(27);
+    expect(init.ownedParts).toBe(STARTER_PARTS.length);
+    expect(init.maxedParts).toBe(0);
+    expect(init.stagesTotal).toBe(30);
+    // 24 garage stages (3 stars) + 6 conveyor stages (2 stars) = 84 earnable stars
+    expect(init.starsTotal).toBe(84);
+    expect(init.starsEarned).toBe(0);
+    expect(init.fullStarredStages).toBe(0);
+    expect(init.fullCodex).toBe(false);
+    expect(init.fullMaxStars).toBe(false);
+    expect(init.allStagesFullStars).toBe(false);
+
+    // Conveyor stage 1-4 has 2 earnable stars, garage stage 1-1 has 3
+    expect(stageMaxStars(campaignStageById('1-4')!)).toBe(2);
+    expect(stageMaxStars(campaignStageById('1-1')!)).toBe(3);
+    const partial = {
+      ...fresh,
+      stages: {
+        '1-1': { cleared: true, stars: [true, true, false] as const, salvageClaimed: true },
+        '1-4': { cleared: true, stars: [true, true, false] as const, salvageClaimed: true },
+      },
+    };
+    const pSum = campaignCollectionSummary(partial, CAMPAIGN_STAGES);
+    expect(pSum.starsEarned).toBe(4);
+    expect(pSum.fullStarredStages).toBe(1);
+
+    // Full mastery save: all 27 parts ★3 and all 30 stages at full earnable stars
+    const fullInventory: Partial<Record<PartId, { star: 3; copies: 0 }>> = {};
+    for (const id of PART_IDS) fullInventory[id] = { star: 3, copies: 0 };
+    const fullStages: Record<string, { cleared: true; stars: readonly [boolean, boolean, boolean]; salvageClaimed: true }> = {};
+    for (const st of CAMPAIGN_STAGES) {
+      const slots = stageMaxStars(st);
+      fullStages[st.id] = { cleared: true, stars: [true, slots >= 2, slots >= 3], salvageClaimed: true };
+    }
+    const mastered = campaignCollectionSummary(
+      { ...fresh, inventory: fullInventory, stages: fullStages },
+      CAMPAIGN_STAGES,
+    );
+    expect(mastered.ownedParts).toBe(27);
+    expect(mastered.maxedParts).toBe(27);
+    expect(mastered.starsEarned).toBe(84);
+    expect(mastered.fullStarredStages).toBe(30);
+    expect(mastered.fullCodex).toBe(true);
+    expect(mastered.fullMaxStars).toBe(true);
+    expect(mastered.allStagesFullStars).toBe(true);
   });
 });

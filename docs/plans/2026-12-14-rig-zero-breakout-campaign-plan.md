@@ -365,3 +365,11 @@ export interface CampaignSave {
 1. **路由与既有测试兼容**：默认 `/` 进统一工位；`?mode=rogue` 直达 6 轮肉鸽（`e2e-two-page.mjs` 切用此入口）；`?vs=CODE` 直达挑战对决；`?lab=1` 在 Phase 1 保持直达旧实验室确保 `e2e-lab.mjs`（198 项）零破坏。➡️ 推荐：**同意**。
 2. **老玩家旧存档兼容**：检测到真实 `rig0.meta.v1`（`clears > 0 || dailyRuns > 0`）即解锁肉鸽/日赛入口并迁移对应原型件；`rig0.lab.v1` 按已通单数发一次性废件礼（上限 `+6`）但不跳过 1-1 ~ 2-5 首通拆件。➡️ 推荐：**同意**。
 3. **本批批准范围**：本次请求批准并实施 **Phase 1（步骤 1–4）**；Phase 2 / Phase 3 在 Phase 1 真实验收后再分批审批。➡️ 推荐：**同意**。
+
+---
+
+## 10. v0.5.0 打磨批次（破闸无尽过载 + 全图鉴/满星收口）
+
+- **破闸解锁无尽过载（1–5 阶）**：`packages/core/src/campaign.ts` 的 `syncUnlockablesToMeta` 将 `CampaignSave.gateBroken` 同步至 `MetaProgress.overload = OVERLOAD_MAX (5)`，并在 App Shell 启动与切模式时对既有破闸存档幂等补齐；`isRogueUnlocked` 覆盖破闸态。工位（`hubHud.ts`）在破闸后将 GATE-0 横幅切为无尽过载入口，并在外场耐力试车 dock 提供过载 `常规 / 1–5` 阶直选与规则预览，通过 `openRogue` / `mountRogue` 的 `initialLevel` 直开自由模式；每日质检（`mode: 'daily'`）恒走 `draftOptionsFor('daily', ...)` 返回 `{}`、`trackMod` 恒 `undefined`，零影响日赛与服务端重放契约。
+- **全图鉴 / 满星收口**：新增 `stageMaxStars` 与 `campaignCollectionSummary`，精确按 27 件 `PART_IDS` 与 30 关真实可拿星槽（24 自由配装关 × 3 星 + 6 传送带试玩关 × 2 星 = 84 星）统计「已入库 n/27」「★3 满星 n/27」「30 关满星 k/30」及三项终局成就状态，落位于工位 dock 总览条与车库抽屉顶部（不增顶栏按钮，守住 360px/390px 顶栏防重叠）；地图关卡按钮同步按真实星槽渲染 2 星或 3 星。
+- **工程细节微调与版本号**：`labHud.ts` 固定短标签（词条 / 试玩 / GATE-0）不收缩，窄屏（≤520px）下允许关卡简介 2 行折行并将 `.lab-goalcap` / `.lab-pop` 相对目标条锚定，确保 GATE-0 红区破门规则完整可读；版本号由 `0.4.3` 升级至 `0.5.0`。

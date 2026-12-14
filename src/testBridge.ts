@@ -5,7 +5,7 @@
  */
 import type { BrawlerSynth, MusicPhase } from '@audio/brawlerSynth';
 import type { AssetLoader } from '@assets/loader';
-import type { CampaignSave } from '@core/campaign';
+import type { CampaignCollectionSummary, CampaignSave } from '@core/campaign';
 import type { ClashSceneHandle, ClashScreenPoints, SceneCallbacks } from '@core/contracts';
 import type { ChassisId, Loadout, PartId, SlotId, StarLevel, StarMap } from '@core/clashTypes';
 import type { Locale } from '@core/i18n';
@@ -111,6 +111,9 @@ export interface CampaignTestStatus {
     readonly replayMatches: boolean | null;
   } | null;
   readonly audioPhase: MusicPhase | null;
+  readonly overloadUnlocked: number;
+  readonly overloadPick: number;
+  readonly collection: CampaignCollectionSummary;
 }
 
 export interface CampaignTestBridge {

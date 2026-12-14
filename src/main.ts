@@ -113,10 +113,18 @@ import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
 import { createBrawlerHud, type HudViewExtras, type MountedInfo } from '@ui/brawlerHud';
 import {
+  CAMPAIGN_STAGES,
+  CHASSIS_IDS,
   createInitialCampaignSave,
+  PART_IDS,
   PROTOTYPE_SLOTS_TOTAL,
   PROTOTYPE_SOURCES,
-} from '@core/campaign';
+  stageMaxStars,
+  type CampaignSave,
+  type OwnedPart,
+  type PartId,
+  type StageProgress,
+} from '@core/index';
 import { createCampaignStore } from '@ui/campaignStorage';
 import { fetchGhostFeed, seedGhostsForRound, submitGhost } from '@ui/ghostClient';
 import { requestCounter, settledLaunches } from '@ui/counterClient';
@@ -208,6 +216,10 @@ interface Query {
    * test can open the GATE-0 finale without replaying the whole campaign. Never touches real storage.
    */
   readonly testLamps: number | null;
+  /** `?test=1&broken=1`: seed an in-memory post-GATE-0 save (`gateBroken: true`, 6 lamps) for e2e. */
+  readonly testBroken: boolean;
+  /** `?test=1&mastered=1`: seed an in-memory 27/27 ★3 + 30/30 full-star + `gateBroken` save for e2e. */
+  readonly testMastered: boolean;
 }
 
 function parseQuery(): Query {
@@ -242,6 +254,8 @@ function parseQuery(): Query {
       if (!Number.isInteger(rawLamps) || rawLamps < 0) return null;
       return Math.min(PROTOTYPE_SLOTS_TOTAL, rawLamps);
     })(),
+    testBroken: testMode && params.get('broken') === '1',
+    testMastered: testMode && params.get('mastered') === '1',
   };
 }
 
@@ -276,7 +290,7 @@ const JEV_REFETCH_MS = 2500;
 function mountRogue(
   shell: AppShell,
   q: Query,
-  opts: { readonly initialMode: PlayMode; readonly onReturnToHub?: () => void },
+  opts: { readonly initialMode: PlayMode; readonly initialLevel?: number; readonly onReturnToHub?: () => void },
 ): ModeHandle {
   const { canvas, hudRoot, scene, loader, synth, localeStore, metaStore, campaignStore } = shell;
   const baseSeed = (): number => (q.testMode ? q.seed : randomSeed());
@@ -299,10 +313,12 @@ function mountRogue(
   let settled = false;
 
   // ---- after-the-run loop (v0.3): overload ladder, unlocks, daily challenge, run reports ----------
-  let meta: MetaProgress = metaStore.load();
+  const rawMeta = metaStore.load();
+  let meta: MetaProgress = syncUnlockablesToMeta(campaignStore.get(), rawMeta);
+  if (meta !== rawMeta) metaStore.save(meta);
   let mode: PlayMode = opts.initialMode;
-  /** Overload level of the current (or next) free run. */
-  let level = 0;
+  /** Overload level of the current (or next) free run (daily always ignores overload). */
+  let level = mode === 'free' ? Math.min(clampOverload(opts.initialLevel ?? 0), meta.overload) : 0;
   /** Opponent difficulty of free play (v0.4); the daily ignores it. Survives a reload. */
   let difficulty: Difficulty = readDifficulty();
   /** Day of the current daily challenge (UTC+8 date key). */
@@ -1568,6 +1584,7 @@ function mountRogue(
   frameReady = true;
   void ensureGhost(draft.round);
   refresh();
+  if (mode === 'free' && level > 0) announceRun();
 
   return {
     unmount() {
@@ -1607,14 +1624,47 @@ function bootstrap(): void {
   const synth = new BrawlerSynth();
   const loader = createAssetLoader();
   void loader.preloadReady();
+  const buildTestCampaignSeed = (): CampaignSave | undefined => {
+    if (!q.testMode) return undefined;
+    if (!q.testMastered && !q.testBroken && q.testLamps === null) return undefined;
+    const base = createInitialCampaignSave();
+    if (q.testMastered) {
+      const inventory: Partial<Record<PartId, OwnedPart>> = {};
+      for (const id of PART_IDS) inventory[id] = { star: 3, copies: 0 };
+      const stages: Record<string, StageProgress> = {};
+      for (const st of CAMPAIGN_STAGES) {
+        const slots = stageMaxStars(st);
+        stages[st.id] = { cleared: true, stars: [true, slots >= 2, slots >= 3], salvageClaimed: true };
+      }
+      return {
+        ...base,
+        inventory,
+        chassis: [...CHASSIS_IDS],
+        stages,
+        prototypes: PROTOTYPE_SOURCES.slice(0, PROTOTYPE_SLOTS_TOTAL),
+        phase1Certified: true,
+        phase2Certified: true,
+        gateBroken: true,
+      };
+    }
+    if (q.testBroken) {
+      return {
+        ...base,
+        prototypes: PROTOTYPE_SOURCES.slice(0, PROTOTYPE_SLOTS_TOTAL),
+        phase1Certified: true,
+        phase2Certified: true,
+        gateBroken: true,
+      };
+    }
+    return { ...base, prototypes: PROTOTYPE_SOURCES.slice(0, q.testLamps!) };
+  };
   const campaignStore = createCampaignStore({
     memoryOnly: q.testMode,
-    seed:
-      q.testMode && q.testLamps !== null
-        ? { ...createInitialCampaignSave(), prototypes: PROTOTYPE_SOURCES.slice(0, q.testLamps) }
-        : undefined,
+    seed: buildTestCampaignSeed(),
   });
   const metaStore = createMetaStore({ memoryOnly: q.testMode, seed: q.testMeta ?? undefined });
+  const bootMeta = syncUnlockablesToMeta(campaignStore.get(), metaStore.load());
+  if (bootMeta !== metaStore.load()) metaStore.save(bootMeta);
 
   const noop = (): void => undefined;
   const IDLE_CALLBACKS: SceneCallbacks = {
@@ -1700,13 +1750,16 @@ function bootstrap(): void {
   const openCampaign = (): void => {
     active?.unmount();
     activeCallbacks = IDLE_CALLBACKS;
-    active = mountCampaign(shell, { onEnterRogue: (initialMode) => openRogue(initialMode, true) });
+    active = mountCampaign(shell, {
+      onEnterRogue: (initialMode, initialLevel) => openRogue(initialMode, true, initialLevel),
+    });
   };
-  const openRogue = (initialMode: PlayMode, fromHub: boolean): void => {
+  const openRogue = (initialMode: PlayMode, fromHub: boolean, initialLevel = 0): void => {
     active?.unmount();
     activeCallbacks = IDLE_CALLBACKS;
     active = mountRogue(shell, q, {
       initialMode,
+      initialLevel,
       ...(fromHub ? { onReturnToHub: openCampaign } : {}),
     });
   };
