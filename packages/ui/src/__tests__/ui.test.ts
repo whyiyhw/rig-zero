@@ -1239,3 +1239,21 @@ describe('release notes: the version line and the sheet', () => {
     expect(m.isOpen()).toBe(false);
   });
 });
+
+describe('repair bench: the take-off of this round\'s pick says it leaves the bench', () => {
+  it('names the button "re-pick" and warns while the swap is unused', async () => {
+    const { renderStrip } = await import('../brawlerHud');
+    const { MESSAGES } = await import('@core/i18n');
+    const base = { phase: 'repair', integrity: 1, integrityMax: 2 } as unknown as Parameters<typeof renderStrip>[0];
+    const card = (forfeitsSwap: boolean): string =>
+      renderStrip(base, 'zh', { part: 'wedge', star: 1, mounted: { undoable: true, slot: 'front', bench: { forfeitsSwap } } });
+    expect(card(true)).toContain(MESSAGES.zh.preview.uninstallRepick);
+    expect(card(true)).toContain(MESSAGES.zh.preview.leavesBenchSwap);
+    expect(card(false)).toContain(MESSAGES.zh.preview.leavesBench);
+    expect(card(false)).not.toContain(MESSAGES.zh.preview.leavesBenchSwap);
+    // a part that cannot come off keeps the bench's own strip
+    expect(renderStrip(base, 'zh', { part: 'wedge', star: 1, mounted: { undoable: false, slot: 'front', bench: { forfeitsSwap: true } } })).not.toContain(
+      MESSAGES.zh.preview.uninstallRepick,
+    );
+  });
+});

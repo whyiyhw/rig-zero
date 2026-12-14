@@ -1462,8 +1462,16 @@ class ClashSolver {
     e.thrustCut = RATTLE_SEC * stunE;
     p.omega -= 2.6 * stunP;
     e.omega -= 2.6 * stunE;
-    if (this.live(p, 'inflatable_hammer')) e.omega += HAMMER_TILT;
-    if (this.live(e, 'inflatable_hammer')) p.omega += HAMMER_TILT;
+    // Read before any part comes off below: the hammers that shaped this blow's knockback.
+    const hammerSides: Side[] = [];
+    if (this.live(p, 'inflatable_hammer')) {
+      e.omega += HAMMER_TILT;
+      hammerSides.push('player');
+    }
+    if (this.live(e, 'inflatable_hammer')) {
+      p.omega += HAMMER_TILT;
+      hammerSides.push('enemy');
+    }
 
     const tags = this.hitTags(p, e, pCrit || eCrit);
     const joules = raw * p.power * (pCrit ? CRIT_MULT + p.screamBonus : 1);
@@ -1482,6 +1490,7 @@ class ClashSolver {
       enemyDealt,
       highHit,
       first,
+      knock: { onPlayer: kbP, onEnemy: kbE, hammer: hammerSides },
     });
 
     if (this.live(p, 'spring')) this.fling(e, p, raw, 'spring', ev);

@@ -100,7 +100,7 @@ describe('daily opponents and grace', () => {
 
 describe('replayRun', () => {
   const day = '2026-12-07';
-  const variants = [{}, { bounty: true }, { repairSwap: true }, { chassis: 'crawler' as const }, { chassis: 'feather' as const, overclock: 1.4 }, { overclock: 2 }, { bounty: true, repairSwap: true, overclock: 1.6 }];
+  const variants = [{}, { bounty: true }, { repairSwap: true }, { chassis: 'crawler' as const }, { chassis: 'feather' as const, overclock: 1.4 }, { overclock: 2 }, { bounty: true, repairSwap: true, overclock: 1.6 }, { repick: true }, { repick: true, repairSwap: true, bounty: true }, { repick: true, repickFirstOnly: true, bounty: true }, { swapOutPick: true, repick: true, bounty: true }, { swapOutPick: true, repick: true }];
 
   it('accepts real runs in every draft path; stage and J (won clashes only) come from the replay', () => {
     let cleared = 0;
@@ -126,6 +126,40 @@ describe('replayRun', () => {
     }
     expect(cleared).toBeGreaterThan(0);
     expect(withLoss).toBeGreaterThan(0);
+  });
+
+  it('a bounty round lost, one pick swapped out on the bench and the other re-picked, is accepted', () => {
+    // The case the replay once rejected: start + re-roll part (in the first pick's place) + a fresh second pick.
+    let hit = 0;
+    for (let s = 1; s <= 120 && hit < 3; s++) {
+      for (const opt of [{ swapOutPick: true, repick: true, bounty: true }, { swapOutPick: true, repick: true, bounty: true, overclock: 1.6 }]) {
+        const run = playLoggedRun(s, 'daily', day, opt);
+        const lossAt = run.log.findIndex((e) => !e.won);
+        if (lossAt < 0 || lossAt + 1 >= run.log.length) continue;
+        const parts = (code: string): number => Object.keys(decodeVsCode(code)!.build.loadout).length;
+        // only bounty rounds (two belts) with both picks taken in round: kit grew by 2 over the start
+        const lost = run.log[lossAt];
+        const prevRoundEnd = run.log.slice(0, lossAt).reverse().find((e) => e.won && e.round === lost.round - 1);
+        if (!prevRoundEnd || parts(lost.player) - parts(prevRoundEnd.player) !== 2) continue;
+        if (run.log[lossAt + 1].player === lost.player) continue;
+        const r = replayRun(run.log, 'daily', day);
+        expect(r.ok, `seed ${s}: ${!r.ok ? r.reason : ''}`).toBe(true);
+        hit++;
+      }
+    }
+    expect(hit).toBeGreaterThan(0);
+  });
+
+  it('a re-pick after a loss really happens in the fixture (so the case above covers it)', () => {
+    let repicked = 0;
+    for (let s = 1; s <= 25; s++) {
+      const plain = playLoggedRun(s, 'daily', day);
+      const again = playLoggedRun(s, 'daily', day, { repick: true });
+      const lossAt = plain.log.findIndex((e) => !e.won);
+      if (lossAt < 0 || lossAt + 1 >= again.log.length) continue;
+      if (again.log[lossAt + 1].player !== again.log[lossAt].player) repicked++;
+    }
+    expect(repicked).toBeGreaterThan(0);
   });
 
   it('a false win claim is a mismatch: stage stays where the replay lost and the log is cut there', () => {

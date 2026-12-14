@@ -168,6 +168,33 @@ export interface BuildView {
   readonly previewSlot?: SlotId | null;
   /** Sockets holding this round's picks, which may still be taken off (dragged off the machine). */
   readonly undoSlots?: readonly SlotId[];
+  /** Replaces the stage name plate (chassis | round | opponent), e.g. the crash lab's work order. */
+  readonly plate?: string;
+  /**
+   * Identity markers over each car in the build view and through the clash: a blue drop with a
+   * person silhouette over the player's car, an orange diamond with a car silhouette over the
+   * rival's. Off by default; the crash lab turns it on, the main mode leaves it off.
+   */
+  readonly sideMarkers?: boolean;
+  /**
+   * Crash lab only: hide the grey ✗ crosses on sockets the chassis does not have, draw open
+   * sockets as a thin pale-yellow ring (grey once the capacity is full) instead of the bright
+   * placing yellow, and drop the socket flash — the HUD slot pips flash instead.
+   */
+  readonly quietSockets?: boolean;
+  /**
+   * Crash lab only: canvas px the player marker's top edge must stay below on the build page, so
+   * the marker cannot run under the goal strip. The scene pushes the marker down (Y only) when
+   * needed; the clamp lives in `clampMarkerTipPx`.
+   */
+  readonly markerTopPx?: number;
+  /** Test only (`?test=1&labswap=1`): attach the markers the other way round for the mirrored identity shot. */
+  readonly markerSwap?: boolean;
+  /**
+   * Crash lab only: how many parts the work order allows (`labCapacity`). With `quietSockets`, the
+   * open socket rings turn grey once this many slots hold parts.
+   */
+  readonly capacity?: number;
 }
 
 export type SlotDropKind = 'new' | 'star' | 'replace';

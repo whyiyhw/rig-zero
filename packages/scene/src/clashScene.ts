@@ -38,7 +38,7 @@ import type {
 import { applyRoomEnvironment, createAssetLoader, type AssetLoader, type RoomEnvironmentHandle } from '@assets/loader';
 import { SHARED_ASSET_FLAG, STAR_DECOR_NAME, disposeObject3D } from '@assets/proceduralParts';
 import { PALETTE, updateOutlineResolution } from './toonOutline';
-import { prepReserveAbove } from '@core/layout';
+import { SIDE_MARKER_GAP_PX, clampMarkerTipPx, prepReserveAbove, sideMarkerSize } from '@core/layout';
 import {
   applyFraming,
   PREP_BAR_PX,
@@ -296,6 +296,8 @@ export function createClashScene(
   const sockets = new Map<SlotId, Socket>();
   const SOCKET_R = 0.26;
   const SOCKET_TUBE = 0.022;
+  /** Crash-lab quiet ring: pale yellow while the order still takes parts, steel grey once it is full. */
+  const SOCKET_RING_OPEN = 0xd6bd58;
   /** Rings rest at this scale (smaller than the torus geometry) so neighbours never overlap the parts. */
   const RING_REST = 0.82;
   const socketGeo = new THREE.TorusGeometry(SOCKET_R, SOCKET_TUBE, 8, 36);
@@ -353,6 +355,164 @@ export function createClashScene(
   const player = makeCar('player');
   const enemy = makeCar('enemy');
   enemy.root.visible = false;
+
+  // ---- identity markers (`BuildView.sideMarkers`, crash lab only) -------
+  // A textured sprite over each car: a blue drop with a person silhouette (player) and an orange
+  // diamond with a car silhouette (rival), black outline plus a thin white rim. Created lazily the
+  // first time the markers turn on (the main mode never builds the canvas textures). Placed every
+  // frame, so they follow a flipped or falling car without lag; sizes are screen px at any zoom via
+  // `sideMarkerSize(canvasW)`. In the clash the tip sits SIDE_MARKER_GAP_PX above the car's box (the
+  // box `getScreenPoints().machines` reports); on the build page the tip stays under `markerTopPx`
+  // (Y only, `clampMarkerTipPx`). Sprite material and texture are freed by hand in `dispose()` —
+  // the stage traverse only releases Meshes, and a sprite's geometry is the shared renderer one,
+  // never disposed.
+  type MarkerSprite = { sprite: THREE.Sprite; mat: THREE.SpriteMaterial; tex: THREE.CanvasTexture };
+  const markerCanvas = (w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): HTMLCanvasElement => {
+    const cv = document.createElement('canvas');
+    cv.width = w * 2;
+    cv.height = h * 2;
+    const c = cv.getContext('2d')!;
+    c.scale(2, 2);
+    draw(c);
+    return cv;
+  };
+  const strokeFill = (c: CanvasRenderingContext2D, path: Path2D, fill: string): void => {
+    // white rim outside the black outline: widest white stroke, then black, then the fill
+    c.lineJoin = 'round';
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 9;
+    c.stroke(path);
+    c.strokeStyle = '#101216';
+    c.lineWidth = 4;
+    c.stroke(path);
+    c.fillStyle = fill;
+    c.fill(path);
+  };
+  const drawPlayerMarker = (): HTMLCanvasElement => {
+    // 36x44 desktop base: a map-pin drop, tip at the bottom centre, a white person in the round head
+    return markerCanvas(36, 44, (c) => {
+      const cx = 18;
+      const cy = 15;
+      const r = 12.5;
+      const tipY = 42;
+      const drop = new Path2D();
+      drop.moveTo(cx, tipY);
+      drop.bezierCurveTo(cx - r * 0.92, tipY - r * 1.5, cx - r, cy + r * 0.42, cx - r, cy);
+      drop.arc(cx, cy, r, Math.PI, 0, false);
+      drop.bezierCurveTo(cx + r, cy + r * 0.42, cx + r * 0.92, tipY - r * 1.5, cx, tipY);
+      drop.closePath();
+      strokeFill(c, drop, '#2f6bff');
+      c.fillStyle = '#ffffff';
+      c.beginPath();
+      c.arc(cx, cy - 2.5, 4.6, 0, Math.PI * 2);
+      c.fill();
+      c.beginPath();
+      c.arc(cx, cy + 8.2, 6.8, Math.PI, 0, false);
+      c.closePath();
+      c.fill();
+    });
+  };
+  const drawRivalMarker = (): HTMLCanvasElement => {
+    // 40x42 desktop base: a solid diamond with a small car silhouette and no crosshair — a cross
+    // would read as "I am aiming", which the watch-only clash page must not suggest
+    return markerCanvas(40, 42, (c) => {
+      const dia = new Path2D();
+      dia.moveTo(20, 2.5);
+      dia.lineTo(37.5, 21);
+      dia.lineTo(20, 39.5);
+      dia.lineTo(2.5, 21);
+      dia.closePath();
+      strokeFill(c, dia, '#ff5a1f');
+      c.fillStyle = '#ffffff';
+      c.beginPath();
+      c.roundRect(9, 20, 22, 6, 2.5);
+      c.fill();
+      c.beginPath();
+      c.moveTo(13, 20);
+      c.lineTo(15.5, 15.5);
+      c.lineTo(25, 15.5);
+      c.lineTo(28.5, 20);
+      c.closePath();
+      c.fill();
+      for (const wx of [14.5, 26]) {
+        c.beginPath();
+        c.arc(wx, 26, 3.2, 0, Math.PI * 2);
+        c.fill();
+      }
+    });
+  };
+  let markerSprites: { player: MarkerSprite; rival: MarkerSprite } | null = null;
+  const markerTmpA = new THREE.Vector3();
+  const markerTmpB = new THREE.Vector3();
+  const ensureMarkers = (): void => {
+    if (markerSprites) return;
+    const mk = (cv: HTMLCanvasElement): MarkerSprite => {
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, toneMapped: false, transparent: true });
+      const sprite = new THREE.Sprite(mat);
+      sprite.center.set(0.5, 0); // the tip is the anchor
+      sprite.renderOrder = 20;
+      sprite.visible = false;
+      stage.add(sprite);
+      return { sprite, mat, tex };
+    };
+    markerSprites = { player: mk(drawPlayerMarker()), rival: mk(drawRivalMarker()) };
+  };
+  let markerPpu = 0; // last measured screen px per metre at the cars; reused by the clash framing lift
+  function updateMarkers(): void {
+    if (!build?.sideMarkers) {
+      if (markerSprites) for (const m of Object.values(markerSprites)) m.sprite.visible = false;
+      return;
+    }
+    ensureMarkers();
+    if (!markerSprites) return;
+    const sizes = sideMarkerSize(W);
+    const swap = !!build.markerSwap;
+    const placed: Array<{ kind: 'player' | 'rival'; x: number; w: number; ppu: number }> = [];
+    for (const side of ['player', 'enemy'] as const) {
+      const car = side === 'player' ? player : enemy;
+      const kind: 'player' | 'rival' = swap ? (side === 'player' ? 'rival' : 'player') : side === 'player' ? 'player' : 'rival';
+      const m = markerSprites[kind];
+      const size = kind === 'player' ? sizes.player : sizes.rival;
+      const show = car.root.visible && (side === 'player' || mode === 'clash');
+      m.sprite.visible = show;
+      if (!show) continue;
+      const p = car.root.position;
+      // screen px per world metre at the car
+      const a = projectToCanvasPx(stageCam, markerTmpA.set(p.x, p.y + CAR_VIEW_H, 0), W, stageHeight());
+      const b = projectToCanvasPx(stageCam, markerTmpB.set(p.x + 1, p.y + CAR_VIEW_H, 0), W, stageHeight());
+      const ppu = Math.max(1e-3, Math.abs(b.x - a.x));
+      markerPpu = ppu;
+      m.sprite.scale.set(size.w / ppu, size.h / ppu, 1);
+      let worldY: number;
+      if (mode === 'clash') {
+        worldY = carBox(car).y1 + SIDE_MARKER_GAP_PX / ppu;
+      } else {
+        worldY = p.y + CAR_VIEW_H + 0.45;
+        const limit = build.markerTopPx;
+        if (limit !== undefined) {
+          const tip = projectToCanvasPx(stageCam, markerTmpA.set(p.x, worldY, 0), W, stageHeight());
+          worldY -= (clampMarkerTipPx(tip.y, size.h, limit) - tip.y) / ppu;
+        }
+      }
+      m.sprite.position.set(p.x, worldY, 0);
+      if (mode === 'clash') {
+        const scr = projectToCanvasPx(stageCam, markerTmpA.set(p.x, worldY, 0), W, stageHeight());
+        placed.push({ kind, x: scr.x, w: size.w, ppu });
+      }
+    }
+    // The two markers can collide when the cars touch: nudge the right-hand one right until a 6 px gap
+    if (placed.length === 2) {
+      const [l, r] = placed[0].x <= placed[1].x ? [placed[0], placed[1]] : [placed[1], placed[0]];
+      const need = (l.w + r.w) / 2 + 6;
+      const dx = r.x - l.x;
+      if (dx < need) {
+        const sp = markerSprites[r.kind].sprite;
+        sp.position.x += (need - dx) / r.ppu;
+      }
+    }
+  }
   const debris = new Map<number, { key: string; obj: THREE.Object3D }>();
   const blocks = new Map<number, { key: string; obj: THREE.Object3D }>();
 
@@ -556,6 +716,10 @@ export function createClashScene(
   // ---- labels ----------------------------------------------------------
   function drawNamePlate(): void {
     if (!build) return;
+    if (build.plate !== undefined) {
+      namePlate.setText(build.plate);
+      return;
+    }
     const m = MESSAGES[locale];
     const round = formatMessage(m.hud.roundOf, { n: build.round, total: 6 });
     const tail = build.target.kind === 'ghost' ? `  ${build.target.name}` : '';
@@ -1614,7 +1778,16 @@ export function createClashScene(
         // the wall) sits whole between the top bar and the result panel.
         f = computeSettleFraming(W, H, battleInsets, settleContext(settleSide), carBox(settleCar(settleSide)));
       } else {
-        f = computeFraming(W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT, 0, 0, battleInsets, pairBox());
+        // With side markers the pair box grows a screen-px top pad (marker height + gap) so the
+        // framed span leaves room for the markers instead of letting them run under `.lab-track`.
+        const pb = pairBox();
+        const markerLift = build?.sideMarkers && markerPpu > 0
+          ? (Math.max(sideMarkerSize(W).player.h, sideMarkerSize(W).rival.h) + SIDE_MARKER_GAP_PX) / markerPpu
+          : 0;
+        f = computeFraming(
+          W, H, 'clash', (px + ex) / 2, Math.abs(ex - px), contactT, 0, 0, battleInsets,
+          pb ? { x0: pb.x0, x1: pb.x1, y0: pb.y0, y1: pb.y1 + markerLift } : null,
+        );
       }
     }
     contactT += ((contacted ? 1 : 0) - contactT) * (1 - Math.exp(-dt * 2.5));
@@ -1663,7 +1836,9 @@ export function createClashScene(
     slotFlash = Math.max(0, slotFlash - dt);
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4);
     const open = new Set<SlotId>(build?.unlockedSlots ?? []);
-    const placing = !!drag || (build?.conveyor.length ?? 0) > 0;
+    const quiet = !!build?.quietSockets;
+    const full = quiet && build?.capacity !== undefined && (build?.undoSlots?.length ?? 0) >= (build?.capacity ?? 0);
+    const placing = quiet ? drag?.kind === 'part' : !!drag || (build?.conveyor.length ?? 0) > 0;
     const guide = build?.guide ?? null;
     if (slotPulse) {
       slotPulse.t += dt;
@@ -1677,7 +1852,9 @@ export function createClashScene(
     // Rings sit on top of the machine while they are the thing to aim at.
     crossMat.depthTest = !opts;
     for (const [slot, s] of sockets) {
-      s.group.visible = mode === 'build' && (!guide || ((guide === 'slot' || !!opts) && slot === 'back'));
+      // quiet sockets (crash lab): positions the chassis does not have vanish outright — no grey ✗,
+      // no dark ring; the slot pips in the HUD carry the capacity story instead
+      s.group.visible = mode === 'build' && (!quiet || open.has(slot)) && (!guide || ((guide === 'slot' || !!opts) && slot === 'back'));
       s.ringMat.depthTest = !opts;
       s.halo.visible = false;
       if (opts) {
@@ -1691,7 +1868,7 @@ export function createClashScene(
           s.halo.scale.setScalar(scale * (1.16 + pulse * 0.06));
         }
         if (kind && hoverSlot === slot) scale = 1.15;
-        if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
+        if (!quiet && slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
         if (slotPulse && slotPulse.slot === slot) {
           const k = slotPulse.t / 0.42;
           scale = k < 0.5 ? 1.5 - 1.36 * (k / 0.5) : 0.82 + 0.18 * ((k - 0.5) / 0.5);
@@ -1704,9 +1881,11 @@ export function createClashScene(
       }
       s.cross.visible = !open.has(slot);
       if (!open.has(slot)) continue;
-      let color = placing ? PALETTE.calibYellow : 0x7d8794;
-      let scale = RING_REST * (1 + pulse * (guide === 'slot' ? 0.2 : 0.06));
-      if (slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
+      // quiet sockets: a thin pale ring while the order still takes parts, grey once it is full —
+      // never the bright placing yellow, never the flash (the HUD slot pips carry those signals)
+      let color = quiet ? (full ? 0x7d8794 : SOCKET_RING_OPEN) : placing ? PALETTE.calibYellow : 0x7d8794;
+      let scale = RING_REST * (quiet ? 0.72 : 1) * (1 + pulse * (guide === 'slot' ? 0.2 : 0.06));
+      if (!quiet && slotFlash > 0 && Math.floor(slotFlash * 10) % 2 === 0) color = 0xffa000;
       if (hoverSlot === slot) {
         color = 0xffffff;
         scale = 1.15;
@@ -1728,6 +1907,8 @@ export function createClashScene(
     }
 
     deck.update(dt, elapsed);
+
+    updateMarkers();
 
     // ---- draw ----
     const stageH = stageHeight();
@@ -1933,6 +2114,15 @@ export function createClashScene(
     haloMat.dispose();
     crossMat.dispose();
     for (const s of sockets.values()) s.ringMat.dispose();
+    if (markerSprites) {
+      // sprites are not Meshes: the traverse above never reaches their material or texture
+      for (const m of Object.values(markerSprites)) {
+        m.mat.dispose();
+        m.tex.dispose();
+        m.sprite.removeFromParent();
+      }
+      markerSprites = null;
+    }
     dimMat.dispose();
     dimMesh.geometry.dispose();
     env.dispose();

@@ -16,3 +16,6 @@ export * from './runReplay';
 export * from './overload';
 export * from './postgame';
 export * from './counterPick';
+export * from './lab';
+export * from './labLevels';
+export * from './labSolver';

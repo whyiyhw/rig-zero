@@ -1578,6 +1578,20 @@ describe('clash solver invariants and predictor alignment', () => {
     expect(noopSceneCb).toBe('onLeverPull');
   });
 
+  it('names the hammers behind each blow on the hit event (output only)', () => {
+    const foe = ghost(makeBuild({ back: 'rocket', top: 'duck_head' }));
+    const withHammer = runClash({ player: makeBuild({ back: 'rocket', top: 'inflatable_hammer' }), target: foe, seed: 5 });
+    const hits = withHammer.events.filter((e): e is Extract<ClashEvent, { type: 'hit' }> => e.type === 'hit');
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].knock?.hammer).toEqual(['player']);
+    expect(hits[0].knock?.onEnemy).toBeGreaterThan(0);
+    const plain = runClash({ player: makeBuild({ back: 'rocket', top: 'duck_head' }), target: foe, seed: 5 });
+    const plainHit = firstOf(plain.events, 'hit')!;
+    expect(plainHit.knock?.hammer).toEqual([]);
+    // Same seed, same story: the extra field changes nothing else.
+    expect(runClash({ player: makeBuild({ back: 'rocket', top: 'inflatable_hammer' }), target: foe, seed: 5 })).toEqual(withHammer);
+  });
+
   it('aligns predictImpactEnergy with first hit energy x power via shared ground motion', () => {
     const p = makeBuild({ back: 'rocket', front: 'spring', top: 'duck_head' }, { overclock: 1.35 });
     const foe = makeBuild({ back: 'rocket', front: 'anvil' }, { overclock: 1.2 });

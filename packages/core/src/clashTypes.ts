@@ -243,6 +243,12 @@ export type ClashEvent =
       readonly highHit: Side | null;
       /** True on the very first impact of the clash (most one-shot parts key off this) */
       readonly first: boolean;
+      /**
+       * Knockback this blow dealt. `onPlayer`/`onEnemy` are the combined multipliers each side took
+       * (chassis, synergy, buffer, weight ratio, hammers); `hammer` lists the sides whose live
+       * inflatable hammer, as the attacker, made the other side take extra knockback. Output only.
+       */
+      readonly knock?: { readonly onPlayer: number; readonly onEnemy: number; readonly hammer: readonly Side[] };
     }
   | {
       readonly type: 'reflect';
