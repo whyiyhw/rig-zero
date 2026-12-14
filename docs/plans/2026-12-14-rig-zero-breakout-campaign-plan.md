@@ -14,7 +14,7 @@
 | 4 实施 | 已完成（Phase 1 步骤 1–4 落地于 `feat/breakout-campaign-p1`；Phase 2 区 3–6 共 20 关与 3 条环境词条于 2026-12-14 同一分支续接完成，含三端联动与 `README.md`/`AGENTS.md` 同步） |
 | 5 代码评审+简化 | 已收敛（Gate 5 只读 Code Reviewer 0 High / 5 Medium / 4 Low 全部修复；`consoleDeck.resize` 缓存、`renderBriefTrack` 复用、`result` 冻帧与 `suggestSlot()` 简化均已合入；Phase 2 复用 `railSpanOf`/`maxTicksOf` 单一真源，求解器不再散落常量） |
 | 6 本机真实路径 | 全绿收口（Phase 2 最终改动后：`typecheck` 0 错；`test` 34 文件 / 675 用例全过；`build-budget` JS gzip `339.0KB <= 500KB`；`balance.balance` + `campaign.balance` 21/22 全过（`campaign.balance` 9/9 含新增区 3–6 四护栏），全量 `run-gate.sh balance` 仅余 `main` 既有 `lab-06`/`lab-08` G10b；`e2e-campaign.mjs` 80/80、`e2e-two-page.mjs` 929/929、`e2e-lab.mjs` 198/198 全过并完成三视口截图人工复核；另用一次性 harness 实测 `shortTrack` 场景轨与阴影同步缩短） |
-| 7 测试环境 | Phase 1 已部署；Phase 2 推送至 `origin/feat/breakout-campaign-p1`（提交 `13bbe78`），**未合并 `main`、未部署**——上线试玩待用户决定 |
+| 7 测试环境 | 已合并并部署（`main` = `ddc468b`，已推 `origin/main`；Cloudflare Pages 生产部署成功，生产站 200、`?lab=1` 200、资产 `main-xYx9mhYz.js` 200；线上 `?test=1` 实测 6 区 / 30 关 / 4 个环境词条徽标 / 6 盏灯 / 单 canvas、零页面错误） |
 | 8 收工反思 | 已完成（Phase 1：`check-agents` 只读合规审查通过并已按用户确认同步 `AGENTS.md` 方案索引与目录所有权；Phase 2：数值经双向求解器三轮重调后方达标，遗留「★2 白件可过 ≤3 关」为刻意取舍） |
 
 ---
