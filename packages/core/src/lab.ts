@@ -169,8 +169,8 @@ export interface LabRun {
   readonly closest?: number;
 }
 
-/** Metres between a car and the nearer end of the rail. */
-export const labEdgeDistance = (x: number): number => Math.max(0, TRACK_HALF - Math.abs(x));
+/** Metres between a car and the nearer end of the rail (`half` defaults to the stock rail). */
+export const labEdgeDistance = (x: number, half: number = TRACK_HALF): number => Math.max(0, half - Math.abs(x));
 
 /** The opponent of a work order as a clash target (`name` only labels it). */
 export function labTarget(level: LabLevel, name: string = level.id): ClashTarget {

@@ -9,7 +9,7 @@ import {
   type CampaignStage,
 } from '../campaign';
 import { CAMPAIGN_STAGES } from '../campaignLevels';
-import type { ChassisId, Loadout, PartId, SlotId } from '../clashTypes';
+import { BASE_PART_IDS, UNLOCKABLE_PART_IDS, type ChassisId, type Loadout, type PartId, type SlotId } from '../clashTypes';
 import { LAB_BLUE_MAX, LAB_OVERCLOCKS } from '../lab';
 import { PART_SPECS } from '../parts';
 
@@ -107,7 +107,7 @@ describe('campaign Zone 1-2 two-way solver balance gates', () => {
     const baseSave = createInitialCampaignSave();
     for (let i = 0; i < CAMPAIGN_STAGES.length; i++) {
       const stage = CAMPAIGN_STAGES[i]!;
-      if (stage.mode !== 'garage') continue;
+      if (stage.zone > 2 || stage.mode !== 'garage') continue;
       const unlockedChassis: ChassisId[] =
         i > CAMPAIGN_STAGES.findIndex((s) => s.id === '2-1') ? ['crawler', 'standard'] : ['standard'];
       const branches = reachableInventoriesBefore(i);
@@ -132,7 +132,7 @@ describe('campaign Zone 1-2 two-way solver balance gates', () => {
 
   it('conveyor trials (1-4, 2-4): each has at least 2 distinct clearing pick paths', () => {
     const save = createInitialCampaignSave();
-    for (const stage of CAMPAIGN_STAGES.filter((s) => s.mode === 'conveyor')) {
+    for (const stage of CAMPAIGN_STAGES.filter((s) => s.zone <= 2 && s.mode === 'conveyor')) {
       const [o1, o2] = stage.conveyorOffers!;
       let clearPaths = 0;
       for (const p1 of o1) {
@@ -187,6 +187,7 @@ describe('campaign Zone 1-2 two-way solver balance gates', () => {
       save = { ...save, inventory: { ...save.inventory, [p]: { star: 1, copies: 0 } } };
     }
     for (const stage of CAMPAIGN_STAGES) {
+      if (stage.zone > 2) continue;
       if (stage.mode === 'conveyor') {
         const [o1, o2] = stage.conveyorOffers!;
         for (let idx = 0; idx < stage.stars.length; idx++) {
@@ -248,4 +249,186 @@ describe('campaign Zone 1-2 two-way solver balance gates', () => {
     const res = countClearingBuilds(save, boss25, ['standard', 'crawler'], pool, true, 1, FAST_BLUE_OCS, 4);
     expect(res.count, 'Stage 2-5 has zero clears when parts are upgraded to ★3').toBeGreaterThanOrEqual(1);
   });
+});
+
+/**
+ * Lazily walks every exact-`maxParts` loadout of `chassis` assembled from `pool`, home slot first then
+ * the overflow slot. A generator keeps the blast radius small: the caller stops at the first answers it needs.
+ */
+function* exactFillLoadouts(chassis: ChassisId, pool: readonly PartId[], maxParts: number): Generator<Loadout> {
+  const slots = campaignChassisSlots(chassis);
+  const want = Math.min(maxParts, slots.length);
+  function* walk(start: number, picked: PartId[]): Generator<Loadout> {
+    if (picked.length === want) {
+      const cur: Partial<Record<SlotId, PartId>> = {};
+      for (const part of picked) {
+        const home = PART_SPECS[part].slot;
+        const alt = home === 'back' ? 'ext_rear' : home === 'front' ? 'ext_front' : undefined;
+        const target =
+          !cur[home] && slots.includes(home)
+            ? home
+            : alt && !cur[alt] && slots.includes(alt)
+              ? alt
+              : slots.find((s) => !cur[s]);
+        if (!target) return;
+        cur[target] = part;
+      }
+      yield { ...cur };
+      return;
+    }
+    for (let i = start; i < pool.length; i++) yield* walk(i + 1, [...picked, pool[i]!]);
+  }
+  yield* walk(0, []);
+}
+
+/** Chassis unlocked by the time the player stands at stage index `idx` (its own reward excluded). */
+function chassisUnlockedBefore(idx: number): ChassisId[] {
+  const out: ChassisId[] = ['standard'];
+  for (let i = 0; i < idx; i++) {
+    const reward = CAMPAIGN_STAGES[i]!.chassisReward;
+    if (reward && !out.includes(reward)) out.push(reward);
+  }
+  return out;
+}
+
+/**
+ * Worst-case 3-pick-1 branch: every earlier garage stage takes its LAST salvage option and never
+ * welds a blueprint, plus every unlockable reward already handed out. All ★1.
+ */
+function worstBranchKit(idx: number): PartId[] {
+  const pool: PartId[] = [...STARTER_PARTS];
+  for (let i = 0; i < idx; i++) {
+    const st = CAMPAIGN_STAGES[i]!;
+    if (st.mode === 'garage' && st.salvagePool) {
+      const pick = st.salvagePool[st.salvagePool.length - 1]!;
+      if (!pool.includes(pick)) pool.push(pick);
+    }
+    const reward = st.unlockableReward;
+    if (reward && !pool.includes(reward)) pool.push(reward);
+  }
+  return pool;
+}
+
+describe('campaign Zone 3-6 two-way solver balance gates', () => {
+  const ALL_UNLOCKABLE: PartId[] = [...UNLOCKABLE_PART_IDS];
+
+  it('lower bound (anti-softlock): worst ★1 salvage branch clears every Zone 3-6 garage stage', () => {
+    const baseSave = createInitialCampaignSave();
+    for (let i = 0; i < CAMPAIGN_STAGES.length; i++) {
+      const stage = CAMPAIGN_STAGES[i]!;
+      if (stage.zone < 3 || stage.mode !== 'garage') continue;
+      const kit = worstBranchKit(i);
+      const chassisPool = chassisUnlockedBefore(i);
+      let save: CampaignSave = { ...baseSave, chassis: chassisPool, inventory: {} };
+      for (const p of kit) save = { ...save, inventory: { ...save.inventory, [p]: { star: 1, copies: 0 } } };
+
+      // Bosses may demand every slot; regular stages must leave the player at least two answers.
+      const need = stage.order === 5 ? 1 : 2;
+      let clears = 0;
+      outer: for (const ch of chassisPool) {
+        const maxParts = ch === 'crawler' ? 5 : 4;
+        for (const lo of exactFillLoadouts(ch, kit, maxParts)) {
+          for (const oc of BLUE_OVERCLOCKS) {
+            const build = buildCampaignMachine(save, ch, lo, {}, oc);
+            if (!build) continue;
+            if (playCampaignStage(stage, build).judgement.cleared) {
+              clears++;
+              if (clears >= need) break outer;
+              break;
+            }
+          }
+        }
+      }
+      expect(clears, `Stage ${stage.id} softlocked on the worst ★1 kit [${kit.join(',')}]`).toBeGreaterThanOrEqual(need);
+    }
+  });
+
+  it('upper bound (anti-steamroll): starter 4 parts at ★2 on standard cannot clear Zone 3-6', () => {
+    let save = createInitialCampaignSave();
+    for (const p of STARTER_PARTS) save = { ...save, inventory: { ...save.inventory, [p]: { star: 2, copies: 0 } } };
+    const cleared: string[] = [];
+    for (const stage of CAMPAIGN_STAGES) {
+      if (stage.zone < 3 || stage.mode !== 'garage') continue;
+      const res = countClearingBuilds(save, stage, ['standard'], STARTER_PARTS, true, 1, BLUE_OVERCLOCKS);
+      if (res.count > 0) cleared.push(stage.id);
+    }
+    // Zone 3-6 is 16 garage stages; a ★2 starter set is allowed to sneak through a couple of the
+    // lightest openers, but it must never carry the zone (that is the upgrade path's job).
+    expect(cleared.length, `Starter-4 ★2 steamrolled Zone 3-6: ${cleared.join(', ')}`).toBeLessThanOrEqual(3);
+  });
+
+  it('conveyor trials (3-4/4-4/5-4/6-4): every one keeps at least 2 winning pick paths', () => {
+    const save = createInitialCampaignSave();
+    for (const stage of CAMPAIGN_STAGES.filter((s) => s.zone >= 3 && s.mode === 'conveyor')) {
+      const [o1, o2] = stage.conveyorOffers!;
+      let clearPaths = 0;
+      for (const p1 of o1) {
+        for (const p2 of o2) {
+          if (p1 === p2) continue;
+          const slots = campaignChassisSlots('standard');
+          const clean: Loadout = {};
+          clean[slots.includes(PART_SPECS[p1].slot) ? PART_SPECS[p1].slot : slots[0]!] = p1;
+          const secondPref = PART_SPECS[p2].slot;
+          const secondSlot = slots.includes(secondPref) && !clean[secondPref] ? secondPref : slots.find((s) => !clean[s])!;
+          clean[secondSlot] = p2;
+          const cleared = BLUE_OVERCLOCKS.some((oc) => {
+            const build = buildCampaignMachine(save, 'standard', clean, {}, oc, { allowUnownedParts: true })!;
+            return playCampaignStage(stage, build).judgement.cleared;
+          });
+          if (cleared) clearPaths++;
+        }
+      }
+      expect(clearPaths, `Conveyor trial ${stage.id} needs >=2 winning pick combinations`).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('every bonus star on Zones 3-6 is reachable with the parts the zone hands out', () => {
+    // Generous kit: anything the player can own by that stage at ★1 (either 3-pick-1 branch).
+    let save = createInitialCampaignSave();
+    save = { ...save, chassis: ['standard', 'crawler', 'feather'] };
+    const allPool: PartId[] = [...BASE_PART_IDS, ...ALL_UNLOCKABLE];
+    for (const p of allPool) save = { ...save, inventory: { ...save.inventory, [p]: { star: 1, copies: 0 } } };
+    for (const stage of CAMPAIGN_STAGES) {
+      if (stage.zone < 3) continue;
+      for (let idx = 0; idx < stage.stars.length; idx++) {
+        let hit = false;
+        if (stage.mode === 'conveyor') {
+          const [o1, o2] = stage.conveyorOffers!;
+          for (const p1 of o1) {
+            for (const p2 of o2) {
+              if (p1 === p2 || hit) continue;
+              const slots = campaignChassisSlots('standard');
+              const clean: Loadout = {};
+              clean[slots.includes(PART_SPECS[p1].slot) ? PART_SPECS[p1].slot : slots[0]!] = p1;
+              const secondPref = PART_SPECS[p2].slot;
+              const secondSlot = slots.includes(secondPref) && !clean[secondPref] ? secondPref : slots.find((s) => !clean[s])!;
+              clean[secondSlot] = p2;
+              hit ||= BLUE_OVERCLOCKS.some((oc) => {
+                const build = buildCampaignMachine(save, 'standard', clean, {}, oc, { allowUnownedParts: true })!;
+                return playCampaignStage(stage, build).judgement.stars[idx + 1];
+              });
+            }
+            if (hit) break;
+          }
+        } else {
+          const chassisPool: ChassisId[] = ['standard', 'crawler', 'feather'];
+          for (const ch of chassisPool) {
+            for (const lo of exactFillLoadouts(ch, allPool, ch === 'crawler' ? 5 : 4)) {
+              for (const oc of BLUE_OVERCLOCKS) {
+                const build = buildCampaignMachine(save, ch, lo, {}, oc);
+                if (!build) continue;
+                if (playCampaignStage(stage, build).judgement.stars[idx + 1]) {
+                  hit = true;
+                  break;
+                }
+              }
+              if (hit) break;
+            }
+            if (hit) break;
+          }
+        }
+        expect(hit, `Stage ${stage.id} star ${idx + 2} unreachable`).toBe(true);
+      }
+    }
+  }, 120_000);
 });

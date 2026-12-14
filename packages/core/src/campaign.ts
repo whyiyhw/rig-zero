@@ -1,7 +1,9 @@
 /**
  * RIG-0 Breakout Campaign (`rig0.campaign.v1`): persistent garage inventory, deterministic
  * post-clash wreck salvage (3-pick-1), blueprint welding, deterministic star upgrades, the 6-slot
- * Prototype Zero progression (8 sources -> 6 lamps on GATE-0), and free-rogue / daily reward rules.
+ * Prototype Zero progression (8 sources -> 6 lamps on GATE-0), the 6-zone / 30-stage table
+ * (Zones 1-2 from Phase 1, Zones 3-6 from Phase 2 with their own `TrackMod`), and free-rogue /
+ * daily reward rules.
  *
  * Pure deterministic TypeScript: zero renderer, DOM, or host worker APIs.
  */
@@ -93,6 +95,8 @@ export interface CampaignSave {
   readonly prototypes: readonly PrototypeSourceId[];
   readonly gateBroken: boolean;
   readonly phase1Certified: boolean;
+  /** Phase 2 certification: Zone 6 boss cleared (endgame pass, GATE-0 still sealed until Phase 3). */
+  readonly phase2Certified: boolean;
   readonly lastDailyRewardDay?: string;
   readonly dailyRogueScrapDay?: string;
   readonly dailyRogueScrap: number;
@@ -104,7 +108,7 @@ export interface CampaignZoneSpec {
   readonly zone: 1 | 2 | 3 | 4 | 5 | 6;
   readonly trackMod?: TrackMod;
   readonly prototypeSource?: PrototypeSourceId;
-  readonly availableInPhase1: boolean;
+  readonly available: boolean;
 }
 
 export interface CampaignStage {
@@ -127,6 +131,10 @@ export interface CampaignStage {
   readonly prototypeReward?: PrototypeSourceId;
   readonly chassisReward?: ChassisId;
   readonly certifiesPhase1?: boolean;
+  /** Zone 6 boss: awards the 《终局试车通行证》 (Phase 2 certification). */
+  readonly certifiesPhase2?: boolean;
+  /** Unlockable part (`bumper_pad` / `jet_skates` / `party_horn`) handed out on first clear. */
+  readonly unlockableReward?: 'bumper_pad' | 'jet_skates' | 'party_horn';
 }
 
 export interface PrototypeSlotView {
@@ -162,6 +170,7 @@ export function createInitialCampaignSave(): CampaignSave {
     prototypes: [],
     gateBroken: false,
     phase1Certified: false,
+    phase2Certified: false,
     dailyRogueScrap: 0,
     legacyMetaUnlocked: false,
     legacyLabMigrated: false,
@@ -226,6 +235,7 @@ export function parseCampaignSave(raw: unknown): CampaignSave {
     prototypes,
     gateBroken: r.gateBroken === true,
     phase1Certified: r.phase1Certified === true,
+    phase2Certified: r.phase2Certified === true,
     ...(typeof r.lastDailyRewardDay === 'string' && r.lastDailyRewardDay.length > 0
       ? { lastDailyRewardDay: r.lastDailyRewardDay }
       : {}),
@@ -343,8 +353,9 @@ export function runCampaignStage(stage: CampaignStage, build: MachineBuild, trac
     tick++;
     for (const event of clash.step()) events.push({ tick, event });
     if (track) {
-      const enemy = clash.getSnapshot().enemy;
-      if (enemy && !enemy.out) closest = Math.min(closest, labEdgeDistance(enemy.x));
+      const snap = clash.getSnapshot();
+      const enemy = snap.enemy;
+      if (enemy && !enemy.out) closest = Math.min(closest, labEdgeDistance(enemy.x, snap.rail.half));
     }
   }
   const result = clash.getResult()!;
@@ -423,6 +434,8 @@ export interface SettleClearResult {
   readonly chassisAdded: ChassisId | null;
   readonly needsSalvage: boolean;
   readonly phase1CertifiedNow: boolean;
+  readonly phase2CertifiedNow: boolean;
+  readonly unlockableAdded: PartId | null;
 }
 
 /**
@@ -444,6 +457,8 @@ export function settleStageClear(
       chassisAdded: null,
       needsSalvage: false,
       phase1CertifiedNow: false,
+      phase2CertifiedNow: false,
+      unlockableAdded: null,
     };
   }
   const prev: StageProgress = save.stages[stage.id] ?? {
@@ -489,14 +504,25 @@ export function settleStageClear(
   }
 
   const phase1CertifiedNow = stage.certifiesPhase1 === true && !save.phase1Certified;
+  const phase2CertifiedNow = stage.certifiesPhase2 === true && !save.phase2Certified;
+
+  // Zone 3-6 parts arrive as first-clear rewards so the zone never depends on a 3-pick-1 roll.
+  let inventory = save.inventory;
+  let unlockableAdded: PartId | null = null;
+  if (stage.unlockableReward && !inventory[stage.unlockableReward]) {
+    inventory = { ...inventory, [stage.unlockableReward]: { star: 1, copies: 0 } };
+    unlockableAdded = stage.unlockableReward;
+  }
 
   const nextSave: CampaignSave = {
     ...save,
     scrap: save.scrap + scrapGained,
+    inventory,
     seenBlueprints,
     chassis,
     prototypes,
     phase1Certified: save.phase1Certified || phase1CertifiedNow,
+    phase2Certified: save.phase2Certified || phase2CertifiedNow,
     stages: {
       ...save.stages,
       [stage.id]: { cleared: true, stars, salvageClaimed },
@@ -510,6 +536,8 @@ export function settleStageClear(
     chassisAdded,
     needsSalvage,
     phase1CertifiedNow,
+    phase2CertifiedNow,
+    unlockableAdded,
   };
 }
 

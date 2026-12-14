@@ -744,6 +744,10 @@ export interface ClashMessages {
     readonly phase1CertBadge: string;
     readonly phase1CertTitle: string;
     readonly phase1CertDesc: string;
+    readonly phase2CertBadge: string;
+    readonly phase2CertTitle: string;
+    readonly phase2CertDesc: string;
+    readonly unlockableRewardBanner: string;
     readonly rogueCertTitle: string;
     readonly breakoutCertTitle: string;
     readonly protoRewardBanner: string;
@@ -1774,6 +1778,10 @@ const ZH_MESSAGES: ClashMessages = {
       phase1CertBadge: '先期试车通行证已颁发',
       phase1CertTitle: '先期试车通行证',
       phase1CertDesc: '已打通区 1–2 夺回前 3 块 0 号原型件并解锁履带底盘与耐力赛场！更多废品区（3–6 区）与 GATE-0 终极冲闸战施工中。',
+      phase2CertBadge: '终局试车通行证已颁发',
+      phase2CertTitle: '终局试车通行证',
+      phase2CertDesc: '已打通区 3–6 夺回 0 号全部原型件并集齐 27 件蓝图！GATE-0 封锁闸门终极冲闸战待开放。',
+      unlockableRewardBanner: '入库新件：{name}',
       rogueCertTitle: '轨道突围合格证',
       breakoutCertTitle: '0 号出厂证',
       protoRewardBanner: '灭灯进度：夺回 {name}！',
@@ -1807,6 +1815,26 @@ const ZH_MESSAGES: ClashMessages = {
         '2-3': { name: '双涡轮电锯车', line: '电锯削护甲 + 双涡轮后程加速，正面硬刚或巧用机关送它出界。' },
         '2-4': { name: '锯片传送带试车', line: '临时传送带试玩关：上手电锯与喷油器，测试油污轨极限抓地。' },
         '2-5': { name: '区 2 守关 · 铁甲矿王', line: '油污轨上的重装履带头目！换上履带底盘配合锯片与高推力把它掀下轨，解锁 6 轮耐力赛！' },
+        '3-1': { name: '电弧操作手', line: '进入高压电弧区！黄红区震脱风险大增，用磁铁与鸡叫链稳住正面。' },
+        '3-2': { name: '电压滑行者', line: '反光镜把冲击打回来，别用单一大力硬撞，靠多段与侧推耗掉它。' },
+        '3-3': { name: '电花装配车', line: '满装履带硬壳，正面锯片开路、磁铁吸件，稳住黄区不要冲红。' },
+        '3-4': { name: '电弧传送带试车', line: '临时传送带试玩关：提前上手反射镜与液氮，熟悉电弧轨。' },
+        '3-5': { name: '区 3 守关 · 电弧典狱长', line: '打倒电弧区守关，夺回 ④ 0 号高压电容核并灭掉第 4 盏红灯！' },
+        '4-1': { name: '轨道拼接工', line: '磁轨断桥段：轨道缩短，任何一次失位都可能直接落桥，先稳住中心。' },
+        '4-2': { name: '钩爪装配师', line: '对手带吸盘钩爪会把你的车头拉进深渊，保持推力别被拖走。' },
+        '4-3': { name: '烤面包守望者', line: '弹跳面包与磁贼偷件双重骚扰，护住车头核心，短轨上速战速决。' },
+        '4-4': { name: '断桥跑者', line: '临时传送带试玩关：短轨上的钩爪与微波核心一次试足。' },
+        '4-5': { name: '区 4 守关 · 断桥暴君', line: '打倒断桥守关，夺回 ⑤ 0 号矢量防推盾并灭掉第 5 盏红灯！' },
+        '5-1': { name: '压榨进料工', line: '报废压榨机：对撞时限缩短到 4.5 秒，速攻与爆发件才是正解。' },
+        '5-2': { name: '计时夹钳手', line: '对手带怀表滞缓，你要抢在时限内把决定性一击打出来。' },
+        '5-3': { name: '王冠锤击者', line: '王冠信标强化耐久，先用锯片削甲再一口气掀下轨。' },
+        '5-4': { name: '压榨侦察车', line: '临时传送带试玩关：短时限里试玩瞬冲与王冠信标。' },
+        '5-5': { name: '区 5 守关 · 压榨霸主', line: '打倒压榨区守关，夺回 ⑥ 0 号红区超频阀并灭掉第 6 盏红灯！' },
+        '6-1': { name: '封锁哨兵', line: '闸前封锁线：首个解锁件保险杠入队，油污轨上先站稳。' },
+        '6-2': { name: '高压哨兵', line: '喷气滑板提速但更轻，电弧轨上要靠走位而不是硬顶。' },
+        '6-3': { name: '断桥哨兵', line: '派对喇叭与磁贼组合，短轨上别给对方贴身偷件的机会。' },
+        '6-4': { name: '时钟哨兵', line: '临时传送带试玩关：4.5 秒短时限里把三个解锁件试个够。' },
+        '6-5': { name: '闸门队长', line: '闸前最后一战！打赢即颁发《终局试车通行证》，GATE-0 冲闸战解锁。' },
       },
     },
 };
@@ -2827,6 +2855,10 @@ const EN_MESSAGES: ClashMessages = {
       phase1CertBadge: 'Phase 1 Proving Pass Issued',
       phase1CertTitle: 'PHASE 1 PROVING PASS',
       phase1CertDesc: 'Zones 1–2 cleared! First 3 Prototype Zero parts, Crawler treads, and Endurance mode unlocked. Zones 3–6 and GATE-0 await in Phase 2/3.',
+      phase2CertBadge: 'Endgame Proving Pass Issued',
+      phase2CertTitle: 'ENDGAME PROVING PASS',
+      phase2CertDesc: 'Zones 3–6 cleared: every Prototype Zero module recovered and all 27 blueprints logged. The GATE-0 breach awaits.',
+      unlockableRewardBanner: 'New part stored: {name}',
       rogueCertTitle: 'TRACK BREAKOUT PASS',
       breakoutCertTitle: 'UNIT ZERO FACTORY CERTIFICATE',
       protoRewardBanner: 'Lamp Off: Recovered {name}!',
@@ -2860,6 +2892,26 @@ const EN_MESSAGES: ClashMessages = {
         '2-3': { name: 'Twin-Turbo Ripper', line: 'Buzzsaw shredder backed by growing Twin-Turbo thrust. Out-muscle or tip it off.' },
         '2-4': { name: 'Conveyor Trial II', line: 'Two 3-pick-1 trial offers featuring Buzzsaw & Oil Sprayer on slick track.' },
         '2-5': { name: 'Zone 2 Boss · Iron Ore King', line: 'Heavy Crawler boss on Oil Slick! Run Crawler + buzzsaw/thrust to shove it off and unlock Endurance!' },
+        '3-1': { name: 'Arc Handler', line: 'Enter the High Arc! Yellow/red shake-off pressure spikes — hold the line with magnet & scream chain.' },
+        '3-2': { name: 'Volt Skater', line: 'A Reflect Mirror bounces your blows back. Chip it with multi-hits instead of one big shove.' },
+        '3-3': { name: 'Spark Rigger', line: 'A fully loaded tread shell: lead with the buzzsaw, yank parts with the magnet, stay out of red.' },
+        '3-4': { name: 'Arc Conveyor Trial', line: 'Two quick trial offers — try the Reflect Mirror and cryo brake on the arc rail.' },
+        '3-5': { name: 'Zone 3 Boss · Arc Warden', line: 'Beat the arc warden to weld back ④ Zero Arc Core and kill Lamp 4!' },
+        '4-1': { name: 'Rail Splicer', line: 'Broken-bridge span: the rail is shorter, so one lost position can drop you off it.' },
+        '4-2': { name: 'Claw Fitter', line: 'A suction grapple drags your nose toward the gap — keep thrust on and never get reeled in.' },
+        '4-3': { name: 'Toaster Warden', line: 'Toaster ejects and a mag-thief harass you at once. Guard the core and end it fast on the short rail.' },
+        '4-4': { name: 'Gap Runner', line: 'Two trial offers: grapple and microwave core on the shortened rail.' },
+        '4-5': { name: 'Zone 4 Boss · Bridge Tyrant', line: 'Beat the bridge tyrant to weld back ⑤ Zero Vector Shield and kill Lamp 5!' },
+        '5-1': { name: 'Press Feeder', line: 'Scrap Presser: the clash clock shrinks to 4.5 s — burst parts and fast finishers win here.' },
+        '5-2': { name: 'Timer Clamp', line: 'A chrono watch staggers you — land the deciding blow before the clock runs out.' },
+        '5-3': { name: 'Crown Hammer', line: 'A crown beacon boosts its durability. Saw off the armour, then shove it off in one push.' },
+        '5-4': { name: 'Press Scout', line: 'Two trial offers inside a 4.5 s clock: warp thruster and crown beacon.' },
+        '5-5': { name: 'Zone 5 Boss · Press Overlord', line: 'Beat the press overlord to weld back ⑥ Zero Redline Valve and kill Lamp 6!' },
+        '6-1': { name: 'Lockdown Picket', line: 'Gate Lockdown Line: the first unlockable, Bumper Pad, joins your garage. Hold the oil rail.' },
+        '6-2': { name: 'Heat Picket', line: 'Jet Skates are fast but light — on the arc rail, out-position it instead of trading blows.' },
+        '6-3': { name: 'Bridge Picket', line: 'Party Horn plus a mag-thief: never let it get nose-to-nose on the short rail.' },
+        '6-4': { name: 'Clock Picket', line: 'Two trial offers inside 4.5 s — try every unlockable on the shortened rail.' },
+        '6-5': { name: 'Gate Captain', line: 'The last gate picket! Win to earn the Endgame Proving Pass and open the GATE-0 breach.' },
       },
     },
 };

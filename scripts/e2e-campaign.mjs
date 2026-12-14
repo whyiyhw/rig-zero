@@ -206,6 +206,27 @@ async function run(label, viewport, touch, fullWalkthrough) {
   check(`${label}: single WebGL canvas mounted`, (await page.locator('canvas').count()) === 1);
   await shot('01-hub-first');
 
+  // ---- Phase 2: all 6 zones / 30 stages are on the hub map ----
+  check(
+    `${label}: hub lists 6 zones and 30 stages`,
+    (await page.locator('.hub-zone').count()) === 6 && (await page.locator('.hub-stagebtn').count()) === 30,
+    `zones=${await page.locator('.hub-zone').count()} stages=${await page.locator('.hub-stagebtn').count()}`,
+  );
+  check(`${label}: zone heads carry the 4 Phase-2 track modifiers`, (await page.locator('.hub-modchip').count()) === 4);
+  check(`${label}: zone 3-6 stages start locked`, await page.locator('[data-act="play"][data-arg="3-1"]').isDisabled());
+  const hubDock = await page.evaluate(() => {
+    const dock = document.querySelector('.hub-dock');
+    if (!dock) return null;
+    const last = dock.querySelectorAll('.hub-zone')[dock.querySelectorAll('.hub-zone').length - 1];
+    return { scrollable: dock.scrollHeight > dock.clientHeight + 1, lastVisible: Boolean(last) };
+  });
+  check(`${label}: hub dock scrolls to reach zones 3-6`, hubDock?.scrollable === true && hubDock?.lastVisible === true, JSON.stringify(hubDock));
+  await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: d.scrollHeight }));
+  await sleep(250);
+  await shot('01b-hub-zones-3-6');
+  await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: 0 }));
+  await sleep(200);
+
   // ---- Stage 1-1: Real pointer drag install + clear -> Lamp 1 off + Salvage 3-pick-1 ----
   await tap('[data-act="play"][data-arg="1-1"]');
   await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-1');
@@ -376,6 +397,11 @@ async function run(label, viewport, touch, fullWalkthrough) {
   await sleep(250);
   const bodyEn = await page.locator('body').innerText();
   check(`${label}: en hub has zero CJK characters`, !/[\u4e00-\u9fff]/.test(bodyEn));
+  // Every Phase 2 stage brief must be translated too (no zh-only fallback titles)
+  check(
+    `${label}: en hub shows translated zone 3-6 stage names`,
+    (await page.locator('.hub-stagebtn__name').count()) === 30 && /Arc Handler/.test(bodyEn) && /Gate Captain/.test(bodyEn),
+  );
   await shot('07-hub-en');
 
   // Check build page in en as well

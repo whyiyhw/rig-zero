@@ -244,21 +244,41 @@ export function createClashScene(
   const vfx = new ClashVfx(stage);
 
   // ---- static stage dressing ------------------------------------------
-  const stageOwned: THREE.Object3D[] = [];
-  const mkBox = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): THREE.Mesh => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshToonMaterial({ color }));
+  // the rail is a raised bed: a machine that leaves its end lands on the desk 0.35 m below.
+  // `shortTrack` shrinks it, so the bed, the two calib lines and the end bumpers live in one group
+  // that is rebuilt whenever the clash runs on a shorter rail.
+  const railGeos: THREE.BufferGeometry[] = [];
+  const railMats: THREE.Material[] = [];
+  let railGroup = new THREE.Group();
+  let railSpanEnd = TRACK_END;
+  stage.add(railGroup);
+  const railBox = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): THREE.Mesh => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mat = new THREE.MeshToonMaterial({ color });
+    railGeos.push(geo);
+    railMats.push(mat);
+    const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
-    stage.add(m);
-    stageOwned.push(m);
+    railGroup.add(m);
     return m;
   };
-  // the rail is a raised bed: a machine that leaves its end lands on the desk 0.35 m below
-  mkBox(2 * TRACK_END, -DESK_LEVEL, 1.7, 0x454952, 0, DESK_LEVEL / 2, 0);
-  mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, 0.82);
-  mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, -0.82);
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 4; i++) mkBox(0.12, 0.1, 1.7, i % 2 ? PALETTE.charcoal : PALETTE.safetyOrange, s * (TRACK_HALF + i * 0.12), 0.01, 0);
-  }
+  const buildRail = (half: number, end: number): void => {
+    railGroup.removeFromParent();
+    for (const g of railGeos) g.dispose();
+    for (const m of railMats) m.dispose();
+    railGeos.length = 0;
+    railMats.length = 0;
+    railGroup = new THREE.Group();
+    stage.add(railGroup);
+    railSpanEnd = end;
+    railBox(2 * end, -DESK_LEVEL, 1.7, 0x454952, 0, DESK_LEVEL / 2, 0);
+    railBox(2 * end, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, 0.82);
+    railBox(2 * end, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, -0.82);
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 4; i++) railBox(0.12, 0.1, 1.7, i % 2 ? PALETTE.charcoal : PALETTE.safetyOrange, s * (half + i * 0.12), 0.01, 0);
+    }
+  };
+  buildRail(TRACK_HALF, TRACK_END);
   // workshop wall, floor, props and the machines' contact shadows
   const dressing = createStageDressing(stage);
 
@@ -633,7 +653,7 @@ export function createClashScene(
     let b: WorldBox | null = null;
     for (const rec of blocks.values()) {
       const o = rec.obj.position;
-      if (o.y < -0.2 || o.y > 3 || o.x < a.x0 || o.x > TRACK_END + 1) continue;
+      if (o.y < -0.2 || o.y > 3 || o.x < a.x0 || o.x > railSpanEnd + 1) continue;
       b = b
         ? { x0: Math.min(b.x0, o.x - 0.3), x1: Math.max(b.x1, o.x + 0.3), y0: Math.min(b.y0, o.y - 0.25), y1: Math.max(b.y1, o.y + 0.42) }
         : { x0: o.x - 0.3, x1: o.x + 0.3, y0: o.y - 0.25, y1: o.y + 0.42 };
@@ -661,8 +681,8 @@ export function createClashScene(
     const y0 = Math.min(b.y0, -0.1);
     const cx = (b.x0 + b.x1) / 2;
     // flew past the end of the rail: keep the rail end in the frame
-    if (cx > TRACK_END) x0 = Math.min(x0, TRACK_END - 0.6);
-    if (cx < -TRACK_END) x1 = Math.max(x1, -TRACK_END + 0.6);
+    if (cx > railSpanEnd) x0 = Math.min(x0, railSpanEnd - 0.6);
+    if (cx < -railSpanEnd) x1 = Math.max(x1, -railSpanEnd + 0.6);
     if (side === 'enemy' && !enemy.root.visible) {
       // wall round: the blocks still standing near the rail
       for (const rec of blocks.values()) {
@@ -752,6 +772,12 @@ export function createClashScene(
     mode = 'build';
     stopRun(false);
     clearBattlefield();
+    // Leaving a `shortTrack` clash restores the stock rail: the prep page always stands on the full bed.
+    if (railSpanEnd !== TRACK_END) {
+      buildRail(TRACK_HALF, TRACK_END);
+      dressing.setRailEnd(TRACK_END);
+      vfx.setRailEnd(TRACK_END);
+    }
     winnerSide = null;
     player.face.reset();
     player.root.position.set(0, 0, 0);
@@ -846,6 +872,13 @@ export function createClashScene(
     run = { clash, doneFired: false };
     const initial = clash.getSnapshot();
     lastSnap = initial;
+    // `shortTrack` runs on a shorter rail: rebuild the bed and move the desk line inwards so the
+    // camera, the shadows and the falling debris all agree with the solver's new bounds.
+    if (initial.rail.end !== railSpanEnd) {
+      buildRail(initial.rail.half, initial.rail.end);
+      dressing.setRailEnd(initial.rail.end);
+      vfx.setRailEnd(initial.rail.end);
+    }
     applySnapshot(initial);
     // The glide into the battle shot starts where the prep page left the player's machine: the
     // camera first looks at it at its spawn point (same size, centred), then widens to the pair.

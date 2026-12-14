@@ -497,20 +497,23 @@ export function renderBriefTrack(
     readonly coreHp: number | null;
     readonly intro?: unknown;
     readonly overclock?: number;
+    /** Half-rail the clash runs on (`shortTrack` shrinks it); defaults to the stock rail. */
+    readonly railHalf?: number;
   },
   swap = false,
 ): string {
   const L = MESSAGES[locale].lab;
-  const pos = (x: number): string => `${(((x + TRACK_HALF) / (2 * TRACK_HALF)) * 100).toFixed(1)}%`;
+  const half = s.railHalf ?? TRACK_HALF;
+  const pos = (x: number): string => `${(((x + half) / (2 * half)) * 100).toFixed(1)}%`;
   const playerCls = swap ? 'is-enemy' : 'is-player';
   const enemyCls = swap ? 'is-player' : 'is-enemy';
   const enemy =
     s.enemyX !== null
-      ? `<span class="lab-track__car ${enemyCls}" style="left:${pos(Math.max(-TRACK_HALF, Math.min(TRACK_HALF, s.enemyX)))}"></span>`
+      ? `<span class="lab-track__car ${enemyCls}" style="left:${pos(Math.max(-half, Math.min(half, s.enemyX)))}"></span>`
       : '';
   const rail =
     `<div class="lab-track__rail"><span class="lab-track__end is-l">${CLIFF_SVG}</span><span class="lab-track__end is-r">${CLIFF_SVG}</span>` +
-    `<span class="lab-track__car ${playerCls}" style="left:${pos(Math.max(-TRACK_HALF, Math.min(TRACK_HALF, s.playerX)))}"></span>${enemy}</div>`;
+    `<span class="lab-track__car ${playerCls}" style="left:${pos(Math.max(-half, Math.min(half, s.playerX)))}"></span>${enemy}</div>`;
   // The legend is identity, not position: it keeps meaning the player icon / rival icon whatever the
   // `swap` retest shots do to the rail colours. After the intro banner fades the watch-only eye stays.
   const legend =
@@ -524,7 +527,7 @@ export function renderBriefTrack(
     const ocTag = ocLabel ? `<span class="lab-track__oc">${esc(ocLabel)}</span>` : '';
     return `${rail}<div class="lab-track__row">${legend}<div class="lab-track__core"><span>${esc(L.coreBar)}</span><span class="lab-track__hp"><i style="width:${(hp * 100).toFixed(0)}%"></i></span>${ocTag}</div></div>`;
   }
-  const edge = s.enemyX === null ? 0 : Math.max(0, TRACK_HALF - Math.abs(s.enemyX));
+  const edge = s.enemyX === null ? 0 : Math.max(0, half - Math.abs(s.enemyX));
   const oc = ocLabel ? ` · ${ocLabel}` : '';
   return `${rail}<div class="lab-track__row">${legend}<div class="lab-track__text">${esc(formatMessage(L.toEdge, { m: edge.toFixed(1) }) + oc)}</div></div>`;
 }
@@ -1463,6 +1466,8 @@ export type CampaignStageHudState =
       readonly intro?: { readonly you: LabPoint | null; readonly rival: LabPoint | null } | null;
       readonly overclock?: number;
       readonly beat?: string | null;
+      /** Half-rail this clash runs on (`shortTrack` shrinks it). */
+      readonly railHalf?: number;
     }
   | {
       readonly view: 'result';
@@ -1481,6 +1486,8 @@ export type CampaignStageHudState =
         readonly prototypeAdded: PrototypeSourceId | null;
         readonly chassisAdded: ChassisId | null;
         readonly phase1CertifiedNow: boolean;
+        readonly phase2CertifiedNow: boolean;
+        readonly unlockableAdded: PartId | null;
       } | null;
     };
 
@@ -1606,6 +1613,12 @@ export function renderCampaignStageResult(locale: Locale, s: Extract<CampaignSta
     }
     if (s.settlement.phase1CertifiedNow) {
       rewParts.push(`<div class="cmp-rew is-cert"><b>${esc(C.phase1CertTitle)}</b> · ${esc(C.phase1CertDesc)}</div>`);
+    }
+    if (s.settlement.phase2CertifiedNow) {
+      rewParts.push(`<div class="cmp-rew is-cert"><b>${esc(C.phase2CertTitle)}</b> · ${esc(C.phase2CertDesc)}</div>`);
+    }
+    if (s.settlement.unlockableAdded) {
+      rewParts.push(`<span class="cmp-rew">${esc(formatMessage(C.unlockableRewardBanner, { name: M.parts[s.settlement.unlockableAdded].name }))}</span>`);
     }
   }
   const rewHtml = rewParts.length > 0 ? `<div class="cmp-rewards">${rewParts.join('')}</div>` : '';

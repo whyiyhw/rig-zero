@@ -111,6 +111,8 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       readonly prototypeAdded: PrototypeSourceId | null;
       readonly chassisAdded: ChassisId | null;
       readonly phase1CertifiedNow: boolean;
+      readonly phase2CertifiedNow: boolean;
+      readonly unlockableAdded: PartId | null;
     } | null;
   } | null = null;
 
@@ -133,6 +135,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     time: 0,
     intro: null as { readonly you: ScreenPoint | null; readonly rival: ScreenPoint | null } | null,
     beat: null as string | null,
+    railHalf: undefined as number | undefined,
   };
 
   const driveOf = (oc: number): number => Math.max(0, Math.min(1, (oc - OVERCLOCK_MIN) / Math.max(0.01, OVERCLOCK_MAX - OVERCLOCK_MIN)));
@@ -415,6 +418,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
         intro: clashFrameState.intro,
         overclock,
         beat: clashFrameState.beat,
+        ...(clashFrameState.railHalf !== undefined ? { railHalf: clashFrameState.railHalf } : {}),
       };
     } else {
       const shotData = lastShot!;
@@ -634,6 +638,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       time: 0,
       intro: { you: null, rival: null },
       beat: null,
+      railHalf: liveClash.getSnapshot().rail.half,
     };
     view = 'clash';
     setAudio('clash');
@@ -915,6 +920,8 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
           prototypeAdded: sRes.prototypeAdded,
           chassisAdded: sRes.chassisAdded,
           phase1CertifiedNow: sRes.phase1CertifiedNow,
+          phase2CertifiedNow: sRes.phase2CertifiedNow,
+          unlockableAdded: sRes.unlockableAdded,
         };
       }
 

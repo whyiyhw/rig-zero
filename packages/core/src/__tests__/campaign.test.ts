@@ -25,7 +25,26 @@ import {
   weldBlueprint,
 } from '../campaign';
 import { CAMPAIGN_STAGES, campaignStageById } from '../campaignLevels';
-import { predictImpactEnergy, runClash } from '../clash';
+import {
+  CAR_HALF,
+  CLASH_MAX_TICKS,
+  CLASH_TICK_HZ,
+  createClash,
+  FAST_CLOCK_TICKS,
+  maxTicksOf,
+  predictImpactEnergy,
+  railSpanOf,
+  REDHEAT_SHAKEOFF_MULT,
+  runClash,
+  SHAKEOFF_CHANCE_CAP,
+  shakeOffChance,
+  shakeOffMultOf,
+  SHORT_TRACK_SCALE,
+  SPAWN_X,
+  TRACK_END,
+  TRACK_HALF,
+} from '../clash';
+import { LAB_OVERCLOCKS } from '../lab';
 import { UNLOCKABLE_PART_IDS } from '../clashTypes';
 import { EMPTY_META } from '../postgame';
 import { makeBuild, PART_SPECS, partMaxHp, partPower, partThrust, STAR_EFFECT_MULT, starEffectMult, UNLOCKABLE_STAR3_MULT } from '../parts';
@@ -236,5 +255,128 @@ describe('campaign save, salvage, blueprint weld & deterministic upgrades', () =
     expect(firstHit && firstHit.type === 'hit').toBe(true);
     expect(oilStdE).toBeCloseTo((firstHit as Extract<typeof firstHit, { type: 'hit' }>).energy * 2, 6);
     void predPow;
+  });
+
+  it('redHeat multiplies yellow/red shake-off risk, stays 0 in blue, and never exceeds the cap', () => {
+    expect(shakeOffMultOf(undefined)).toBe(1);
+    expect(shakeOffMultOf('redHeat')).toBe(REDHEAT_SHAKEOFF_MULT);
+    // Stock numbers untouched
+    expect(shakeOffChance(1, REDHEAT_SHAKEOFF_MULT)).toBe(0);
+    expect(shakeOffChance(1.4, REDHEAT_SHAKEOFF_MULT)).toBe(0);
+    // Yellow/red both scale, and the cap keeps a part able to stay bolted on
+    const yellowBase = shakeOffChance(1.75);
+    expect(shakeOffChance(1.75, REDHEAT_SHAKEOFF_MULT)).toBeCloseTo(yellowBase * REDHEAT_SHAKEOFF_MULT, 9);
+    const redBase = shakeOffChance(2.55);
+    // 0.52 x 1.6 = 0.832: high, but still below the cap, so a part can always stay bolted on
+    expect(shakeOffChance(2.55, REDHEAT_SHAKEOFF_MULT)).toBeCloseTo(redBase * REDHEAT_SHAKEOFF_MULT, 9);
+    expect(shakeOffChance(2.55, REDHEAT_SHAKEOFF_MULT)).toBeLessThan(SHAKEOFF_CHANCE_CAP);
+    // A pathological multiplier is still clamped by the cap
+    expect(shakeOffChance(2.55, 5)).toBe(SHAKEOFF_CHANCE_CAP);
+    // `mult = 1` is bit-identical to the single-argument form
+    for (const oc of LAB_OVERCLOCKS) expect(shakeOffChance(oc, 1)).toBe(shakeOffChance(oc));
+  });
+
+  it('shortTrack shrinks the out-of-bounds line, rail end and spawn distance while leaving other modifiers stock', () => {
+    const stock = railSpanOf(undefined);
+    expect(stock).toEqual({ half: TRACK_HALF, end: TRACK_END, spawn: SPAWN_X });
+    expect(railSpanOf('redHeat')).toEqual(stock);
+    expect(railSpanOf('fastClock')).toEqual(stock);
+
+    const short = railSpanOf('shortTrack');
+    expect(short.half).toBeCloseTo(TRACK_HALF * SHORT_TRACK_SCALE, 9);
+    expect(short.end).toBeCloseTo(TRACK_END * SHORT_TRACK_SCALE, 9);
+    expect(short.spawn).toBeCloseTo(SPAWN_X * SHORT_TRACK_SCALE, 9);
+    expect(short.half).toBeLessThan(stock.half);
+    // The rail still leaves room for both machines nose to nose at spawn
+    expect(short.spawn * 2 - 2 * CAR_HALF).toBeGreaterThan(0);
+
+    // The solver actually uses it: an enemy out past the short line ends the round earlier
+    const snap = createClash({
+      player: makeBuild({ back: 'rocket', front: 'anvil' }),
+      target: { kind: 'ghost', name: 'foe', build: makeBuild({ back: 'rocket', front: 'anvil' }) },
+      seed: 11,
+      trackMod: 'shortTrack',
+    }).getSnapshot();
+    expect(snap.rail).toEqual(short);
+    expect(snap.maxTicks).toBe(CLASH_MAX_TICKS);
+  });
+
+  it('fastClock cuts the tick cap to 4.5 s without touching the other modifiers', () => {
+    expect(maxTicksOf(undefined)).toBe(CLASH_MAX_TICKS);
+    expect(maxTicksOf('oilFloor')).toBe(CLASH_MAX_TICKS);
+    expect(maxTicksOf('fastClock')).toBe(FAST_CLOCK_TICKS);
+    expect(FAST_CLOCK_TICKS / CLASH_TICK_HZ).toBeCloseTo(4.5, 9);
+
+    const fast = createClash({
+      player: makeBuild({ back: 'rocket', front: 'anvil' }),
+      target: { kind: 'ghost', name: 'foe', build: makeBuild({ back: 'rocket', front: 'anvil' }) },
+      seed: 11,
+      trackMod: 'fastClock',
+    });
+    expect(fast.getSnapshot().maxTicks).toBe(FAST_CLOCK_TICKS);
+    expect(fast.getSnapshot().rail).toEqual(railSpanOf(undefined));
+  });
+
+  it('keeps trackMod=undefined bit-identical to the stock solver after the Phase 2 modifiers landed', () => {
+    const player = makeBuild({ back: 'rocket', front: 'anvil', top: 'duck_head' });
+    const foe = makeBuild({ front: 'spring', back: 'firework' }, { overclock: 1.2 });
+    const a = runClash({ player, target: { kind: 'ghost', name: 'foe', build: foe }, seed: 42 });
+    const b = runClash({ player, target: { kind: 'ghost', name: 'foe', build: foe }, seed: 42, trackMod: undefined });
+    expect(b.result).toEqual(a.result);
+    expect(b.events).toEqual(a.events);
+    // A real modifier does change the outcome space (so the branch is not dead code)
+    const shortRun = runClash({ player, target: { kind: 'ghost', name: 'foe', build: foe }, seed: 42, trackMod: 'shortTrack' });
+    expect(shortRun.result.decideTick).toBeGreaterThanOrEqual(0);
+  });
+
+  it('Zone 6 first clears hand out the 3 unlockable parts and the Phase 2 pass exactly once', () => {
+    let save = createInitialCampaignSave();
+    const s61 = campaignStageById('6-1')!;
+    expect(s61.unlockableReward).toBe('bumper_pad');
+    save = settleStageClear(save, s61, { cleared: true, tick: 300, mass: 60, parts: 3, stars: [true, false, false] }).save;
+    expect(save.inventory.bumper_pad).toEqual({ star: 1, copies: 0 });
+    // Replay does not re-grant the part
+    const replay = settleStageClear(save, s61, { cleared: true, tick: 280, mass: 60, parts: 3, stars: [true, false, false] });
+    expect(replay.unlockableAdded).toBeNull();
+    expect(replay.save.inventory.bumper_pad).toEqual({ star: 1, copies: 0 });
+
+    const s62 = campaignStageById('6-2')!;
+    expect(s62.unlockableReward).toBe('jet_skates');
+    const s63 = campaignStageById('6-3')!;
+    expect(s63.unlockableReward).toBe('party_horn');
+    save = settleStageClear(save, s62, { cleared: true, tick: 300, mass: 60, parts: 3, stars: [true, false, false] }).save;
+    save = settleStageClear(save, s63, { cleared: true, tick: 300, mass: 60, parts: 3, stars: [true, false, false] }).save;
+    for (const id of UNLOCKABLE_PART_IDS) expect(save.inventory[id]).toBeDefined();
+    expect(syncUnlockablesToMeta(save, EMPTY_META).parts).toEqual([...UNLOCKABLE_PART_IDS]);
+
+    const s65 = campaignStageById('6-5')!;
+    expect(s65.certifiesPhase2).toBe(true);
+    const pass = settleStageClear(save, s65, { cleared: true, tick: 300, mass: 60, parts: 4, stars: [true, false, false] });
+    expect(pass.phase2CertifiedNow).toBe(true);
+    expect(pass.save.phase2Certified).toBe(true);
+    // `1-1 … 6-5` all being clear is what earns it, not a repeat replay
+    const again = settleStageClear(pass.save, s65, { cleared: true, tick: 300, mass: 60, parts: 4, stars: [true, false, false] });
+    expect(again.phase2CertifiedNow).toBe(false);
+    expect(parseCampaignSave(JSON.parse(JSON.stringify(pass.save))).phase2Certified).toBe(true);
+  });
+
+  it('ships 30 stages: 6 zones x (3 garage + 1 conveyor trial + 1 boss) with bespoke modifiers', () => {
+    expect(CAMPAIGN_STAGES).toHaveLength(30);
+    for (const zone of [1, 2, 3, 4, 5, 6] as const) {
+      const list = CAMPAIGN_STAGES.filter((s) => s.zone === zone);
+      expect(list.map((s) => s.order)).toEqual([1, 2, 3, 4, 5]);
+      expect(list.filter((s) => s.mode === 'conveyor')).toHaveLength(1);
+      expect(list[4]!.prototypeReward ?? null).not.toBe('');
+    }
+    // Zone 3-6 modifiers match the plan table
+    const modOf = (zone: 3 | 4 | 5 | 6): string[] => [...new Set(CAMPAIGN_STAGES.filter((s) => s.zone === zone).map((s) => s.trackMod!))];
+    expect(modOf(3)).toEqual(['redHeat']);
+    expect(modOf(4)).toEqual(['shortTrack']);
+    expect(modOf(5)).toEqual(['fastClock']);
+    expect(modOf(6).sort()).toEqual(['fastClock', 'oilFloor', 'redHeat', 'shortTrack']);
+    // Prototype sources cover the 6 lamps: zone 1's lamp comes from 1-1 + the zone 1 boss, and the
+    // last lamp (zone 5 boss) rounds out the six; zone 6 hands over the endgame pass instead.
+    const bosses = CAMPAIGN_STAGES.filter((s) => s.order === 5).map((s) => s.prototypeReward ?? null);
+    expect(bosses).toEqual(['zone_1_boss', 'zone_2_boss', 'zone_3_boss', 'zone_4_boss', 'zone_5_boss', null]);
   });
 });

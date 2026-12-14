@@ -33,6 +33,7 @@ import {
   type MachineBuild,
   type PartId,
   type PartSnapshot,
+  type RailSpan,
   type Side,
   type SlotId,
   type StarLevel,
@@ -101,6 +102,32 @@ export const SPAWN_X = 3.4;
 export const CAR_HALF = 0.7;
 export const CAR_NOSE_Y = 0.5;
 export const CAR_TOP = 0.92;
+
+// ----- track modifiers ------------------------------------------------------
+/** `shortTrack`: rail, spawn and out-of-bounds line shrink by this factor (broken-bridge span). */
+export const SHORT_TRACK_SCALE = 0.78;
+/** `redHeat`: yellow/red shake-off risk is multiplied by this. */
+export const REDHEAT_SHAKEOFF_MULT = 1.6;
+/** No multiplier may ever push the ignition rattle above this (a part must be able to stay on). */
+export const SHAKEOFF_CHANCE_CAP = 0.9;
+/** `fastClock`: hard cap on sim ticks (4.5 s instead of the stock 6 s). */
+export const FAST_CLOCK_TICKS = 540;
+
+/** Physical span of one clash, re-exported from `clashTypes` for solver callers. */
+export type { RailSpan };
+
+const DEFAULT_RAIL: RailSpan = { half: TRACK_HALF, end: TRACK_END, spawn: SPAWN_X };
+
+/** Rail geometry for a track modifier; `undefined` returns the stock 5.6 m half-rail untouched. */
+export function railSpanOf(trackMod?: TrackMod): RailSpan {
+  if (trackMod !== 'shortTrack') return DEFAULT_RAIL;
+  return { half: TRACK_HALF * SHORT_TRACK_SCALE, end: TRACK_END * SHORT_TRACK_SCALE, spawn: SPAWN_X * SHORT_TRACK_SCALE };
+}
+
+/** Tick cap before the integrity verdict for a track modifier. */
+export function maxTicksOf(trackMod?: TrackMod): number {
+  return trackMod === 'fastClock' ? FAST_CLOCK_TICKS : CLASH_MAX_TICKS;
+}
 
 const GRAVITY = 12.5;
 const THRUST_RAMP_SEC = 0.35;
@@ -288,8 +315,8 @@ function normalizeAngle(a: number): number {
   return m > Math.PI ? m - Math.PI * 2 : m < -Math.PI ? m + Math.PI * 2 : m;
 }
 
-function groundHeight(x: number, z: number): number {
-  return Math.abs(x) <= TRACK_END && Math.abs(z) <= RAIL_HALF_Z ? 0 : DESK_Y;
+function groundHeight(x: number, z: number, railEnd: number = TRACK_END): number {
+  return Math.abs(x) <= railEnd && Math.abs(z) <= RAIL_HALF_Z ? 0 : DESK_Y;
 }
 
 // ---------------------------------------------------------------------------
@@ -348,14 +375,22 @@ export function overclockHeat(oc: number): number {
   return (clampOverclock(oc) - OVERCLOCK_MIN) / (OVERCLOCK_MAX - OVERCLOCK_MIN);
 }
 
-/** Blue zone 0%, yellow 4% -> 24%, red 28% -> 52%. */
-export function shakeOffChance(oc: number): number {
+/** Blue zone 0%, yellow 4% -> 24%, red 28% -> 52%. `mult` serves track modifiers (`redHeat`). */
+export function shakeOffChance(oc: number, mult = 1): number {
   const v = clampOverclock(oc);
-  if (v < OVERCLOCK_YELLOW_MIN) return 0;
-  if (v < OVERCLOCK_RED_MIN) {
-    return lerp(SHAKEOFF_YELLOW[0], SHAKEOFF_YELLOW[1], (v - OVERCLOCK_YELLOW_MIN) / (OVERCLOCK_YELLOW_MAX - OVERCLOCK_YELLOW_MIN));
-  }
-  return lerp(SHAKEOFF_RED[0], SHAKEOFF_RED[1], (v - OVERCLOCK_RED_MIN) / (OVERCLOCK_MAX - OVERCLOCK_RED_MIN));
+  const base = ((): number => {
+    if (v < OVERCLOCK_YELLOW_MIN) return 0;
+    if (v < OVERCLOCK_RED_MIN) {
+      return lerp(SHAKEOFF_YELLOW[0], SHAKEOFF_YELLOW[1], (v - OVERCLOCK_YELLOW_MIN) / (OVERCLOCK_YELLOW_MAX - OVERCLOCK_YELLOW_MIN));
+    }
+    return lerp(SHAKEOFF_RED[0], SHAKEOFF_RED[1], (v - OVERCLOCK_RED_MIN) / (OVERCLOCK_MAX - OVERCLOCK_RED_MIN));
+  })();
+  return base <= 0 || mult === 1 ? base : Math.min(SHAKEOFF_CHANCE_CAP, base * mult);
+}
+
+/** Shake-off multiplier a track modifier applies to the ignition rattle. */
+export function shakeOffMultOf(trackMod?: TrackMod): number {
+  return trackMod === 'redHeat' ? REDHEAT_SHAKEOFF_MULT : 1;
 }
 
 /** Armour-pierce multiplier: 1 below the red zone, then 1.3x at 2.05x up to 2.1x at 2.55x. */
@@ -633,16 +668,16 @@ function oilZoneUntil(trickster: boolean): number {
  * The slick a sprayer lays in the enemy's half of the rail, mirrored by the
  * sprayer's direction: from 1.6 m ahead of the enemy's nose to 0.4 m behind it.
  */
-export function oilZoneFor(sprayerDir: number, owner: Side, until: number): OilZoneState {
-  const enemyNose = sprayerDir * (SPAWN_X - CAR_HALF);
+export function oilZoneFor(sprayerDir: number, owner: Side, until: number, spawnX: number = SPAWN_X): OilZoneState {
+  const enemyNose = sprayerDir * (spawnX - CAR_HALF);
   const ahead = enemyNose - sprayerDir * OIL_ZONE_TO;
   const behind = enemyNose - sprayerDir * OIL_ZONE_FROM;
   return { owner, x0: Math.min(ahead, behind), x1: Math.max(ahead, behind), until, lit: false };
 }
 
-function oilZonesOf(side: Side, dir: number, build: MachineBuild): OilZoneState[] {
+function oilZonesOf(side: Side, dir: number, build: MachineBuild, spawnX: number = SPAWN_X): OilZoneState[] {
   if (!installedParts(build).some((p) => p.id === 'oil_sprayer')) return [];
-  return [oilZoneFor(dir, side, oilZoneUntil(synergyOf(build).level.trickster >= 1))];
+  return [oilZoneFor(dir, side, oilZoneUntil(synergyOf(build).level.trickster >= 1), spawnX)];
 }
 
 type ApproachNote =
@@ -774,11 +809,13 @@ export function separateAndCheck(p: ChargeBody, e: ChargeBody): ContactCheck {
  */
 export function predictImpactEnergy(player: MachineBuild, target: ClashTarget, trackMod?: TrackMod): number {
   const stats = computeBuildStats(player);
-  const p = makeChargeBody(player, stats, 1, -SPAWN_X);
+  const rail = railSpanOf(trackMod);
+  const maxTicks = maxTicksOf(trackMod);
+  const p = makeChargeBody(player, stats, 1, -rail.spawn);
 
   if (target.kind === 'wall') {
     const front = wallFrontX();
-    for (let tick = 1; tick <= CLASH_MAX_TICKS; tick++) {
+    for (let tick = 1; tick <= maxTicks; tick++) {
       p.tick = tick;
       tickChargeTimers(p);
       applyGrip(p, 'player', [], null, trackMod);
@@ -789,9 +826,9 @@ export function predictImpactEnergy(player: MachineBuild, target: ClashTarget, t
     return 0.5 * p.mass * p.vx * p.vx * stats.power;
   }
 
-  const e = makeChargeBody(target.build, computeBuildStats(target.build), -1, SPAWN_X);
-  const zones = [...oilZonesOf('player', 1, player), ...oilZonesOf('enemy', -1, target.build)];
-  for (let tick = 1; tick <= CLASH_MAX_TICKS; tick++) {
+  const e = makeChargeBody(target.build, computeBuildStats(target.build), -1, rail.spawn);
+  const zones = [...oilZonesOf('player', 1, player, rail.spawn), ...oilZonesOf('enemy', -1, target.build, rail.spawn)];
+  for (let tick = 1; tick <= maxTicks; tick++) {
     p.tick = tick;
     e.tick = tick;
     approachTick(p, e, zones, null, trackMod);
@@ -799,7 +836,7 @@ export function predictImpactEnergy(player: MachineBuild, target: ClashTarget, t
     stepGroundMotion(e, tick, false);
     const contact = separateAndCheck(p, e);
     if (contact.kind === 'hit') return 0.5 * contact.mu * contact.vRel * contact.vRel * stats.power;
-    if (Math.abs(p.x) > TRACK_HALF || Math.abs(e.x) > TRACK_HALF) return 0;
+    if (Math.abs(p.x) > rail.half || Math.abs(e.x) > rail.half) return 0;
   }
   return 0;
 }
@@ -917,6 +954,10 @@ function installedFromParts(parts: Partial<Record<SlotId, PartRuntime>>): Instal
 class ClashSolver {
   readonly target: ClashTarget;
   private readonly trackMod?: TrackMod;
+  /** Rail geometry this clash runs on (`shortTrack` shrinks it, everything else uses the stock rail). */
+  private readonly rail: RailSpan;
+  /** Hard cap before the integrity verdict for this clash. */
+  private readonly maxTicks: number;
   private readonly rng: ClashRng;
   private tickCount = 0;
   private finished = false;
@@ -941,6 +982,8 @@ class ClashSolver {
   constructor(cfg: ClashConfig) {
     this.target = cfg.target;
     this.trackMod = cfg.trackMod;
+    this.rail = railSpanOf(cfg.trackMod);
+    this.maxTicks = maxTicksOf(cfg.trackMod);
     this.rng = createClashRng(cfg.seed);
     this.player = this.createCar('player', cfg.player, 'UNIT-0');
     this.enemy = cfg.target.kind === 'ghost' ? this.createCar('enemy', cfg.target.build, cfg.target.name) : null;
@@ -1023,6 +1066,8 @@ class ClashSolver {
       blocksBroken: this.blocksBroken,
       done: this.finished,
       result: this.getResult(),
+      rail: this.rail,
+      maxTicks: this.maxTicks,
     };
     this.cache = snap;
     return snap;
@@ -1033,7 +1078,7 @@ class ClashSolver {
   private createCar(side: Side, build: MachineBuild, name: string): CarSim {
     const stats = computeBuildStats(build);
     const dir = side === 'player' ? 1 : -1;
-    const base = makeChargeBody(build, stats, dir, side === 'player' ? -SPAWN_X : SPAWN_X);
+    const base = makeChargeBody(build, stats, dir, side === 'player' ? -this.rail.spawn : this.rail.spawn);
     const parts: Partial<Record<SlotId, PartRuntime>> = {};
     for (const p of base.installed) {
       const maxHp = partMaxHp(p.id, p.star) * stats.crownMult;
@@ -1166,8 +1211,9 @@ class ClashSolver {
 
   /** Supercritically overclocked machines can rattle one part loose at ignition, then oil is laid. */
   private onLaunch(ev: ClashEvent[]): void {
+    const shakeMult = shakeOffMultOf(this.trackMod);
     for (const car of this.cars()) {
-      const chance = shakeOffChance(car.overclock);
+      const chance = shakeOffChance(car.overclock, shakeMult);
       if (chance <= 0 || this.rng.next() >= chance) continue;
       const slots = SLOT_IDS.filter((s) => car.parts[s] !== undefined);
       if (slots.length === 0) continue;
@@ -1180,7 +1226,7 @@ class ClashSolver {
     for (const car of this.cars()) {
       const sprayer = this.live(car, 'oil_sprayer');
       if (!sprayer) continue;
-      const zone = oilZoneFor(car.dir, car.side, oilZoneUntil(car.syn.level.trickster >= 1));
+      const zone = oilZoneFor(car.dir, car.side, oilZoneUntil(car.syn.level.trickster >= 1), this.rail.spawn);
       this.oil.push(zone);
       ev.push({ type: 'oil_spray', car: car.side, x0: zone.x0, x1: zone.x1, until: zone.until });
     }
@@ -1259,7 +1305,7 @@ class ClashSolver {
   }
 
   private integrateCar(car: CarSim, ev: ClashEvent[]): void {
-    const onRail = Math.abs(car.x) <= TRACK_END;
+    const onRail = Math.abs(car.x) <= this.rail.end;
     const grounded = onRail && car.y <= 1e-6 && car.vy <= 0;
     // Engines cut at the verdict (and after a wall punch-through): the winner rolls to a stop.
     const braking = car.braked || this.verdictPending();
@@ -2035,7 +2081,7 @@ class ClashSolver {
 
   private checkBounds(ev: ClashEvent[]): void {
     for (const car of this.cars()) {
-      if (car.out || car.destroyed || Math.abs(car.x) <= TRACK_HALF) continue;
+      if (car.out || car.destroyed || Math.abs(car.x) <= this.rail.half) continue;
       car.out = true;
       car.outTick = this.tickCount;
       ev.push({ type: 'out_of_bounds', car: car.side });
@@ -2070,7 +2116,7 @@ class ClashSolver {
   }
 
   private checkTimeout(ev: ClashEvent[]): void {
-    if (this.winner !== null || this.tickCount < CLASH_MAX_TICKS) return;
+    if (this.winner !== null || this.tickCount < this.maxTicks) return;
     if (!this.enemy) {
       const cleared = this.blocksBroken >= WALL_BLOCK_COUNT;
       this.decide(cleared ? 'player' : 'enemy', cleared ? 'wall_cleared' : 'timeout', ev);
@@ -2125,7 +2171,7 @@ class ClashSolver {
       d.z += d.vz * CLASH_DT;
       d.rot += d.spin * CLASH_DT;
       d.roll += d.rollSpin * CLASH_DT;
-      const gy = groundHeight(d.x, d.z) + 0.18;
+      const gy = groundHeight(d.x, d.z, this.rail.end) + 0.18;
       if (d.y <= gy) {
         d.y = gy;
         if (d.vy < -1.2) {

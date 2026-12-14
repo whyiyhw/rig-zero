@@ -100,6 +100,8 @@ export class ClashVfx {
   private readonly thrusters = new Map<Side, Thruster>();
   private readonly crowns = new Map<string, { fx: Fx }>();
   private disposed = false;
+  /** Physically where the rail stops: `shortTrack` moves the desk line inwards. */
+  private railEnd = TRACK_END;
 
   private readonly box = new THREE.BoxGeometry(1, 1, 1);
   private readonly sphere = new THREE.SphereGeometry(1, 8, 6);
@@ -356,7 +358,7 @@ export class ClashVfx {
       for (const it of items) {
         it.vel.y -= 14 * dt;
         it.mesh.position.addScaledVector(it.vel, dt);
-        const floor = (Math.abs(it.mesh.position.x) <= TRACK_END + 0.15 ? 0 : DESK_LEVEL) + 0.04;
+        const floor = (Math.abs(it.mesh.position.x) <= this.railEnd + 0.15 ? 0 : DESK_LEVEL) + 0.04;
         if (it.mesh.position.y <= floor && it.vel.y < 0) {
           it.mesh.position.y = floor;
           if (Math.abs(it.vel.y) > 0.75) {
@@ -466,7 +468,7 @@ export class ClashVfx {
     const darkMat = this.basic(INK, 0.72);
     const emberMat = this.basic(0xff6b21, 0.45, true);
     const g = new THREE.Group();
-    const y = Math.abs(x) <= TRACK_END + 0.15 ? 0.018 : DESK_LEVEL + 0.018;
+    const y = Math.abs(x) <= this.railEnd + 0.15 ? 0.018 : DESK_LEVEL + 0.018;
     const core = this.mesh(this.starGeo, darkMat, 1);
     core.rotation.x = -Math.PI / 2;
     core.rotation.z = Math.random() * Math.PI;
@@ -1292,6 +1294,11 @@ export class ClashVfx {
     }
     this.scars.length = 0;
     for (const th of this.thrusters.values()) th.group.visible = false;
+  }
+
+  /** Moves the rail/desk boundary for `shortTrack`; effects spawned afterwards land in the right place. */
+  setRailEnd(end: number): void {
+    this.railEnd = end;
   }
 
   /** Which side's crown and thruster effects to drop. */

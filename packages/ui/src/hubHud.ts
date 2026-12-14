@@ -318,6 +318,7 @@ const HUB_CSS = `
   grid-template-columns: 1.2fr 1fr;
   gap: 8px;
 }
+.hub-bottomrow.is-single { grid-template-columns: 1fr; }
 .hub-previewgrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -465,7 +466,7 @@ export function renderHubGate(locale: Locale, save: CampaignSave): string {
   const lamps = slots
     .map((s) => `<span class="hub-lamp${s.filled ? ' is-off' : ''}" title="${s.source ? esc(C.protoNames[s.source]) : esc(C.protoSlotEmpty)}"></span>`)
     .join('');
-  const cert = save.phase1Certified ? `<span class="hub-certpill">${esc(C.phase1CertBadge)}</span>` : '';
+  const cert = save.phase1Certified ? `<span class="hub-certpill">${esc(save.phase2Certified ? C.phase2CertBadge : C.phase1CertBadge)}</span>` : '';
   return (
     `<div class="hub-gate" title="${esc(C.gateSub)}">` +
     `<span>${esc(formatMessage(C.gateLamps, { n: count }))}</span>` +
@@ -491,8 +492,8 @@ function stageStarsText(prog: CampaignSave['stages'][string] | undefined): strin
 
 export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonly CampaignStage[], nextStageId: string): string {
   const C = MESSAGES[locale].campaign;
-  const activeZones = CAMPAIGN_ZONES.filter((z) => z.availableInPhase1);
-  const lockedZones = CAMPAIGN_ZONES.filter((z) => !z.availableInPhase1);
+  const activeZones = CAMPAIGN_ZONES.filter((z) => z.available);
+  const lockedZones = CAMPAIGN_ZONES.filter((z) => !z.available);
 
   const firstClear = Boolean(save.stages['1-1']?.cleared);
   const banner = !firstClear
@@ -529,14 +530,16 @@ export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonl
     .join('');
 
   const previewHtml =
-    `<div class="hub-previewgrid">` +
-    lockedZones
-      .map((z) => `<div class="hub-prevtile"><b>${esc(C.zones[z.zone].name)}</b><span>${esc(C.zoneLocked)}</span></div>`)
-      .join('') +
-    `</div>`;
+    lockedZones.length === 0
+      ? ''
+      : `<div class="hub-previewgrid">` +
+        lockedZones
+          .map((z) => `<div class="hub-prevtile"><b>${esc(C.zones[z.zone].name)}</b><span>${esc(C.zoneLocked)}</span></div>`)
+          .join('') +
+        `</div>`;
 
   const dockHtml = renderHubDock(locale, save);
-  return `${banner}<div class="hub-zones">${zoneHtml}</div><div class="hub-bottomrow">${previewHtml}${dockHtml}</div>`;
+  return `${banner}<div class="hub-zones">${zoneHtml}</div><div class="hub-bottomrow${previewHtml ? '' : ' is-single'}">${previewHtml}${dockHtml}</div>`;
 }
 
 export function renderHubDock(locale: Locale, save: CampaignSave): string {

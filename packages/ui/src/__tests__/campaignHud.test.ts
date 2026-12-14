@@ -162,7 +162,14 @@ describe('hubHud + stageBrief + brawlerHud menu', () => {
       overclock: 1.35,
       hasNext: false,
       advice: null,
-      settlement: { scrapGained: 2, prototypeAdded: 'zone_2_boss', chassisAdded: null, phase1CertifiedNow: true },
+      settlement: {
+        scrapGained: 2,
+        prototypeAdded: 'zone_2_boss',
+        chassisAdded: null,
+        phase1CertifiedNow: true,
+        phase2CertifiedNow: false,
+        unlockableAdded: null,
+      },
     });
 
     const allEn = [
@@ -177,6 +184,34 @@ describe('hubHud + stageBrief + brawlerHud menu', () => {
 
     expect(allEn).not.toMatch(/[\u4e00-\u9fff]/);
     expect(resultHtml).toContain('PHASE 1 PROVING PASS');
+    // Phase 2 pass also renders in en, and the six-zone map is fully translated
+    const passEn = renderCampaignStageResult('en', {
+      view: 'result',
+      stage: campaignStageById('6-5')!,
+      brief: stageBriefFromCampaign('en', campaignStageById('6-5')!, 5),
+      best: [true, true, true],
+      shot: { judgement: { cleared: true, stars: [true, true, true], tick: 240, mass: 30, parts: 4 }, closest: 0 },
+      prev: null,
+      fail: null,
+      timeline: [],
+      overclock: 1.35,
+      hasNext: false,
+      advice: null,
+      settlement: {
+        scrapGained: 2,
+        prototypeAdded: null,
+        chassisAdded: null,
+        phase1CertifiedNow: false,
+        phase2CertifiedNow: true,
+        unlockableAdded: 'party_horn',
+      },
+    });
+    expect(passEn).toContain('ENDGAME PROVING PASS');
+    expect(passEn).toContain('New part stored');
+    expect(passEn).not.toMatch(/[\u4e00-\u9fff]/);
+    const allStageNames = CAMPAIGN_STAGES.map((s) => MESSAGES.en.campaign.stages[s.id]?.name ?? '');
+    expect(allStageNames.every((n) => n.length > 0)).toBe(true);
+    expect(allStageNames.join(' ')).not.toMatch(/\d-\d/);
 
     const forbidden = /\b(bet|jackpot|casino|gambl\w*|wager|payout|poker chips?|coins?|gold|shop|buy|price|gacha)\b|赌|筹码|赔率|金币|钞票|购买|商店|抽卡|盲盒/i;
     for (const loc of LOCALES) {

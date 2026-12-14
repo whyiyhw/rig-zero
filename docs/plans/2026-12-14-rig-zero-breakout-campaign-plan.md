@@ -1,7 +1,7 @@
 # RIG-0 零号冲闸战役（Breakout Campaign：收集养成 + 30 关推图 + 拼回 0 号原型车撞穿 GATE-0）
 
-主题：为 RIG-0 建立统一大目标，把持久车库收集/升级/搭配、6 区 30 关推图、现有 6 轮轻肉鸽/日赛与 GATE-0 终极冲闸合流为一个闭环 | 创建：2026-12-14 | 状态：done
-批准记录：2026-12-14 用户明确指令「实施吧」，批准 Phase 1（步骤 1–4）及 §9 全部 3 项推荐决策；2026-12-14 Phase 1 全部代码与验证收口
+主题：为 RIG-0 建立统一大目标，把持久车库收集/升级/搭配、6 区 30 关推图、现有 6 轮轻肉鸽/日赛与 GATE-0 终极冲闸合流为一个闭环 | 创建：2026-12-14 | 状态：done（Phase 1 + Phase 2；Phase 3 待批）
+批准记录：2026-12-14 用户明确指令「实施吧」，批准 Phase 1（步骤 1–4）及 §9 全部 3 项推荐决策；2026-12-14 Phase 1 全部代码与验证收口，用户随后指令「同步 and 继续推进 Phase 2」→ 区 3–6 与 3 条环境词条同日收口
 需求基线：2026-12-13 两轮 `grilling` 拍板共识（Q1–Q8 全部按推荐确认）+ Web Gemini（Neon）调研结论；无独立 PRD 文档，本方案经批准即作为唯一实施基线。
 
 ## 八关进度
@@ -11,11 +11,11 @@
 | 1 定档 | major feature（跨 `core`/`scene`/`audio`/`ui`/`src`/`scripts`/`package.json`；新增持久车库存档、统一首页工位、战役关卡与残骸拆件/升星循环；分 Phase 1 / 2 / 3 三批实施，本方案含全案架构与 Phase 1 文件级可执行清单） |
 | 2 方案 | 本文件（`docs/plans/2026-12-14-rig-zero-breakout-campaign-plan.md`） |
 | 3 方案评审 | 收敛通过（2026-12-14 `triage-review` 第 1 轮设计工程师 + 红队共 13 条发现已全部合入；修复验证员核验零新增打得穿/坏功能并收敛） |
-| 4 实施 | 已完成（Phase 1 步骤 1–4 全部落地于 `feat/breakout-campaign-p1`，含三端联动与 `README.md` 同步） |
-| 5 代码评审+简化 | 已收敛（Gate 5 只读 Code Reviewer 0 High / 5 Medium / 4 Low 全部修复；`consoleDeck.resize` 缓存、`renderBriefTrack` 复用、`result` 冻帧与 `suggestSlot()` 简化均已合入） |
-| 6 本机真实路径 | 全绿收口（最终改动后：`typecheck` 0 错；`test` 34 文件 / 668 用例全过；`build-budget` JS gzip `335.4KB <= 500KB`；`balance.balance` + `campaign.balance` 16/16 全过，全量 `run-gate.sh balance` 仅余 `main` 既有 `lab-06`/`lab-08` G10b；`e2e-campaign.mjs` 65/65、`e2e-two-page.mjs` 929/929、`e2e-lab.mjs` 198/198 全过并完成三视口截图人工复核） |
-| 7 测试环境 | 待部署（按要求保持在 `feat/breakout-campaign-p1` 分支，未合并 `main` 或推远端） |
-| 8 收工反思 | 已完成（`check-agents` 只读合规审查通过：修复蓝图稀有度词典、隐藏操纵台冗余重建与 `README.md` 口径，另汇总 2 条 `AGENTS.md` 目录/方案索引更新建议待用户确认） |
+| 4 实施 | 已完成（Phase 1 步骤 1–4 落地于 `feat/breakout-campaign-p1`；Phase 2 区 3–6 共 20 关与 3 条环境词条于 2026-12-14 同一分支续接完成，含三端联动与 `README.md`/`AGENTS.md` 同步） |
+| 5 代码评审+简化 | 已收敛（Gate 5 只读 Code Reviewer 0 High / 5 Medium / 4 Low 全部修复；`consoleDeck.resize` 缓存、`renderBriefTrack` 复用、`result` 冻帧与 `suggestSlot()` 简化均已合入；Phase 2 复用 `railSpanOf`/`maxTicksOf` 单一真源，求解器不再散落常量） |
+| 6 本机真实路径 | 全绿收口（Phase 2 最终改动后：`typecheck` 0 错；`test` 34 文件 / 675 用例全过；`build-budget` JS gzip `339.0KB <= 500KB`；`balance.balance` + `campaign.balance` 21/22 全过（`campaign.balance` 9/9 含新增区 3–6 四护栏），全量 `run-gate.sh balance` 仅余 `main` 既有 `lab-06`/`lab-08` G10b；`e2e-campaign.mjs` 80/80、`e2e-two-page.mjs` 929/929、`e2e-lab.mjs` 198/198 全过并完成三视口截图人工复核；另用一次性 harness 实测 `shortTrack` 场景轨与阴影同步缩短） |
+| 7 测试环境 | Phase 1 已部署；Phase 2 待部署（按要求保持在 `feat/breakout-campaign-p1` 分支，未合并 `main` 或推远端） |
+| 8 收工反思 | 已完成（Phase 1：`check-agents` 只读合规审查通过并已按用户确认同步 `AGENTS.md` 方案索引与目录所有权；Phase 2：数值经双向求解器三轮重调后方达标，遗留「★2 白件可过 ≤3 关」为刻意取舍） |
 
 ---
 
@@ -135,7 +135,8 @@ export interface CampaignSave {
 | **Phase 2** | 区 6·闸前封锁线 | 6-1 ~ 6-5 | 精英车队验收（补齐 27 件 + 高额废件冲 ★3） | `mixed`（各关轮换前 5 区词条） | +3 解锁件（`bumper_pad / jet_skates / party_horn`，27 件全图鉴） | 为冲闸冲星 |
 | **Phase 3** | **终局·GATE-0** | 终极冲闸战 | 6 盏灯全灭即开放 | 红区超频冲闸战（撞飞守门车+碎铁门） | 颁发正式**《0 号出厂证》**（原 6 轮通关证书改称《轨道突围合格证》） | 开启无尽过载与全图鉴 |
 
-- **Phase 1 终局收口（杜绝「亮灯撞空墙」）**：Phase 1 最多可点亮 `5/6` 盏灯（`stage_1_1` + `zone_1_boss` + `zone_2_boss` + 2 个肉鸽溢出源），区 3–6 在地图上标示「待开放区域（Phase 2）」；打通 2-5 Boss 即颁发 Phase 1 阶段认证并解锁 6 轮耐力赛与每日质检，绝不出现凑满 `6/6` 却无法点击 GATE-0 的坏状态。
+- **Phase 1 终局收口（杜绝「亮灯撞空墙」）**：Phase 1 最多可点亮 `5/6` 盏灯（`stage_1_1` + `zone_1_boss` + `zone_2_boss` + 2 个肉鸽溢出源），打通 2-5 Boss 即颁发 Phase 1 阶段认证并解锁 6 轮耐力赛与每日质检，绝不出现凑满 `6/6` 却无法点击 GATE-0 的坏状态。
+- **Phase 2 终局收口**：区 3–5 Boss（`zone_3_boss` / `zone_4_boss` / `zone_5_boss`）补齐剩下 3 盏灯，`6/6` 全灭由**区 5 Boss** 达成（杜绝「打穿区 6 却无灯可灭」的空转）；区 6 是闸前封锁线，负责集齐 27 件图鉴与高额废件冲 ★3，其守关 `6-5` 颁发《终局试车通行证》，GATE-0 冲闸按钮留给 Phase 3。
 - **`1-4` / `2-4` 传送带试玩关精确规格**：
   - 模式为 `mode: 'conveyor'`：单场对撞，发车前给玩家 **2 轮固定种子的 3 选 1 传送带装车**（仅用本关专属固定试玩池，预先塞入本区或下一区高稀有件如 `buzzsaw` / `reflect_mirror` 让玩家提前试爽，使用 `standard` 底盘、不可用个人车库）；
   - 首通奖励：`+2 通用废件` + 将本关主打试玩件记入 `seenBlueprints`（不弹 3 选 1 拆件台），单独纳入 `campaign.balance.test.ts` 验证至少 2 条选件路径可过关。
@@ -174,17 +175,29 @@ export interface CampaignSave {
 
 ---
 
-## 5. 验收标准（Phase 1，全部可校验，覆盖完成度 5 档）
+## 5. 验收标准（Phase 1 + Phase 2，全部可校验，覆盖完成度 5 档）
 
-- [x] **① 核心规则与音频单测全绿**：`bash scripts/run-gate.sh test` 全绿（34 文件 / 668 用例）；新建 `packages/core/src/__tests__/campaign.test.ts`（8 用例）覆盖初始 4 件车库、残骸 3 选 1 + `seenBlueprints` 确定性蓝图熔焊、★1→★2→★3 确定性升星（含 3 解锁件 ★3 = `1.55×`）、可选降星装车、精确 8 选 6 原型件溢出、肉鸽单日 4 废件上限与日赛 UTC+8 每日 1 次防刷、旧存档迁移与 `memoryOnly` 隔离、`oilFloor` 物理与 `predictImpactEnergy` 一致且 `trackMod === undefined` 逐 bit 等价；`music.test.ts`（12 用例）覆盖 `resetToCueMusic()` 切回主模式主题与总线增益。
+**Phase 1（区 1–2）**
+
+- [x] **① 核心规则与音频单测全绿**：`bash scripts/run-gate.sh test` 全绿；新建 `packages/core/src/__tests__/campaign.test.ts` 覆盖初始 4 件车库、残骸 3 选 1 + `seenBlueprints` 确定性蓝图熔焊、★1→★2→★3 确定性升星（含 3 解锁件 ★3 = `1.55×`）、可选降星装车、精确 8 选 6 原型件溢出、肉鸽单日 4 废件上限与日赛 UTC+8 每日 1 次防刷、旧存档迁移与 `memoryOnly` 隔离、`oilFloor` 物理与 `predictImpactEnergy` 一致且 `trackMod === undefined` 逐 bit 等价；`music.test.ts`（12 用例）覆盖 `resetToCueMusic()` 切回主模式主题与总线增益。
 - [x] **② 求解器双向护栏全绿（战役 + 主线）**：`balance.balance.test.ts`（11/11）+ `campaign.balance.test.ts`（5/5）全绿（`package.json` `test:balance` 已登记 `campaign.balance.test.ts`），验证区 1–2 全部 10 关（含 `1-4` / `2-4` 传送带关）上下限双过；注：`bash scripts/run-gate.sh balance` 中的 `lab.balance.test.ts` 保持既有 `main` 遗留 `lab-06`/`lab-08` G10b 状态。
-- [x] **③ 下游消费与端到端真实路径全绿**：新建 `scripts/e2e-campaign.mjs` 在三视口（1280×800 / 1366×768 / 390×844）与中英文下跑通 65/65 项：首访工位 → 1-1 真实拖拽过关（灭第 1 灯 + 残骸 3 选 1 拆件）→ 车库升星至 ★2 → 自由搭配/移槽闯 1-2 → 区 2 `oilFloor` 过关与 `crawler` 解锁 → 2-5 通关发证 → 进入肉鸽/日赛并通过 `☰` 返回工位（连续切 3 次无 WebGL 报错/无重复发车/BGM 正常），三视口截图人工复核无重叠、无裁切、无英文溢出。
-- [x] **④ 门禁与既有套件全量回归**：`bash scripts/run-gate.sh typecheck`、`bash scripts/run-gate.sh build-budget`（JS gzip `335.4KB <= 500KB`、0 博彩词、0 外链、`packages/core` 零 `three`/DOM/Worker 引用）、`scripts/e2e-two-page.mjs`（`?mode=rogue`，929/929）与 `scripts/e2e-lab.mjs`（`?lab=1`，198/198）全部通过。
-- [x] **⑤ 文档同步与边界收口**：更新 `README.md` 反映统一工位与战役入口（`AGENTS.md` 严守不擅改铁律，已产出建议待用户确认），验证 `?vs=CODE`、`?mode=rogue`、`?lab=1` 全部正常，八关表第 4/5/6/8 关填写完整，本 plan 状态字段改为 `done`。
+- [x] **③ 下游消费与端到端真实路径全绿**：新建 `scripts/e2e-campaign.mjs` 在三视口（1280×800 / 1366×768 / 390×844）与中英文下跑通 65/65 项：首访工位 → 1-1 真实拖拽过关（灭第 1 灯 + 残骸 3 选 1 拆件）→ 车库升星至 ★2 → 自由搭配/移槽闯 1-2 → 区 2 `oilFloor` 过关与 `crawler` 解锁 → 2-5 通关发证 → 进入肉鸽/日赛并通过 `☰` 返回工位（连续切 3 次无 WebGL 报错/无重复发车/BGM 正常）。
+- [x] **④ 门禁与既有套件全量回归**：`typecheck`、`build-budget`（0 博彩词、0 外链、`packages/core` 零 `three`/DOM/Worker 引用）、`scripts/e2e-two-page.mjs`（`?mode=rogue`，929/929）与 `scripts/e2e-lab.mjs`（`?lab=1`，198/198）全部通过。
+- [x] **⑤ 文档同步与边界收口**：更新 `README.md` 反映统一工位与战役入口，`AGENTS.md` 方案索引与目录所有权经用户确认后同步，验证 `?vs=CODE`、`?mode=rogue`、`?lab=1` 全部正常。
+
+**Phase 2（区 3–6）**
+
+- [x] **⑥ 三条环境词条在求解器里真实生效且旧路径零漂移**：`campaign.test.ts` 新增 4 条用例——`redHeat` 黄/红区震脱 ×1.6 且 `mult=1` 与旧签名逐 bit 一致、`shortTrack` 的 `railSpanOf` 收缩 half/end/spawn 且 `ClashSnapshot.rail` 生效、`fastClock` 把上限压到 `FAST_CLOCK_TICKS=540`（4.5s）、`trackMod === undefined` 仍与库存求解器逐 bit 等价。
+- [x] **⑦ 区 3–6 双向求解器护栏全绿**：`campaign.balance.test.ts` 9/9 通过——新增区 3–6 四护栏（最差 ★1 拆件分支每关仍可过关、★2 白件最多只过 ≤3 关、4 个传送带试玩关各 ≥2 条胜选路径、区 3–6 全部副星可达）；区 1–2 原五护栏未降级。
+- [x] **⑧ 首通奖励与终局认证幂等**：`campaign.test.ts` 验证区 6 三个解锁件首通即入库、重打不重发、`syncUnlockablesToMeta` 同步全部三件、`6-5` 只发一次《终局试车通行证》且存档往返后仍保留。
+- [x] **⑨ 端到端与全量回归**：`e2e-campaign.mjs` 80/80（新增 5 项：6 区 30 关齐全、4 个环境词条徽标、区 3–6 初始锁定、工位 dock 可滚动到最后一区、英文 30 关标题已翻译），`e2e-two-page.mjs` 929/929、`e2e-lab.mjs` 198/198 零破坏；三视口截图人工复核通过。
+- [x] **⑩ 包体与文档**：`build-budget` JS gzip `339.0KB <= 500KB`（Phase 2 增量约 4KB gzip）；`README.md` 30 关/四词条/双通行证口径与 `AGENTS.md` 主线方案索引同步。
 
 ---
 
-## 6. Phase 1 任务拆解（文件级 change-point 清单）
+## 6. 任务拆解（文件级 change-point 清单）
+
+> 上面四个步骤是 Phase 1；Phase 2 的拆解见本节末尾「Phase 2 任务拆解」。
 
 ### 步骤 1：`packages/core/` 战役核心规则、`oilFloor` 物理、3 解锁件 ★3 与区 1–2 关卡数据
 - `packages/core/src/clashTypes.ts`
@@ -250,12 +263,44 @@ export interface CampaignSave {
 - 完成标志：`e2e-campaign.mjs`（65/65）、`e2e-two-page.mjs`（929/929）、`e2e-lab.mjs`（198/198）及门禁全绿，经 `Code Reviewer` 与 `check-agents` 收尾后归档本 plan 为 `done`
 - 依赖：步骤 3
 
+### Phase 2 任务拆解（区 3–6 共 20 关 + 3 条环境词条，2026-12-14 完成）
+
+- `packages/core/src/clashTypes.ts`
+  - [x] 新增 `RailSpan`（`half` / `end` / `spawn`）；`ClashSnapshot` 增加 `rail` 与 `maxTicks`，HUD 轨道条与相机/阴影/碎屑据此换算
+- `packages/core/src/clash.ts`
+  - [x] `railSpanOf(trackMod)` / `maxTicksOf(trackMod)`：`shortTrack` 轨道 ×0.78，`fastClock` 540 ticks（4.5 s），其余词条返回库存轨与 720 ticks
+  - [x] `ClashSolver` 持有实例级 `rail` 与 `maxTicks`：出生点、`checkBounds`、`integrateCar` 的落轨判定、`groundHeight`（碎屑落点）、`oilZoneFor` 与 `checkTimeout` 全部改读实例值
+  - [x] `shakeOffChance(oc, mult = 1)` + `shakeOffMultOf(trackMod)`：`redHeat` 黄/红区 ×1.6（`SHAKEOFF_CHANCE_CAP = 0.9` 封顶），`mult === 1` 与旧签名逐 bit 等价
+  - [x] `predictImpactEnergy` 透传实例轨与实例时限，LED 预测与实测首撞仍严格一致
+- `packages/core/src/lab.ts`
+  - [x] `labEdgeDistance(x, half = 3.4)` 支持短轨，`campaign.runCampaignStage` 改为按快照 `rail.half` 统计最近出界距离
+- `packages/core/src/campaign.ts`
+  - [x] `CampaignSave.phase2Certified`、`SettleClearResult.phase2CertifiedNow` / `unlockableAdded`，`CampaignStage.certifiesPhase2` 与 `unlockableReward`
+  - [x] `settleStageClear` 发放解锁件（幂等，重打不再发）并同步 `phase2Certified`
+- `packages/core/src/campaignLevels.ts`
+  - [x] `CAMPAIGN_ZONES` 6 区全部 `available: true`（`availableInPhase1` → `available`）
+  - [x] 新增区 3–6 共 20 关（3 关自由配装 + 1 关传送带试玩 + 1 关 Boss），区 3 解锁 `feather`，区 6 三个解锁件作首通奖励，`6-5` 颁发《终局试车通行证》
+  - [x] 敌车重调至双向求解器护栏：守区 Boss 走满装履带硬壳，普通关保证 ★2 白件不能平推
+- `packages/core/src/i18n.ts`
+  - [x] 新增 20 条关卡名/引导（中英各一套）、`phase2CertBadge/Title/Desc`、`unlockableRewardBanner`
+- `packages/scene/src/stageDressing.ts` / `clashVfx.ts` / `clashScene.ts`
+  - [x] `StageDressing.setRailEnd()`、`ClashVfx.setRailEnd()`、`clashScene.buildRail(half, end)`：`shortTrack` 时轨道床/校准线/端部缓冲块重建，接触阴影与碎屑落点跟着缩短
+- `packages/ui/src/labHud.ts` / `hubHud.ts`
+  - [x] 战役结果页展示《终局试车通行证》与「入库新件」；HUD 轨道条按 `railHalf` 换算（`CampaignStageHudState.railHalf`）
+  - [x] 工位地图 6 区全量展开，无「Phase 2 施工中」预告位时底部行切成单列
+- `src/campaign.ts`
+  - [x] `clashFrameState.railHalf` 由 `liveClash.getSnapshot().rail.half` 注入，`settlement` 透传 `phase2CertifiedNow` / `unlockableAdded`
+- `scripts/e2e-campaign.mjs`
+  - [x] 新增 4 项工位断言（6 区 30 关、4 个环境词条徽标、区 3–6 初始锁定、dock 可滚动到最后一区）与 1 项英文 30 关标题已翻译
+- 完成标志：`bash scripts/run-gate.sh typecheck && bash scripts/run-gate.sh test && bash scripts/run-gate.sh build-budget && npx vitest run packages/core/src/__tests__/campaign.balance.test.ts` 全绿 + `e2e-campaign.mjs` 70/70
+- 依赖：Phase 1
+
 ---
 
 ## 7. 工作量估计
 
-- **Phase 1（本批拟实施）**：步骤 1（Core 规则、物理词条与 10 关双向求解器）→ 步骤 2（音频复位、场景与工位/车库 UI）→ 步骤 3（单一 App Shell 合流）→ 步骤 4（三视口 E2E 与全量回归），约 4 个开发切片。
-- **Phase 2（后续批次）**：区 3–6 共 20 关 + 4 条剩余环境词条 + 求解器双护栏验证 + 决定是否退役 `src/lab.ts`，约 2 个切片。
+- **Phase 1（已完成）**：步骤 1（Core 规则、物理词条与 10 关双向求解器）→ 步骤 2（音频复位、场景与工位/车库 UI）→ 步骤 3（单一 App Shell 合流）→ 步骤 4（三视口 E2E 与全量回归），约 4 个开发切片。
+- **Phase 2（已完成 2026-12-14）**：区 3–6 共 20 关 + 4 条环境词条中的 3 条（`redHeat` / `shortTrack` / `fastClock`，`oilFloor` 已在 Phase 1 落地）+ 求解器双护栏验证；`src/lab.ts` 与 `?lab=1` 选择**保留归档**（不退役：`e2e-lab.mjs` 198 项继续零破坏，独立于战役痛点）。约 1 个切片（含数值重调）。
 - **Phase 3（后续批次）**：GATE-0 终极红区冲闸战演出 + 正式版《0 号出厂证》+ 全图鉴满星收口，约 1–2 个切片。
 
 ---
