@@ -237,28 +237,48 @@ export function createClashScene(
 
   const deck: ConsoleDeck = createConsoleDeck(W, Math.max(1, H - PREP_BAR_PX), {
     locale,
-    makePart: (part) => loader.createPart(part, 1),
+    makePart: (part, star = 1) => loader.createPart(part, star),
   });
   deck.scene.environment = env.texture;
 
   const vfx = new ClashVfx(stage);
 
   // ---- static stage dressing ------------------------------------------
-  const stageOwned: THREE.Object3D[] = [];
-  const mkBox = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): THREE.Mesh => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshToonMaterial({ color }));
+  // the rail is a raised bed: a machine that leaves its end lands on the desk 0.35 m below.
+  // `shortTrack` shrinks it, so the bed, the two calib lines and the end bumpers live in one group
+  // that is rebuilt whenever the clash runs on a shorter rail.
+  const railGeos: THREE.BufferGeometry[] = [];
+  const railMats: THREE.Material[] = [];
+  let railGroup = new THREE.Group();
+  let railSpanEnd = TRACK_END;
+  stage.add(railGroup);
+  const railBox = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): THREE.Mesh => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mat = new THREE.MeshToonMaterial({ color });
+    railGeos.push(geo);
+    railMats.push(mat);
+    const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
-    stage.add(m);
-    stageOwned.push(m);
+    railGroup.add(m);
     return m;
   };
-  // the rail is a raised bed: a machine that leaves its end lands on the desk 0.35 m below
-  mkBox(2 * TRACK_END, -DESK_LEVEL, 1.7, 0x454952, 0, DESK_LEVEL / 2, 0);
-  mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, 0.82);
-  mkBox(2 * TRACK_END, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, -0.82);
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 4; i++) mkBox(0.12, 0.1, 1.7, i % 2 ? PALETTE.charcoal : PALETTE.safetyOrange, s * (TRACK_HALF + i * 0.12), 0.01, 0);
-  }
+  const buildRail = (half: number, end: number): void => {
+    railGroup.removeFromParent();
+    for (const g of railGeos) g.dispose();
+    for (const m of railMats) m.dispose();
+    railGeos.length = 0;
+    railMats.length = 0;
+    railGroup = new THREE.Group();
+    stage.add(railGroup);
+    railSpanEnd = end;
+    railBox(2 * end, -DESK_LEVEL, 1.7, 0x454952, 0, DESK_LEVEL / 2, 0);
+    railBox(2 * end, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, 0.82);
+    railBox(2 * end, 0.04, 0.06, PALETTE.calibYellow, 0, 0.01, -0.82);
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 4; i++) railBox(0.12, 0.1, 1.7, i % 2 ? PALETTE.charcoal : PALETTE.safetyOrange, s * (half + i * 0.12), 0.01, 0);
+    }
+  };
+  buildRail(TRACK_HALF, TRACK_END);
   // workshop wall, floor, props and the machines' contact shadows
   const dressing = createStageDressing(stage);
 
@@ -633,7 +653,7 @@ export function createClashScene(
     let b: WorldBox | null = null;
     for (const rec of blocks.values()) {
       const o = rec.obj.position;
-      if (o.y < -0.2 || o.y > 3 || o.x < a.x0 || o.x > TRACK_END + 1) continue;
+      if (o.y < -0.2 || o.y > 3 || o.x < a.x0 || o.x > railSpanEnd + 1) continue;
       b = b
         ? { x0: Math.min(b.x0, o.x - 0.3), x1: Math.max(b.x1, o.x + 0.3), y0: Math.min(b.y0, o.y - 0.25), y1: Math.max(b.y1, o.y + 0.42) }
         : { x0: o.x - 0.3, x1: o.x + 0.3, y0: o.y - 0.25, y1: o.y + 0.42 };
@@ -661,8 +681,8 @@ export function createClashScene(
     const y0 = Math.min(b.y0, -0.1);
     const cx = (b.x0 + b.x1) / 2;
     // flew past the end of the rail: keep the rail end in the frame
-    if (cx > TRACK_END) x0 = Math.min(x0, TRACK_END - 0.6);
-    if (cx < -TRACK_END) x1 = Math.max(x1, -TRACK_END + 0.6);
+    if (cx > railSpanEnd) x0 = Math.min(x0, railSpanEnd - 0.6);
+    if (cx < -railSpanEnd) x1 = Math.max(x1, -railSpanEnd + 0.6);
     if (side === 'enemy' && !enemy.root.visible) {
       // wall round: the blocks still standing near the rail
       for (const rec of blocks.values()) {
@@ -683,13 +703,14 @@ export function createClashScene(
   let winnerSide: Side | null = null;
   let shakeT = 0;
 
-  /** Canvas height the prep page works with: everything above the DOM start-battle bar. */
-  const prepHeight = (): number => Math.max(1, H - PREP_BAR_PX);
+  /** Canvas height the prep page works with: everything above the DOM start-battle bar (hub hides bar). */
+  const prepHeight = (): number => Math.max(1, H - (build?.hubMode ? 0 : PREP_BAR_PX));
+  const deckHeight = (): number => (build?.hubMode ? 0 : consoleHeightFor(W, prepHeight()));
   /** Stage height on the prep page (above the deck). */
   /** DOM rows (info strip, overclock, chips) stacked between the deck and the stage. */
-  const prepReserve = (): number => (build ? prepReserveAbove(build.round, build.knobVisible) : prepReserveAbove(1, false));
-  const prepStageHeight = (): number => Math.max(1, prepHeight() - consoleHeightFor(W, prepHeight()) - prepReserve());
-  const buildFraming = (): Framing => computeFraming(W, prepHeight(), 'build', 0, 0, 0, prepReserve());
+  const prepReserve = (): number => (build ? (build.prepReservePx ?? prepReserveAbove(build.round, build.knobVisible)) : prepReserveAbove(1, false));
+  const prepStageHeight = (): number => Math.max(1, prepHeight() - deckHeight() - prepReserve());
+  const buildFraming = (): Framing => computeFraming(W, prepHeight(), 'build', 0, 0, 0, prepReserve(), 0, NO_INSETS, null, Boolean(build?.hubMode));
   /** Battle page: the stage fills the canvas; no deck, no bar. */
   function stageHeight(): number {
     return mode === 'clash' ? H : prepStageHeight();
@@ -700,7 +721,7 @@ export function createClashScene(
     overlayCam.right = W;
     overlayCam.top = H;
     overlayCam.updateProjectionMatrix();
-    deck.resize(W, prepHeight());
+    if (!build?.hubMode) deck.resize(W, prepHeight());
     const f = buildFraming();
     applyFraming(buildCam, f, W / prepStageHeight());
     // A mid-clash resize (mobile URL bar) must not touch the run, mode or battlefield.
@@ -751,6 +772,12 @@ export function createClashScene(
     mode = 'build';
     stopRun(false);
     clearBattlefield();
+    // Leaving a `shortTrack` clash restores the stock rail: the prep page always stands on the full bed.
+    if (railSpanEnd !== TRACK_END) {
+      buildRail(TRACK_HALF, TRACK_END);
+      dressing.setRailEnd(TRACK_END);
+      vfx.setRailEnd(TRACK_END);
+    }
     winnerSide = null;
     player.face.reset();
     player.root.position.set(0, 0, 0);
@@ -774,7 +801,14 @@ export function createClashScene(
     }
     gantry.visible = true;
     dimTarget = b.spotlight ? 0.62 : 0;
-    applyFraming(buildCam, buildFraming(), W / prepStageHeight());
+    if (!b.hubMode) deck.resize(W, prepHeight());
+    const f = buildFraming();
+    applyFraming(buildCam, f, W / prepStageHeight());
+    camNow.x = f.x;
+    camNow.y = f.y;
+    camNow.z = f.z;
+    camNow.lookX = f.lookX;
+    camNow.lookY = f.lookY;
     namePlate.mesh.visible = false; // the top bar already says round and opponent
     deck.setBuild(b);
     deck.setLocale(locale);
@@ -838,6 +872,13 @@ export function createClashScene(
     run = { clash, doneFired: false };
     const initial = clash.getSnapshot();
     lastSnap = initial;
+    // `shortTrack` runs on a shorter rail: rebuild the bed and move the desk line inwards so the
+    // camera, the shadows and the falling debris all agree with the solver's new bounds.
+    if (initial.rail.end !== railSpanEnd) {
+      buildRail(initial.rail.half, initial.rail.end);
+      dressing.setRailEnd(initial.rail.end);
+      vfx.setRailEnd(initial.rail.end);
+    }
     applySnapshot(initial);
     // The glide into the battle shot starts where the prep page left the player's machine: the
     // camera first looks at it at its spawn point (same size, centred), then widens to the pair.
@@ -1457,7 +1498,7 @@ export function createClashScene(
   const onDown = (e: PointerEvent): void => {
     gestured = true;
     callbacks.onUserGesture();
-    if (disposed || drag || mode !== 'build' || !build) return;
+    if (disposed || drag || mode !== 'build' || !build || build.hubMode) return;
     const p = localPoint(e);
     const hit = deck.hitTest(p.x, p.y);
     if (!hit) {
@@ -1914,8 +1955,8 @@ export function createClashScene(
     const stageH = stageHeight();
     const battle = mode === 'clash';
     // Prep page, bottom-up: DOM bar strip, then the deck, then the stage. Battle page: stage only.
-    const barH = battle ? 0 : PREP_BAR_PX;
-    const consoleH = battle ? 0 : consoleHeightFor(W, prepHeight());
+    const barH = battle || build?.hubMode ? 0 : PREP_BAR_PX;
+    const consoleH = battle ? 0 : deckHeight();
     const reserve = battle ? 0 : prepReserve();
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, W, H);
@@ -1927,7 +1968,7 @@ export function createClashScene(
     updateOutlineResolution(W, stageH);
     renderer.render(stage, stageCam);
 
-    if (!battle) {
+    if (!battle && !build?.hubMode) {
       renderer.clearDepth();
       renderer.setViewport(0, barH, W, consoleH);
       renderer.setScissor(0, barH, W, consoleH);
@@ -2158,7 +2199,7 @@ export function createClashScene(
     },
     kick,
     getScreenPoints,
-    getConsoleHeight: () => (mode === 'clash' ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
+    getConsoleHeight: () => (mode === 'clash' || build?.hubMode ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
     isPortrait: () => isPortraitViewport(W, H),
     getSettleFocus() {
       if (mode !== 'clash' || !settleSide) return null;

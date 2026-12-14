@@ -96,6 +96,8 @@ async function run(label, viewport, touch) {
     const el = page.locator(sel).first();
     await el.waitFor({ state: 'visible', timeout: 10000 });
     if (touch) {
+      // a real finger scrolls a long list first (the order list runs past a phone screen)
+      await el.scrollIntoViewIfNeeded();
       const b = await el.boundingBox();
       await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
     } else await el.click();
@@ -209,7 +211,14 @@ async function run(label, viewport, touch) {
     panel: [...document.querySelectorAll('.lab-goal .lg-animated')].filter((el) => el.getAnimations().length > 0).length,
   }));
   check(`${label}: the goal animation is live on both cars`, anim.all > 0 && anim.panel >= 2, JSON.stringify(anim));
-  check(`${label}: brief lists one row per star (main goal + 1 bonus)`, (await page.locator('.lab-brief .lab-star').count()) === 2);
+  // order board: rival + client line on the head, the star badge opens one row per star
+  const boardText = await page.evaluate(() => document.querySelector('.lab-board')?.textContent ?? '');
+  check(`${label}: the order board names the rival and shows the star badge`, boardText.includes('@DUCK_LORD') && boardText.includes('最佳 0/2'), boardText);
+  check(`${label}: the goal caption sits over the animation`, (await page.evaluate(() => document.querySelector('.lab-goalcap')?.textContent ?? '')).includes('把对手车推下轨道'));
+  await tapDom('.lab-badge');
+  check(`${label}: the star badge lists one row per star (main goal + 1 bonus)`, (await page.locator('.lab-pop.is-open .lab-star').count()) === 2);
+  await tapDom('.lab-badge');
+  check(`${label}: a second tap closes the star list`, (await page.locator('.lab-pop.is-open').count()) === 0);
 
   // ---- build-page layout + quiet sockets: pale rings, marker headroom, pips ----------------------
   const PALE = [214, 189, 88];
@@ -226,7 +235,7 @@ async function run(label, viewport, touch) {
       const r = el.getBoundingClientRect();
       return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width };
     };
-    return { canvas: box('canvas'), goal: box('.lab-goal'), oc: box('.lab-oc'), brief: box('.lab-brief'), pips: box('.lab-pips') };
+    return { canvas: box('canvas'), goal: box('.lab-goal'), board: box('.lab-board'), oc: box('.lab-oc'), pips: box('.lab-pips') };
   });
   const cR = rects.canvas;
   const pagePt = (q) => ({ x: cR.l + q.x, y: cR.t + q.y });
@@ -238,10 +247,12 @@ async function run(label, viewport, touch) {
     const c = pagePt(q);
     return { l: c.x - 5, t: c.y - 5, r: c.x + 5, b: c.y + 5 };
   });
-  const goalHits = [frame, rects.oc, rects.brief, ...cardRects].filter((b) => overlaps(rects.goal, b));
-  check(`${label}: the goal picture never meets the car, the overclock row, the brief or a crate card`, goalHits.length === 0, JSON.stringify(goalHits));
-  const pipHits = [rects.brief, rects.oc, ...cardRects].filter((b) => overlaps(rects.pips, b));
-  check(`${label}: the slot pips sit on the launch row clear of brief, overclock row and crate cards`, !!rects.pips && rects.pips.w > 0 && pipHits.length === 0, JSON.stringify(pipHits));
+  const goalHits = [frame, rects.oc, ...cardRects].filter((b) => overlaps(rects.goal, b) || overlaps(rects.board, b));
+  check(`${label}: the order board and goal picture never meet the car, the power panel or a crate card`, goalHits.length === 0, JSON.stringify(goalHits));
+  const ocHits = [frame, ...cardRects].filter((b) => overlaps(rects.oc, b));
+  check(`${label}: the power panel never covers the car or a crate card`, ocHits.length === 0, JSON.stringify(ocHits));
+  const pipHits = [rects.oc, ...cardRects].filter((b) => overlaps(rects.pips, b));
+  check(`${label}: the slot pips sit on the launch row clear of the power panel and crate cards`, !!rects.pips && rects.pips.w > 0 && pipHits.length === 0, JSON.stringify(pipHits));
   const bandProbes = [];
   for (let x = rects.goal.l + 12; x < rects.goal.r - 12; x += 10) bandProbes.push({ name: 'band', x, y: rects.goal.b + 6 });
   const band = await sample(bandProbes);
@@ -467,6 +478,49 @@ async function run(label, viewport, touch) {
   });
   check(`${label}: the lost run locks the bonus rows (no stars inside)`, !!lock && /过关后才评加星/.test(lock.head) && !lock.stars && lock.rows === 1, JSON.stringify(lock));
   check(`${label}: the lost run's "this shot" keeps only the main star and a lock`, (await page.locator('.lab-result__stars .lab-lock__ico').count()) >= 1);
+
+  // ---- order 3 (overdrive lesson): hint → default launch fails → "Tune overdrive" → ×1.10 clears -------
+  await openOrder('lab-03');
+  await install('mag_thief', 'front');
+  await install('rocket', 'back');
+  s = await st();
+  check(`${label}: order 3 holds the lesson set`, s.selection.length === 2, JSON.stringify(s.selection));
+  const tip = async () => page.evaluate(() => ({ cls: document.querySelector('.lab-oc__tip')?.className ?? '', text: document.querySelector('.lab-oc__tip')?.textContent ?? '', mark: !!document.querySelector('.lab-oc__mark.is-on') }));
+  const t0 = await tip();
+  check(`${label}: the power panel suggests two steps right to ×1.10, with the target mark`, t0.cls.includes('is-nudge') && t0.text.includes('×1.10') && t0.mark, JSON.stringify(t0));
+  await tapDom('.lab-bar [data-act="launch"]');
+  check(`${label}: order 3 at ×1.00 reaches the result`, await waitFor(async () => (await st()).view === 'result', 30000));
+  const fail3 = await page.evaluate(() => ({
+    advice: document.querySelector('.lab-advice__text')?.textContent ?? '',
+    primary: document.querySelector('.lab-result .pb-btn--primary')?.getAttribute('data-act') ?? '',
+    next: !!document.querySelector('.lab-result [data-act="next"]'),
+    reads: document.querySelector('.lab-result__reads')?.textContent ?? '',
+  }));
+  check(
+    `${label}: the miss says "two steps right, try ×1.10", leads with Tune overdrive, offers no next order`,
+    (await st()).lab.lastResult?.cleared === false && fail3.advice.includes('×1.10') && fail3.primary === 'tune' && !fail3.next && fail3.reads.includes('×1.00'),
+    JSON.stringify(fail3),
+  );
+  await shot('07b-order3-miss');
+  await tapDom('.lab-result [data-act="tune"]');
+  s = await st();
+  check(`${label}: Tune overdrive goes back to the same car with the power panel pulsing`, s.view === 'build' && s.selection.length === 2 && (await page.locator('.lab-oc.is-focus').count()) === 1, JSON.stringify(s.selection));
+  const r3 = await page.locator('.pb-oc__range').boundingBox();
+  const at110 = { x: r3.x + 17 + ((r3.width - 34) * 2) / 31, y: r3.y + r3.height / 2 };
+  if (touch) await page.touchscreen.tap(at110.x, at110.y);
+  else await page.mouse.click(at110.x, at110.y);
+  await sleep(300);
+  s = await st();
+  const t1 = await tip();
+  check(`${label}: a real tap on the slider lands on ×1.10 and the tip says launch`, Math.abs(s.overclock - 1.1) < 1e-6 && t1.text.includes('×1.10') && !t1.mark, JSON.stringify({ oc: s.overclock, t1 }));
+  await tapDom('.lab-bar [data-act="launch"]');
+  check(`${label}: order 3 at ×1.10 reaches the result`, await waitFor(async () => (await st()).view === 'result', 30000));
+  s = await st();
+  check(`${label}: order 3 cleared at ×1.10, tutorial star 1/1`, s.lab.lastResult?.cleared === true && s.lab.lastResult.overclock === 1.1 && (await page.locator('.lab-result__this .lab-st.is-on').count()) === 1, JSON.stringify(s.lab.lastResult));
+  await shot('07c-order3-clear');
+  await tapDom('.lab-result [data-act="orders"]');
+  const card3 = await page.evaluate(() => document.querySelector('[data-arg="lab-03"]')?.textContent ?? '');
+  check(`${label}: the list shows order 3 as Tutorial 1/1`, card3.includes('教学 1/1'), card3);
 
   // ---- English: no Chinese left ---------------------------------------------------------------------
   await page.goto(`${BASE}/?lab=1&test=1&seed=7&lang=en`);

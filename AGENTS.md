@@ -1,15 +1,15 @@
 # RIG-0 仓库工作规则
 
-> 本仓库为 `whyiyhw/rig-zero`（Tripothon S1.5 Game Jam 参赛项目）。所有面向本仓工作的 agent 必须遵守以下契约；当前主线实施方案见 `docs/plans/2026-12-06-rig-zero-v2-plan.md`。
+> 本仓库为 `whyiyhw/rig-zero`（Tripothon S1.5 Game Jam 参赛项目）。所有面向本仓工作的 agent 必须遵守以下契约；当前主线实施方案见 `docs/plans/2026-12-14-rig-zero-breakout-campaign-plan.md`（历史基线保留 `docs/plans/2026-12-06-rig-zero-v2-plan.md`）。
 
 ## 目录所有权（并行隔离）
-- `packages/core/`：纯 TS 确定性 2.5D 单轨物理、道具/羁绊、`?vs=CODE`、契约定义与 `i18n` 词典。**禁止** import `three`、DOM 或 WebWorker API。
-- `packages/scene/`：Three.js 渲染、Toon+Outline 着色、LED `CanvasTexture`、发车/超频操纵台、Pointer Events 拖拽吸附。
+- `packages/core/`：纯 TS 确定性 2.5D 单轨物理、道具/羁绊、`?vs=CODE`、契约定义与 `i18n` 词典；战役内核（`campaign.ts` 存档/拆件/升星、`campaignLevels.ts` 关卡表、`clashTypes.ts` 的 `TrackMod` 环境词条）。**禁止** import `three`、DOM 或 WebWorker API。
+- `packages/scene/`：Three.js 渲染、Toon+Outline 着色、LED `CanvasTexture`、发车/超频操纵台、Pointer Events 拖拽吸附、工位态 0 号骨架与零件星级渲染。
 - `packages/audio/`：纯 Web Audio API 工业合成器音效（零大音频文件，首次用户手势解锁）。
 - `packages/assets/`：`manifest.json`、Tripo GLB、`scripts/optimize.mjs`、`src/loader.ts` 与潮玩程序化部件工厂（`proceduralParts.ts`）。
-- `packages/ui/`：极薄原生 DOM HUD（双语切换、6 轮与完整性状态、折叠悬赏卡、`UNIT CODEX`、《出厂/报废证》、异步幽灵客户端）。
+- `packages/ui/`：极薄原生 DOM HUD（双语切换、6 轮与完整性状态、折叠悬赏卡、`UNIT CODEX`、《出厂/报废证》、异步幽灵客户端；战役侧 `hubHud.ts` 零号调机台工位与 `campaignStorage.ts` 持久存档）。
 - `functions/`：Cloudflare Pages Functions + KV 异步幽灵接口（独立 `functions/tsconfig.json`，仅相对导入 `packages/core/`、禁止 DOM）。
-- `src/`：极薄装配入口（仅骨架卡与汇流卡修改；并行卡不得触碰 `src/main.ts`）。
+- `src/`：极薄装配入口（单一 `AppShell`：`main.ts`；默认 `/` 进零号工位，`campaign.ts` 承载战役路由与 `?mode=rogue` / `?vs=CODE` / `?lab=1` 分流；`testBridge.ts` 提供只读测试桥接。并行卡不得触碰 `src/main.ts`）。
 
 ## 依赖与合并闸
 - 本机 `node`/`npm` 可能位于 `$HOME/.nvm`，**所有门禁与验证统一走 `bash scripts/run-gate.sh <typecheck|test|balance|build-budget>`**（自动加载 nvm 并在 `package-lock.json` 变化或缺失 `node_modules` 时执行 `npm ci --prefer-offline`）。

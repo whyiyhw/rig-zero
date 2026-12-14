@@ -512,8 +512,8 @@ function paintBlob(): HTMLCanvasElement | null {
 }
 
 /** The surface under a machine at `x`: the rail, or the desk beyond its ends. */
-export function surfaceAt(x: number): number {
-  return Math.abs(x) <= TRACK_END + 0.15 ? 0 : DESK_LEVEL;
+export function surfaceAt(x: number, railEnd: number = TRACK_END): number {
+  return Math.abs(x) <= railEnd + 0.15 ? 0 : DESK_LEVEL;
 }
 
 /** Opacity and scale of a contact shadow for a body `h` metres above its surface. Pure, for tests. */
@@ -536,6 +536,8 @@ export function propImpulse(propX: number, impactX: number, strength: number): n
 export interface StageDressing {
   /** Updates a machine's contact shadow; `y` is the height of its body origin above the rail top (m). */
   setShadow(side: 'player' | 'enemy', x: number, y: number, visible: boolean): void;
+  /** Shortens the rail the shadows land on (`shortTrack`); the stock 5.9 m end is the default. */
+  setRailEnd(end: number): void;
   /** Shakes, jumps and topples nearby workshop props + hanging beacons on impact. */
   jolt(impactX: number, strength: number, reducedMotion?: boolean): void;
   /** Drives the overhead emergency warning beacons (`0` = off, `0..1` = hazard intensity). */
@@ -704,6 +706,8 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
     mats.push(p.material as THREE.Material);
   }
   let alarmLevel = 0;
+  /** Rails shorter than the stock one (`shortTrack`) move the desk line inwards. */
+  let railEnd = TRACK_END;
 
   // contact shadows
   const blobCanvas = paintBlob();
@@ -735,12 +739,15 @@ export function createStageDressing(stage: THREE.Scene): StageDressing {
         sh.mesh.visible = false;
         return;
       }
-      const surface = surfaceAt(x);
+      const surface = surfaceAt(x, railEnd);
       const look = shadowLook(y - surface);
       sh.mesh.visible = look.opacity > 0.01;
       sh.mat.opacity = look.opacity;
       sh.mesh.scale.set(look.scale, look.scale, 1);
       sh.mesh.position.set(x, surface + 0.02, 0);
+    },
+    setRailEnd(end) {
+      railEnd = Math.max(1, end);
     },
     jolt(impactX, strength, reducedMotion = false) {
       if (reducedMotion) return;

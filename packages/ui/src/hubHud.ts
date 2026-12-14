@@ -1,0 +1,815 @@
+/**
+ * RIG-0 Zero Bay Hub & Wreck Salvage HUD:
+ * - GATE-0 6-lamp lockdown bar + 6-slot Prototype Zero progress strip
+ * - Zone 1-2 stage map + Zone 3-6 Phase-2 preview + Rogue Endurance & Daily dock
+ * - Garage inventory, deterministic ★1->★2->★3 welding & seen-blueprint ★1 welding drawer
+ * - Post-clash 3-pick-1 Wreck Salvage modal
+ *
+ * Every visible string reads from `MESSAGES[locale]`. Thin DOM shell with hash-diffed sections.
+ */
+import {
+  canUpgradePart,
+  canWeldBlueprint,
+  isRogueUnlocked,
+  isStageUnlocked,
+  prototypeCount,
+  prototypeSlotsView,
+  upgradeCost,
+  weldCostOf,
+  type CampaignSave,
+  type CampaignStage,
+  type CampaignZoneSpec,
+} from '@core/campaign';
+import { CHASSIS_IDS, PART_IDS, type PartId } from '@core/clashTypes';
+import { formatMessage, LOCALES, MESSAGES, type Locale } from '@core/i18n';
+import { CAMPAIGN_ZONES } from '@core/campaignLevels';
+import { TOPBAR_PX } from '@core/layout';
+import { PART_SPECS } from '@core/parts';
+import { renderLangButton, renderLangSheet, renderMuteButton } from './brawlerHud';
+import { getLocale, setLocale as setSharedLocale } from './locale';
+import { actionOf, ensureStyles, esc, type HostElement } from './uiKit';
+
+export interface HubHudState {
+  readonly view: 'hub' | 'salvage';
+  readonly save: CampaignSave;
+  readonly stages: readonly CampaignStage[];
+  readonly nextStageId: string;
+  readonly garageOpen: boolean;
+  readonly salvage?: {
+    readonly stage: CampaignStage;
+    readonly options: readonly PartId[];
+  } | null;
+}
+
+export interface HubHudActions {
+  onPlayStage?(stageId: string): void;
+  onPickSalvage?(part: PartId): void;
+  onUpgradePart?(part: PartId): void;
+  onWeldBlueprint?(part: PartId): void;
+  onStartRogue?(): void;
+  onStartDaily?(): void;
+  onToggleGarage?(open: boolean): void;
+  onToggleMute?(): void;
+  onLocaleChange?(locale: Locale): void;
+}
+
+export interface HubHud {
+  readonly element: HTMLElement;
+  render(state: HubHudState, muted: boolean): void;
+  setLocale(locale: Locale): void;
+  isModalOpen(): boolean;
+  dockHeight(): number;
+  dispose(): void;
+}
+
+const HUB_STYLE_ID = 'hub-styles';
+
+const HUB_CSS = `
+.hub-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #141416;
+}
+.hub-hud button, .hub-hud [data-act] { pointer-events: auto; }
+.hub-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  z-index: 4;
+}
+.hub-top {
+  position: relative;
+  min-height: ${TOPBAR_PX}px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(244, 244, 239, 0.94);
+  border-bottom: 2px solid #141416;
+  pointer-events: auto;
+}
+.hub-top__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+.hub-title {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.hub-gate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #141416;
+  color: #f4f4ef;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex: none;
+}
+.hub-lamps { display: inline-flex; align-items: center; gap: 4px; }
+.hub-lamp {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1.5px solid #090a0c;
+  background: #e53935;
+  box-shadow: 0 0 6px rgba(229, 57, 53, 0.85);
+}
+.hub-lamp.is-off {
+  background: #388e3c;
+  box-shadow: none;
+  opacity: 0.85;
+}
+.hub-certpill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #ffd000;
+  border: 1.5px solid #141416;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.hub-top__util {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.hub-scrap {
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: #ffd000;
+  border: 2px solid #141416;
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.hub-btn-garage {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hub-proto {
+  position: relative;
+  padding: 6px 10px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.hub-proto__tag {
+  background: rgba(20, 20, 22, 0.84);
+  color: #f4f4ef;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.hub-proto__tag.is-on {
+  background: #1a2e1d;
+  border-color: #66bb6a;
+  color: #e8f5e9;
+}
+.hub-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 54vh;
+  overflow-y: auto;
+  background: rgba(244, 244, 239, 0.96);
+  border-top: 2px solid #141416;
+  padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+  z-index: 3;
+}
+.hub-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 2px solid #141416;
+  background: #fff7cf;
+  font-size: 12px;
+  font-weight: 700;
+}
+.hub-banner__cta {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  font-weight: 900;
+}
+.hub-zones {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hub-zone {
+  background: #ffffff;
+  border: 2px solid #141416;
+  border-radius: 9px;
+  padding: 7px 9px;
+}
+.hub-zone__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.hub-zone__title { font-size: 12px; font-weight: 900; }
+.hub-zone__sub { font-size: 11px; color: #4f5259; }
+.hub-modchip {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffe0b2;
+  border: 1px solid #141416;
+  font-size: 10px;
+  font-weight: 900;
+}
+.hub-stagegrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.hub-stagebtn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 3px;
+  min-height: 54px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  border: 2px solid #141416;
+  background: #f6f6f2;
+  text-align: left;
+  cursor: pointer;
+  font-size: 11px;
+  color: #141416;
+}
+.hub-stagebtn.is-next {
+  background: #fff2b2;
+  box-shadow: 0 0 0 2px #ff5a1f inset;
+}
+.hub-stagebtn.is-cleared {
+  background: #eef7ee;
+}
+.hub-stagebtn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.hub-stagebtn__id {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 900;
+  font-size: 11px;
+}
+.hub-stagebtn__name {
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.hub-stagebtn__stars {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #b58900;
+}
+.hub-chip {
+  font-size: 9px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #141416;
+  color: #ffd000;
+  font-weight: 900;
+}
+.hub-bottomrow {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 8px;
+}
+.hub-bottomrow.is-single { grid-template-columns: 1fr; }
+.hub-previewgrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.hub-prevtile {
+  border: 1.5px dashed #8a8d94;
+  border-radius: 7px;
+  padding: 5px 6px;
+  background: #ededeb;
+  font-size: 10px;
+  color: #4f5259;
+}
+.hub-prevtile b { display: block; color: #141416; margin-bottom: 2px; }
+.hub-modedock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: stretch;
+  background: #ffffff;
+  border: 2px solid #141416;
+  border-radius: 9px;
+  padding: 7px 9px;
+}
+.hub-modedock__title {
+  width: 100%;
+  font-size: 11px;
+  font-weight: 900;
+}
+.hub-modedock__btn {
+  flex: 1 1 130px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 2px solid #141416;
+  background: #ffd000;
+  color: #141416;
+  cursor: pointer;
+}
+.hub-modedock__btn.is-daily { background: #e8eefc; }
+.hub-modedock__btn b { display: block; font-size: 12px; }
+.hub-modedock__btn span { display: block; font-size: 10px; opacity: 0.85; }
+.hub-modedock__locked {
+  font-size: 11px;
+  color: #55575c;
+  font-weight: 700;
+}
+.hub-modalback {
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 20, 22, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  pointer-events: auto;
+  z-index: 30;
+}
+.hub-modal {
+  width: min(680px, 100%);
+  max-height: 86vh;
+  overflow-y: auto;
+  background: #f4f4ef;
+  border: 3px solid #141416;
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hub-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hub-modal__title { font-size: 15px; font-weight: 900; }
+.hub-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+.hub-card {
+  background: #ffffff;
+  border: 2px solid #141416;
+  border-radius: 9px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+.hub-card__head { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 900; }
+.hub-card__sub { font-size: 11px; color: #4f5259; }
+.hub-salvagegrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.hub-salvagecard {
+  background: #ffffff;
+  border: 2px solid #141416;
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hub-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  border: 1.5px solid #141416;
+  background: #e9e9e4;
+}
+.hub-pill.is-new { background: #ffd000; }
+@media (max-width: 760px) {
+  .hub-stagegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hub-bottomrow { grid-template-columns: 1fr; }
+  .hub-previewgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hub-salvagegrid { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .hub-top { flex-wrap: wrap; padding: 5px 8px; gap: 5px; }
+  .hub-top__left { flex: 1 1 100%; justify-content: space-between; gap: 6px; }
+  .hub-top__util { flex: 1 1 100%; justify-content: flex-end; gap: 4px; }
+  .hub-title { font-size: 12px; }
+  .hub-gate { font-size: 10px; padding: 2px 6px; gap: 4px; }
+  .hub-lamp { width: 8px; height: 8px; }
+  .hub-scrap { padding: 2px 6px; font-size: 11px; }
+  .hub-btn-garage { min-height: 32px; padding: 0 7px; font-size: 11px; }
+  .hub-dock { max-height: 50vh; padding: 7px 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .hub-proto { padding: 4px 8px 0; gap: 4px; }
+  .hub-proto__tag { font-size: 10px; padding: 2px 5px; }
+}
+`;
+
+export function renderHubGate(locale: Locale, save: CampaignSave): string {
+  const C = MESSAGES[locale].campaign;
+  const slots = prototypeSlotsView(save);
+  const count = prototypeCount(save);
+  const lamps = slots
+    .map((s) => `<span class="hub-lamp${s.filled ? ' is-off' : ''}" title="${s.source ? esc(C.protoNames[s.source]) : esc(C.protoSlotEmpty)}"></span>`)
+    .join('');
+  const cert = save.phase1Certified ? `<span class="hub-certpill">${esc(save.phase2Certified ? C.phase2CertBadge : C.phase1CertBadge)}</span>` : '';
+  return (
+    `<div class="hub-gate" title="${esc(C.gateSub)}">` +
+    `<span>${esc(formatMessage(C.gateLamps, { n: count }))}</span>` +
+    `<span class="hub-lamps" aria-label="${esc(formatMessage(C.gateLamps, { n: count }))}">${lamps}</span>` +
+    `</div>${cert}`
+  );
+}
+
+export function renderHubProto(locale: Locale, save: CampaignSave): string {
+  const C = MESSAGES[locale].campaign;
+  return prototypeSlotsView(save)
+    .map((s) => {
+      const label = s.source ? C.protoNames[s.source] : C.protoSlotEmpty;
+      return `<span class="hub-proto__tag${s.filled ? ' is-on' : ''}">${esc(label)}</span>`;
+    })
+    .join('');
+}
+
+function stageStarsText(prog: CampaignSave['stages'][string] | undefined): string {
+  const s = prog?.stars ?? [false, false, false];
+  return s.map((on) => (on ? '★' : '☆')).join('');
+}
+
+export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonly CampaignStage[], nextStageId: string): string {
+  const C = MESSAGES[locale].campaign;
+  const activeZones = CAMPAIGN_ZONES.filter((z) => z.available);
+  const lockedZones = CAMPAIGN_ZONES.filter((z) => !z.available);
+
+  const firstClear = Boolean(save.stages['1-1']?.cleared);
+  const banner = !firstClear
+    ? `<div class="hub-banner"><span>${esc(C.firstHint)}</span><button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="1-1">${esc(C.firstCta)}</button></div>`
+    : `<div class="hub-banner"><span>${esc(C.gateSub)}</span><button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="${esc(nextStageId)}">${esc(formatMessage(C.continueCta, { id: nextStageId }))}</button></div>`;
+
+  const zoneHtml = activeZones
+    .map((z: CampaignZoneSpec) => {
+      const meta = C.zones[z.zone];
+      const modChip = z.trackMod ? `<span class="hub-modchip">${esc(C.trackMods[z.trackMod].name)}</span>` : '';
+      const list = stages.filter((s) => s.zone === z.zone);
+      const btns = list
+        .map((s) => {
+          const unlocked = isStageUnlocked(save, s.id, stages);
+          const prog = save.stages[s.id];
+          const isNext = s.id === nextStageId;
+          const info = C.stages[s.id];
+          const conv = s.mode === 'conveyor' ? `<span class="hub-chip">${esc(C.conveyorBadge)}</span>` : '';
+          return (
+            `<button class="hub-stagebtn${isNext ? ' is-next' : ''}${prog?.cleared ? ' is-cleared' : ''}" type="button" data-act="play" data-arg="${esc(s.id)}"${unlocked ? '' : ' disabled'}>` +
+            `<div class="hub-stagebtn__id"><span>${esc(s.id)}</span>${conv}</div>` +
+            `<div class="hub-stagebtn__name">${esc(info?.name ?? s.enemyName)}</div>` +
+            `<div class="hub-stagebtn__stars">${stageStarsText(prog)}</div>` +
+            `</button>`
+          );
+        })
+        .join('');
+      return (
+        `<section class="hub-zone">` +
+        `<div class="hub-zone__head"><span class="hub-zone__title">${esc(meta.name)} ${modChip}</span><span class="hub-zone__sub">${esc(meta.sub)}</span></div>` +
+        `<div class="hub-stagegrid">${btns}</div></section>`
+      );
+    })
+    .join('');
+
+  const previewHtml =
+    lockedZones.length === 0
+      ? ''
+      : `<div class="hub-previewgrid">` +
+        lockedZones
+          .map((z) => `<div class="hub-prevtile"><b>${esc(C.zones[z.zone].name)}</b><span>${esc(C.zoneLocked)}</span></div>`)
+          .join('') +
+        `</div>`;
+
+  const dockHtml = renderHubDock(locale, save);
+  return `${banner}<div class="hub-zones">${zoneHtml}</div><div class="hub-bottomrow${previewHtml ? '' : ' is-single'}">${previewHtml}${dockHtml}</div>`;
+}
+
+export function renderHubDock(locale: Locale, save: CampaignSave): string {
+  const C = MESSAGES[locale].campaign;
+  const open = isRogueUnlocked(save);
+  const body = open
+    ? `<button class="hub-modedock__btn" type="button" data-act="rogue"><b>${esc(C.rogueBtn)}</b><span>${esc(C.rogueSub)}</span></button>` +
+      `<button class="hub-modedock__btn is-daily" type="button" data-act="daily"><b>${esc(C.dailyBtn)}</b><span>${esc(C.dailySub)}</span></button>`
+    : `<div class="hub-modedock__locked">🔒 ${esc(C.rogueLocked)}</div>`;
+  return `<section class="hub-modedock"><div class="hub-modedock__title">${esc(C.modeDockTitle)}</div>${body}</section>`;
+}
+
+export function renderHubGarage(locale: Locale, save: CampaignSave): string {
+  const M = MESSAGES[locale];
+  const C = M.campaign;
+
+  const chassisRow = CHASSIS_IDS.map((cid) => {
+    const owned = save.chassis.includes(cid);
+    return `<div class="hub-card"><div class="hub-card__head"><span>${esc(M.chassis[cid].name)}</span><span>${owned ? '✓' : '🔒'}</span></div><div class="hub-card__sub">${esc(owned ? M.chassis[cid].desc : C.chassisLocked)}</div></div>`;
+  }).join('');
+
+  const ownedParts = PART_IDS.filter((p) => Boolean(save.inventory[p]));
+  const partCards = ownedParts
+    .map((pid) => {
+      const own = save.inventory[pid]!;
+      const cost = upgradeCost(save, pid);
+      const canUp = canUpgradePart(save, pid);
+      const costText = !cost
+        ? C.maxedTag
+        : cost.copiesUsed > 0 && cost.scrapUsed > 0
+          ? formatMessage(C.upgradeCostMix, { copies: cost.copiesUsed, scrap: cost.scrapUsed })
+          : cost.copiesUsed > 0
+            ? formatMessage(C.upgradeCostCopy, { copies: cost.copiesUsed })
+            : formatMessage(C.upgradeCostScrap, { scrap: cost.scrapUsed });
+      const btn = cost
+        ? `<button class="pb-btn pb-btn--primary" type="button" data-act="upgrade" data-arg="${esc(pid)}"${canUp ? '' : ' disabled'}>${esc(formatMessage(C.upgradeBtn, { star: cost.nextStar }))} · ${esc(costText)}</button>`
+        : `<span class="hub-pill">${esc(C.maxedTag)}</span>`;
+      return (
+        `<div class="hub-card">` +
+        `<div><div class="hub-card__head"><span>${esc(M.parts[pid].name)}</span><span>${esc(formatMessage(C.starLabel, { n: own.star }))}</span></div>` +
+        `<div class="hub-card__sub">${esc(C.filterLabels[PART_SPECS[pid].family])} · ${esc(formatMessage(C.copiesTag, { n: own.copies }))}</div></div>` +
+        btn +
+        `</div>`
+      );
+    })
+    .join('');
+
+  const bpCards =
+    save.seenBlueprints.length === 0
+      ? `<div class="hub-card__sub">${esc(C.blueprintsEmpty)}</div>`
+      : `<div class="hub-grid2">` +
+        save.seenBlueprints
+          .map((pid) => {
+            const cost = weldCostOf(pid);
+            const can = canWeldBlueprint(save, pid);
+            return (
+              `<div class="hub-card">` +
+              `<div><div class="hub-card__head"><span>${esc(M.parts[pid].name)}</span><span class="hub-pill">${esc(M.rarity[PART_SPECS[pid].rarity])}</span></div>` +
+              `<div class="hub-card__sub">${esc(C.filterLabels[PART_SPECS[pid].family])} · ${esc(formatMessage(C.weldCost, { scrap: cost }))}</div></div>` +
+              `<button class="pb-btn pb-btn--primary" type="button" data-act="weld" data-arg="${esc(pid)}"${can ? '' : ' disabled'}>${esc(C.weldBtn)}</button>` +
+              `</div>`
+            );
+          })
+          .join('') +
+        `</div>`;
+
+  return (
+    `<div class="hub-modalback" data-panel="garage">` +
+    `<div class="hub-modal" role="dialog" aria-modal="true" aria-label="${esc(C.garageTitle)}">` +
+    `<div class="hub-modal__head"><span class="hub-modal__title">${esc(C.garageTitle)} · <span class="hub-scrap">${esc(formatMessage(C.scrapUnit, { n: save.scrap }))}</span></span>` +
+    `<button class="pb-btn" type="button" data-act="closeGarage">${esc(C.garageClose)}</button></div>` +
+    `<div><div class="hub-zone__title">${esc(C.chassisOwnedTitle)}</div><div class="hub-grid2">${chassisRow}</div></div>` +
+    `<div><div class="hub-zone__title">${esc(C.ownedTitle)}</div><div class="hub-grid2">${partCards}</div></div>` +
+    `<div><div class="hub-zone__title">${esc(C.blueprintsTitle)}</div>${bpCards}</div>` +
+    `</div></div>`
+  );
+}
+
+export function renderSalvageModal(locale: Locale, save: CampaignSave, stage: CampaignStage, options: readonly PartId[]): string {
+  const M = MESSAGES[locale];
+  const C = M.campaign;
+  const cards = options
+    .map((pid) => {
+      const own = save.inventory[pid];
+      const tag = own
+        ? `<span class="hub-pill">${esc(formatMessage(C.salvagePickCopy, { star: own.star }))}</span>`
+        : `<span class="hub-pill is-new">${esc(C.salvagePickNew)}</span>`;
+      const spec = PART_SPECS[pid];
+      return (
+        `<div class="hub-salvagecard">` +
+        `<div><div class="hub-card__head"><span>${esc(M.parts[pid].name)}</span>${tag}</div>` +
+        `<div class="hub-card__sub">${esc(C.filterLabels[spec.family])} · ${esc(M.parts[pid].effect)}</div></div>` +
+        `<button class="pb-btn pb-btn--primary" type="button" data-act="pickSalvage" data-arg="${esc(pid)}">${esc(C.salvageBtn)}</button>` +
+        `</div>`
+      );
+    })
+    .join('');
+
+  return (
+    `<div class="hub-modalback" data-panel="salvage">` +
+    `<div class="hub-modal" role="dialog" aria-modal="true" aria-label="${esc(C.salvageTitle)}">` +
+    `<div class="hub-modal__head"><span class="hub-modal__title">${esc(C.salvageTitle)}</span><span class="hub-scrap">${esc(formatMessage(C.salvageScrapNote, { n: stage.firstClearScrap }))}</span></div>` +
+    `<div class="hub-card__sub">${esc(C.salvageSub)}</div>` +
+    `<div class="hub-salvagegrid">${cards}</div>` +
+    `</div></div>`
+  );
+}
+
+export function createHubHud(
+  parent: HostElement,
+  options: {
+    readonly locale?: Locale;
+    readonly actions?: HubHudActions;
+    readonly persistLocale?: (locale: Locale) => void;
+  } = {},
+): HubHud {
+  ensureStyles(parent);
+  const doc = parent.ownerDocument;
+  if (!doc.getElementById?.(HUB_STYLE_ID)) {
+    const style = doc.createElement('style');
+    style.id = HUB_STYLE_ID;
+    style.textContent = HUB_CSS;
+    doc.head?.appendChild(style);
+  }
+  const actions = options.actions ?? {};
+  const persist = options.persistLocale ?? setSharedLocale;
+  let locale: Locale = options.locale ?? getLocale();
+  let state: HubHudState | null = null;
+  let muted = false;
+  let langOpen = false;
+
+  const root = doc.createElement('div');
+  root.className = 'hub-hud';
+  root.setAttribute('data-role', 'hub-hud');
+  const make = (cls: string): HTMLElement => {
+    const el = doc.createElement('div');
+    el.className = cls;
+    root.appendChild(el);
+    return el;
+  };
+  const header = make('hub-header');
+  const top = doc.createElement('div');
+  top.className = 'hub-top';
+  header.appendChild(top);
+  const proto = doc.createElement('div');
+  proto.className = 'hub-proto';
+  header.appendChild(proto);
+  const dock = make('hub-dock');
+  const modal = make('hub-modalhost');
+  const langEl = make('pb-lang__sheet');
+
+  const cache = new WeakMap<HTMLElement, string>();
+  const put = (el: HTMLElement, html: string): void => {
+    if (cache.get(el) === html) return;
+    cache.set(el, html);
+    el.innerHTML = html;
+  };
+
+  const paint = (): void => {
+    const s = state;
+    const C = MESSAGES[locale].campaign;
+    const scrapHtml = s ? `<span class="hub-scrap">${esc(formatMessage(C.scrapUnit, { n: s.save.scrap }))}</span>` : '';
+    const gateHtml = s ? renderHubGate(locale, s.save) : '';
+    put(
+      top,
+      `<div class="hub-top__left"><span class="hub-title">${esc(C.hubTitle)}</span>${gateHtml}</div>` +
+        `<div class="hub-top__util">${scrapHtml}` +
+        `<button class="pb-btn hub-btn-garage" type="button" data-act="garage">${esc(C.garageBtn)}</button>` +
+        `${renderLangButton(locale, langOpen)}${renderMuteButton(locale, muted)}</div>`,
+    );
+    put(langEl, langOpen ? renderLangSheet(locale) : '');
+    langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
+    put(proto, s ? renderHubProto(locale, s.save) : '');
+    put(dock, s ? renderHubMap(locale, s.save, s.stages, s.nextStageId) : '');
+    const modalHtml =
+      s?.view === 'salvage' && s.salvage
+        ? renderSalvageModal(locale, s.save, s.salvage.stage, s.salvage.options)
+        : s?.garageOpen
+          ? renderHubGarage(locale, s.save)
+          : '';
+    put(modal, modalHtml);
+  };
+
+  const onClick = (ev: Event): void => {
+    const a = actionOf(ev);
+    if (!a) return;
+    switch (a.act) {
+      case 'langmenu':
+        langOpen = !langOpen;
+        paint();
+        break;
+      case 'closeLang':
+        langOpen = false;
+        paint();
+        break;
+      case 'lang': {
+        const next = LOCALES.find((l) => l === a.arg);
+        langOpen = false;
+        if (!next) {
+          paint();
+          return;
+        }
+        locale = next;
+        persist(next);
+        paint();
+        actions.onLocaleChange?.(next);
+        break;
+      }
+      case 'mute':
+        actions.onToggleMute?.();
+        break;
+      case 'garage':
+        actions.onToggleGarage?.(!state?.garageOpen);
+        break;
+      case 'closeGarage':
+        actions.onToggleGarage?.(false);
+        break;
+      case 'play':
+        if (a.arg) actions.onPlayStage?.(a.arg);
+        break;
+      case 'pickSalvage':
+        if (a.arg) actions.onPickSalvage?.(a.arg as PartId);
+        break;
+      case 'upgrade':
+        if (a.arg) actions.onUpgradePart?.(a.arg as PartId);
+        break;
+      case 'weld':
+        if (a.arg) actions.onWeldBlueprint?.(a.arg as PartId);
+        break;
+      case 'rogue':
+        actions.onStartRogue?.();
+        break;
+      case 'daily':
+        actions.onStartDaily?.();
+        break;
+    }
+  };
+  root.addEventListener('click', onClick);
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape') return;
+    if (langOpen) {
+      langOpen = false;
+      paint();
+      return;
+    }
+    if (state?.garageOpen) actions.onToggleGarage?.(false);
+  };
+  doc.addEventListener('keydown', onKeyDown);
+
+  parent.appendChild(root);
+  paint();
+
+  return {
+    element: root,
+    render(next, m) {
+      state = next;
+      muted = m;
+      paint();
+    },
+    setLocale(next) {
+      locale = next;
+      paint();
+    },
+    isModalOpen: () => langOpen || Boolean(state?.garageOpen) || state?.view === 'salvage',
+    dockHeight: () => Math.round(dock.getBoundingClientRect?.().height ?? 0),
+    dispose() {
+      root.removeEventListener('click', onClick);
+      doc.removeEventListener('keydown', onKeyDown);
+      root.remove();
+    },
+  };
+}

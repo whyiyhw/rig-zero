@@ -12,7 +12,9 @@ import {
   PART_SPECS,
   computeBuildStats,
   makeBuild,
+  OVERCLOCK_RED_MIN,
   overclockFromIndex,
+  overclockIndexOf,
 } from './parts';
 import type { ChassisId, ClashEvent, ClashResult, ClashTarget, Loadout, MachineBuild, PartId, SlotId } from './clashTypes';
 import type { Locale } from './i18n';
@@ -167,8 +169,8 @@ export interface LabRun {
   readonly closest?: number;
 }
 
-/** Metres between a car and the nearer end of the rail. */
-export const labEdgeDistance = (x: number): number => Math.max(0, TRACK_HALF - Math.abs(x));
+/** Metres between a car and the nearer end of the rail (`half` defaults to the stock rail). */
+export const labEdgeDistance = (x: number, half: number = TRACK_HALF): number => Math.max(0, half - Math.abs(x));
 
 /** The opponent of a work order as a clash target (`name` only labels it). */
 export function labTarget(level: LabLevel, name: string = level.id): ClashTarget {
@@ -261,6 +263,107 @@ export function playLab(
   if (!build) return null;
   const run = runLab(level, build, seed, track);
   return { build, run, judgement: judgeLab(level, parts, build, run) };
+}
+
+/** Overclock suggestion on the build page / failed result (`labOcNudge`). */
+export interface LabOcNudge {
+  /** Detent to try (one of `LAB_OVERCLOCKS`). */
+  readonly target: number;
+  /** Signed detent steps from the current setting to `target` (0 = already there). */
+  readonly steps: number;
+}
+
+const clearingDetentsCache = new WeakMap<LabLevel, Map<string, readonly number[]>>();
+/** Detents (low to high) where this exact part set clears the order with its fixed seed. Memoised per level object. */
+export function labClearingDetents(level: LabLevel, parts: readonly PartId[]): readonly number[] {
+  const picked = labSelection(level, parts);
+  let byParts = clearingDetentsCache.get(level);
+  if (!byParts) {
+    byParts = new Map();
+    clearingDetentsCache.set(level, byParts);
+  }
+  const key = picked.join(',');
+  const hit = byParts.get(key);
+  if (hit) return hit;
+  const out = LAB_OVERCLOCKS.filter((oc) => playLab(level, picked, oc)?.judgement.cleared === true);
+  byParts.set(key, out);
+  return out;
+}
+
+/**
+ * Teaching orders only: once every lesson part is mounted and the car is full, but the current
+ * overclock cannot clear while a blue-band detent can, point at the clearing blue detent nearest the
+ * current one. Never fires on apply/twist orders (no "follow the hint" puzzles) nor on a part set
+ * that is short of the cap (lab-01's rocket-only bonus answer stays undiscovered).
+ * `steps: 0` = the current blue detent clears and the default one does not (the overclock is part of
+ * the lesson: "you're there, launch"). `null` = nothing to say (no lesson set, the lesson set already
+ * clears at the default detent, or no blue answer for these parts).
+ */
+export function labOcNudge(level: LabLevel, parts: readonly PartId[], overclock: number): LabOcNudge | null {
+  if (level.kind !== 'teach' || !level.lesson) return null;
+  const picked = labSelection(level, parts);
+  if (picked.length < labCapacity(level) || !level.lesson.every((p) => picked.includes(p))) return null;
+  const clearing = labClearingDetents(level, picked);
+  const cur = overclockIndexOf(overclock);
+  const clearsAt = (i: number): boolean => clearing.some((oc) => overclockIndexOf(oc) === i);
+  if (clearsAt(0)) return null;
+  const blue = clearing.filter((oc) => oc <= LAB_BLUE_MAX + 1e-9);
+  if (clearsAt(cur)) return blue.some((oc) => overclockIndexOf(oc) === cur) ? { target: overclockFromIndex(cur), steps: 0 } : null;
+  if (blue.length === 0) return null;
+  let best = blue[0]!;
+  for (const oc of blue) if (Math.abs(overclockIndexOf(oc) - cur) < Math.abs(overclockIndexOf(best) - cur)) best = oc;
+  return { target: best, steps: overclockIndexOf(best) - cur };
+}
+
+/** Rival this close to the edge (m) on a miss reads as "almost". */
+export const LAB_ALMOST_M = 0.5;
+
+/** One next step for a missed shot (first match wins, see `labAdvice`). */
+export type LabAdvice =
+  | { readonly kind: 'red' }
+  | { readonly kind: 'core' }
+  | { readonly kind: 'nudge'; readonly nudge: LabOcNudge }
+  | { readonly kind: 'almost' }
+  | { readonly kind: 'parts' };
+
+/**
+ * Result-panel advice after a miss: out of the red band first; a teaching order with the lesson
+ * set gets the overclock nudge; a core order needs a core-breaking set; a push-off that ended
+ * within `LAB_ALMOST_M` of the edge, with one more detent still in the blue band, gets "one step
+ * higher"; anything else gets "try other parts". `null` on a clear.
+ */
+export function labAdvice(level: LabLevel, parts: readonly PartId[], overclock: number, cleared: boolean, closest: number): LabAdvice | null {
+  if (cleared) return null;
+  if (overclock >= OVERCLOCK_RED_MIN - 1e-9) return { kind: 'red' };
+  const nudge = labOcNudge(level, parts, overclock);
+  if (nudge && nudge.steps !== 0) return { kind: 'nudge', nudge };
+  if (level.win === 'core') return { kind: 'core' };
+  const up = overclockFromIndex(overclockIndexOf(overclock) + 1);
+  if (closest < LAB_ALMOST_M && up > overclock && up <= LAB_BLUE_MAX + 1e-9) return { kind: 'almost' };
+  return { kind: 'parts' };
+}
+
+/** Build-page check of one extra request against the current build: `pending` = needs a clash (time). */
+export type LabRuleCheck = 'ok' | 'over' | 'pending';
+
+/** Live preview of each extra request (index = `level.stars` index), before any launch. */
+export function labRulePreview(level: LabLevel, parts: readonly PartId[], build: MachineBuild | null): LabRuleCheck[] {
+  const picked = labSelection(level, parts);
+  const mass = build ? computeBuildStats(build).mass : 0;
+  return level.stars.map((rule) => {
+    switch (rule.kind) {
+      case 'maxTick':
+        return 'pending';
+      case 'maxMass':
+        return mass <= rule.kg + 1e-9 ? 'ok' : 'over';
+      case 'maxParts':
+        return picked.length <= rule.n ? 'ok' : 'over';
+      case 'noPart':
+        return picked.includes(rule.part) ? 'over' : 'ok';
+      case 'noFamily':
+        return picked.some((p) => PART_SPECS[p].family === rule.family) ? 'over' : 'ok';
+    }
+  });
 }
 
 /**

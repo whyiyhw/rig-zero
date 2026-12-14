@@ -158,10 +158,24 @@ export type GhostSource = 'kv' | 'empty' | 'unbound' | 'disabled' | 'jev';
 export const AI_INTENT_KEYS = ['anti_heavy', 'anti_trickster', 'anti_thermo', 'anti_overclock', 'anti_toybox', 'balanced_rival'] as const;
 export type AiIntentKey = (typeof AI_INTENT_KEYS)[number];
 
+export type TrackMod = 'oilFloor' | 'redHeat' | 'shortTrack' | 'fastClock';
+
+/**
+ * Physical span of one clash. `half` is the out-of-bounds line, `end` is where the rail physically
+ * stops; `shortTrack` shrinks both (and the spawn distance) by the same factor.
+ */
+export interface RailSpan {
+  readonly half: number;
+  readonly end: number;
+  /** Distance from centre each machine spawns at. */
+  readonly spawn: number;
+}
+
 export type ClashConfig = {
   readonly player: MachineBuild;
   readonly target: ClashTarget;
   readonly seed: number;
+  readonly trackMod?: TrackMod;
 };
 
 // ---------------------------------------------------------------------------
@@ -427,6 +441,10 @@ export interface ClashSnapshot {
   readonly blocksBroken: number;
   readonly done: boolean;
   readonly result: ClashResult | null;
+  /** Rail geometry this clash runs on (`shortTrack` shrinks it); HUD strips scale against this. */
+  readonly rail: RailSpan;
+  /** Tick cap before the integrity verdict (`fastClock` cuts it to 4.5 s). */
+  readonly maxTicks: number;
 }
 
 export interface Clash {

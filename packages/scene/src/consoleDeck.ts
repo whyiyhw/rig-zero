@@ -24,7 +24,7 @@ import {
   overclockIndexOf,
   snapOverclock,
 } from '@core/parts';
-import type { PartId, Rarity } from '@core/clashTypes';
+import type { PartId, Rarity, StarLevel } from '@core/clashTypes';
 import type { BuildView, ConveyorOfferView, ScreenPoint } from '@core/contracts';
 import { consoleHeightFor, isPortraitViewport } from './stageLayout';
 import { createTextLabel, type TextLabel } from './labelTexture';
@@ -136,7 +136,7 @@ interface DeckItem {
 }
 
 export interface ConsoleDeckOptions {
-  readonly makePart: (part: PartId) => THREE.Group;
+  readonly makePart: (part: PartId, star?: StarLevel) => THREE.Group;
   readonly locale: Locale;
   /** Fired when the knob crosses a detent during a drag: (overclock, detentIndex). */
   readonly onKnob?: (oc: number, index: number) => void;
@@ -389,9 +389,12 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
   let previewUid: string | null = null;
   let recommendUid: string | null = null;
 
+  const offerLabel = (offer: ConveyorOfferView, l: Locale): string =>
+    `${MESSAGES[l].parts[offer.part].name}${(offer.star ?? 1) > 1 ? ` ★${offer.star}` : ''}`;
+
   function makeItem(offer: ConveyorOfferView, index: number): DeckItem {
     const group = new THREE.Group();
-    const model = opts.makePart(offer.part);
+    const model = opts.makePart(offer.part, offer.star ?? 1);
     model.scale.setScalar(layout.itemScale);
     group.add(model);
     const pad = createOutlinedMesh(new THREE.CylinderGeometry(0.46, 0.5, 0.06, 28), RARITY_COLOR[offer.rarity], 1.6);
@@ -421,7 +424,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       color: '#f4f4f0',
       background: 'rgba(20,21,24,0.82)',
     });
-    label.setText(MESSAGES[locale].parts[offer.part].name);
+    label.setText(offerLabel(offer, locale));
     group.add(label.mesh);
     const item: DeckItem = {
       offer,
@@ -473,7 +476,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       if (it.dragging) continue;
       it.group.remove(it.model);
       disposeObject3D(it.model);
-      const model = opts.makePart(it.offer.part);
+      const model = opts.makePart(it.offer.part, it.offer.star ?? 1);
       model.scale.setScalar(layout.itemScale);
       (it as { model: THREE.Group }).model = model;
       it.group.add(model);
@@ -481,6 +484,8 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
   }
 
   buildPanel();
+  let lastResizeW = -1;
+  let lastResizeH = -1;
 
   const handle: ConsoleDeck = {
     scene,
@@ -489,6 +494,9 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
       return layout;
     },
     resize(w, h) {
+      if (w === lastResizeW && h === lastResizeH) return;
+      lastResizeW = w;
+      lastResizeH = h;
       canvasHeight = h;
       layout = computeDeckLayout(w, h);
       buildPanel();
@@ -512,10 +520,15 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
         }
       }
       b.conveyor.forEach((offer, i) => {
+        const existing = items.get(offer.uid);
+        if (existing && (existing.offer.part !== offer.part || (existing.offer.star ?? 1) !== (offer.star ?? 1))) {
+          destroyItem(existing);
+          items.delete(offer.uid);
+        }
         if (!items.has(offer.uid)) items.set(offer.uid, makeItem(offer, i));
       });
       layoutItems();
-      for (const it of items.values()) it.label.setText(MESSAGES[locale].parts[it.offer.part].name);
+      for (const it of items.values()) it.label.setText(offerLabel(it.offer, locale));
       dim.visible = spotlight;
       ledSig = '';
     },
@@ -525,7 +538,7 @@ export function createConsoleDeck(canvasW: number, canvasH: number, opts: Consol
     },
     setLocale(l) {
       locale = l;
-      for (const it of items.values()) it.label.setText(MESSAGES[l].parts[it.offer.part].name);
+      for (const it of items.values()) it.label.setText(offerLabel(it.offer, l));
       ledSig = '';
     },
     rebuildModels,

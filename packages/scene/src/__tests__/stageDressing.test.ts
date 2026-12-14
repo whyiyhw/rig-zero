@@ -25,6 +25,14 @@ describe('contact shadow', () => {
     expect(surfaceAt(TRACK_END + 1)).toBe(DESK_LEVEL);
     expect(surfaceAt(-TRACK_END - 1)).toBe(DESK_LEVEL);
   });
+  it('moves the desk line inwards on a shorter rail (shortTrack)', () => {
+    const shortEnd = 4.6;
+    expect(surfaceAt(0, shortEnd)).toBe(0);
+    expect(surfaceAt(shortEnd - 0.1, shortEnd)).toBe(0);
+    // A spot that is still rail on the stock bed is already desk on the broken-bridge span
+    expect(surfaceAt(shortEnd + 0.5, shortEnd)).toBe(DESK_LEVEL);
+    expect(surfaceAt(TRACK_END - 0.2, shortEnd)).toBe(DESK_LEVEL);
+  });
 });
 
 describe('reactive prop impulse', () => {

@@ -22,9 +22,11 @@ import type {
   RoundStatus,
   SlotId,
   SynergyId,
+  TrackMod,
   WeaknessTag,
   WinReason,
 } from './clashTypes';
+import type { PrototypeSourceId } from './campaign';
 import type { DefeatAxis, DefeatCause, ThreatClass } from './guidance';
 import type { OverloadRule } from './overload';
 import type { UnlockCondition } from './postgame';
@@ -565,6 +567,8 @@ export interface ClashMessages {
     /** `{goal}` = one `goal` line. */
     readonly goalLine: string;
     readonly goal: Readonly<Record<LabWin, string>>;
+    /** Short goal caption over the goal animation (the animation shows the rest). */
+    readonly goalShort: Readonly<Record<LabWin, string>>;
     readonly extrasLabel: string;
     /** ★2/★3 as the client's extra requests; `{sec}` `{kg}` `{n}` `{part}` filled in. */
     readonly extra: {
@@ -642,7 +646,119 @@ export interface ClashMessages {
     readonly zoneBlue: string;
     readonly zoneYellow: string;
     readonly zoneRed: string;
+    /** v3 order board / star badge. `{n}` earned of `{max}`. */
+    readonly bestOf: string;
+    readonly teachOf: string;
+    readonly thisOf: string;
+    /** First unmet request of a cleared order, on its card. */
+    readonly nextReq: string;
+    readonly resume: string;
+    readonly starsTitle: string;
+    readonly teachOnlyStar: string;
+    /** Live check of one request on the build page. */
+    readonly checkOk: string;
+    readonly checkOver: string;
+    readonly checkPending: string;
+    /** v3 power panel: warning, default tip, suggestions (`{n}` detents, `{v}` value). */
+    readonly ocWarn: string;
+    readonly ocTip: string;
+    readonly ocNudgeUp: string;
+    readonly ocNudgeDown: string;
+    readonly ocNudgeHere: string;
+    readonly ocRedTip: string;
+    /** v3 result panel: readouts, one suggestion, buttons. */
+    readonly readEdge: string;
+    readonly readOc: string;
+    readonly atEdge: string;
+    readonly sugRed: string;
+    readonly sugCore: string;
+    readonly sugAlmost: string;
+    readonly sugParts: string;
+    readonly tune: string;
+    readonly retry: string;
+    /** Measured value next to a request on the result panel. */
+    readonly actualParts: string;
+    readonly actualMass: string;
+    readonly actualTime: string;
+    /** Clash rail: the overclock this run uses. */
+    readonly ocUsed: string;
     readonly clients: Readonly<Record<LabClientId, { readonly name: string; readonly car: string; readonly line: string }>>;
+  };
+  /** Breakout Campaign (`/` hub, salvage 3-pick-1, garage upgrades, Zone 1-6, GATE-0). */
+  readonly campaign: {
+    readonly hubTitle: string;
+    readonly gateTitle: string;
+    readonly gateLamps: string;
+    readonly gateSub: string;
+    readonly protoCarTitle: string;
+    readonly protoSlotEmpty: string;
+    readonly protoRogueMod: string;
+    readonly protoNames: Readonly<Record<PrototypeSourceId, string>>;
+    readonly firstHint: string;
+    readonly firstCta: string;
+    readonly continueCta: string;
+    readonly garageBtn: string;
+    readonly garageTitle: string;
+    readonly garageClose: string;
+    readonly scrapLabel: string;
+    readonly scrapUnit: string;
+    readonly ownedTitle: string;
+    readonly blueprintsTitle: string;
+    readonly blueprintsEmpty: string;
+    readonly weldBtn: string;
+    readonly weldCost: string;
+    readonly upgradeBtn: string;
+    readonly upgradeCostCopy: string;
+    readonly upgradeCostScrap: string;
+    readonly upgradeCostMix: string;
+    readonly maxedTag: string;
+    readonly copiesTag: string;
+    readonly starLabel: string;
+    readonly chassisOwnedTitle: string;
+    readonly chassisSwitch: string;
+    readonly chassisLocked: string;
+    readonly starOverrideHint: string;
+    readonly slotStarBtn: string;
+    readonly filterAll: string;
+    readonly filterLabels: Readonly<Record<PartFamily, string>>;
+    readonly salvageTitle: string;
+    readonly salvageSub: string;
+    readonly salvagePickNew: string;
+    readonly salvagePickCopy: string;
+    readonly salvageScrapNote: string;
+    readonly salvageBtn: string;
+    readonly newPartBadge: string;
+    readonly enemyNewHint: string;
+    readonly enemyChassisTag: string;
+    readonly conveyorBadge: string;
+    readonly conveyorPickStep: string;
+    readonly conveyorPrompt: string;
+    readonly conveyorReady: string;
+    readonly modeDockTitle: string;
+    readonly rogueBtn: string;
+    readonly rogueSub: string;
+    readonly dailyBtn: string;
+    readonly dailySub: string;
+    readonly rogueLocked: string;
+    readonly returnToHub: string;
+    readonly phase1CertBadge: string;
+    readonly phase1CertTitle: string;
+    readonly phase1CertDesc: string;
+    readonly phase2CertBadge: string;
+    readonly phase2CertTitle: string;
+    readonly phase2CertDesc: string;
+    readonly unlockableRewardBanner: string;
+    readonly rogueCertTitle: string;
+    readonly breakoutCertTitle: string;
+    readonly protoRewardBanner: string;
+    readonly chassisRewardBanner: string;
+    readonly scrapRewardChip: string;
+    readonly backToHub: string;
+    readonly lockedStage: string;
+    readonly zoneLocked: string;
+    readonly trackMods: Readonly<Record<TrackMod, { readonly name: string; readonly desc: string }>>;
+    readonly zones: Readonly<Record<1 | 2 | 3 | 4 | 5 | 6, { readonly name: string; readonly sub: string }>>;
+    readonly stages: Readonly<Record<string, { readonly name: string; readonly line: string }>>;
   };
 }
 
@@ -1042,17 +1158,17 @@ const ZH_MESSAGES: ClashMessages = {
       bumper_pad: {
         name: '碰碰车保险杠',
         effect: '比铁砧轻、更耐撞，冲击稍弱',
-        perk: '耐久与冲击随星级提升',
+        perk: '耐久与冲击升至 1.55 倍',
       },
       jet_skates: {
         name: '喷气旱冰鞋',
         effect: '只有 2kg 的推进器，推力略低于火箭',
-        perk: '耐久与推力随星级提升',
+        perk: '耐久与推力升至 1.55 倍',
       },
       party_horn: {
         name: '派对喇叭',
         effect: '很轻的顶舱件，冲击 +8%',
-        perk: '耐久与冲击随星级提升',
+        perk: '耐久与冲击升至 1.55 倍',
       },
     },
     synergy: {
@@ -1472,6 +1588,7 @@ const ZH_MESSAGES: ClashMessages = {
       opponent: '对手车',
       goalLine: '过关目标：{goal}',
       goal: { out: '把对手车推下轨道', core: '打爆对手车核心（推下轨道不算）' },
+      goalShort: { out: '把对手车推下轨道 →', core: '打爆对手车核心' },
       extrasLabel: '加星挑战',
       extra: {
         maxTick: '{sec} 秒内搞定',
@@ -1548,6 +1665,35 @@ const ZH_MESSAGES: ClashMessages = {
       zoneBlue: '平稳',
       zoneYellow: '增压微晃',
       zoneRed: '过载失稳',
+      bestOf: '最佳 {n}/{max}',
+      teachOf: '教学 {n}/{max}',
+      thisOf: '本次 {n}/{max}',
+      nextReq: '还差：{req}',
+      resume: '继续',
+      starsTitle: '星级要求',
+      teachOnlyStar: '教学单只有 1 颗过关星',
+      checkOk: '✓ 现在满足',
+      checkOver: '✗ 现在超了（不影响过关）',
+      checkPending: '发车后才知道',
+      ocWarn: '红区易失稳',
+      ocTip: '往右推力更猛，红区容易甩件',
+      ocNudgeUp: '右调 {n} 格，试试 ×{v}',
+      ocNudgeDown: '往左调 {n} 格，回到 ×{v}',
+      ocNudgeHere: '已调到 ×{v}，发车试试',
+      ocRedTip: '过载容易甩件，往左调',
+      readEdge: '最近距边 {d} 米',
+      readOc: '本次超频 ×{v}',
+      atEdge: '已到边缘，还没掉下去',
+      sugRed: '先退出红区，再检查装配',
+      sugCore: '换个能打爆核心的零件组合',
+      sugAlmost: '差一点！右调一格再试',
+      sugParts: '换个零件组合再试',
+      tune: '调整超频',
+      retry: '再试本单',
+      actualParts: '实装 {n} 件',
+      actualMass: '实重 {kg} kg',
+      actualTime: '用时 {sec} 秒',
+      ocUsed: '本次 ×{v}',
       clients: {
         duck: { name: '小黄鸭玩具厂', car: '@DUCK_LORD', line: '我们的鸭子车天天霸着测试轨，请它下去。' },
         quarry: { name: '矿山运输队', car: '@ORE_HAULER', line: '这台矿车又重又稳，正面谁也推不动。' },
@@ -1557,6 +1703,138 @@ const ZH_MESSAGES: ClashMessages = {
         rush: { name: '极速试车场', car: '@REDLINE', line: '它超频到 1.9 倍，第一下就没人接得住。' },
         baron: { name: '磁力男爵', car: '@MAG_BARON', line: '男爵的车会把靠近的零件吸走，还压着履带。' },
         scrap: { name: '报废回收站', car: '@SCRAP_ME', line: '这车要拆了回收，整车推下去我们不收。' },
+      },
+    },
+    campaign: {
+      hubTitle: 'RIG-0 · 零号调机台工位',
+      gateTitle: 'GATE-0 出厂封锁闸门',
+      gateLamps: '原型灯 {n}/6',
+      gateSub: '找回 6 块丢失的 0 号原型件灭掉全部红灯，拉满红区撞穿闸门！',
+      protoCarTitle: '0 号原型车骨架',
+      protoSlotEmpty: '空槽 · 待焊回',
+      protoRogueMod: '备用原型模组',
+      protoNames: {
+        stage_1_1: '① 0 号主车架',
+        zone_1_boss: '② 0 号助推总成',
+        zone_2_boss: '③ 0 号强抓地轮组',
+        zone_3_boss: '④ 0 号高压电容核',
+        zone_4_boss: '⑤ 0 号矢量防推盾',
+        zone_5_boss: '⑥ 0 号红区超频阀',
+        rogue_clear: '备用原型模组·突围',
+        rogue_peak: '备用原型模组·极限',
+      },
+      firstHint: '0 号原型车被拆散在废品场。先去 1-1 撞下挡路车，拿回第 1 块车架灭掉第 1 盏红灯！',
+      firstCta: '立即出发 · 1-1',
+      continueCta: '继续推进 · {id}',
+      garageBtn: '车库与熔焊',
+      garageTitle: '车库零件库与熔焊升星',
+      garageClose: '收起',
+      scrapLabel: '精密废件',
+      scrapUnit: '{n} 废件',
+      ownedTitle: '已收集零件',
+      blueprintsTitle: '已见残骸蓝图（可用废件确定性焊出 ★1）',
+      blueprintsEmpty: '拆解敌车残骸后，未选中的零件会自动登记为可熔焊蓝图。',
+      weldBtn: '熔焊出厂 ★1',
+      weldCost: '耗 {scrap} 废件',
+      upgradeBtn: '熔焊升至 ★{star}',
+      upgradeCostCopy: '耗同件复刻 ×{copies}',
+      upgradeCostScrap: '耗 {scrap} 废件',
+      upgradeCostMix: '耗复刻 ×{copies} + {scrap} 废件',
+      maxedTag: '已满 ★3',
+      copiesTag: '复刻 ×{n}',
+      starLabel: '★{n}',
+      chassisOwnedTitle: '切换底盘',
+      chassisSwitch: '底盘',
+      chassisLocked: '通关指定区域解锁',
+      starOverrideHint: '点击已装槽位星标可切 ★1–★{max}，升星绝不卡重量/打核关',
+      slotStarBtn: '{slot} ★{star}',
+      filterAll: '全部',
+      filterLabels: {
+        propulsion: '推进',
+        front: '车头',
+        core: '核心',
+        toy: '顶舱',
+      },
+      salvageTitle: '残骸拆解台 · 3 选 1',
+      salvageSub: '从刚撞毁的对手残骸里挑 1 件带回车库，其余 2 件压成精密废件并录入蓝图：',
+      salvagePickNew: 'NEW · 新零件',
+      salvagePickCopy: '已有 ★{star} · 复刻 +1',
+      salvageScrapNote: '本次固定压出 +{n} 精密废件',
+      salvageBtn: '拆走这件',
+      newPartBadge: '未拆解',
+      enemyNewHint: '可拆新件：{parts}',
+      enemyChassisTag: '底盘：{name}',
+      conveyorBadge: '试玩传送带',
+      conveyorPickStep: '试玩选件 {step}/2（先挑后装）',
+      conveyorPrompt: '本关使用传送带随机试玩车！选 1 件装上：{parts}',
+      conveyorReady: '试玩车已装好！可调超频并拉杆发车',
+      modeDockTitle: '外场耐力试车',
+      rogueBtn: '废品场耐力赛（6 轮肉鸽）',
+      rogueSub: '完整 6 轮三选一与过载 1–5 阶 · 按胜场奖废件（每日上限 4）',
+      dailyBtn: '每日质检（全服同种）',
+      dailySub: '全服同种子冲榜 · 今日首次完赛 +2 废件',
+      rogueLocked: '打通区 2（2-5）解锁 6 轮耐力赛与每日质检',
+      returnToHub: '返回零号工位',
+      phase1CertBadge: '先期试车通行证已颁发',
+      phase1CertTitle: '先期试车通行证',
+      phase1CertDesc: '已打通区 1–2 夺回前 3 块 0 号原型件并解锁履带底盘与耐力赛场！更多废品区（3–6 区）与 GATE-0 终极冲闸战施工中。',
+      phase2CertBadge: '终局试车通行证已颁发',
+      phase2CertTitle: '终局试车通行证',
+      phase2CertDesc: '已打通区 3–6 夺回 0 号全部原型件并集齐 27 件蓝图！GATE-0 封锁闸门终极冲闸战待开放。',
+      unlockableRewardBanner: '入库新件：{name}',
+      rogueCertTitle: '轨道突围合格证',
+      breakoutCertTitle: '0 号出厂证',
+      protoRewardBanner: '灭灯进度：夺回 {name}！',
+      chassisRewardBanner: '解锁新底盘：{name}',
+      scrapRewardChip: '+{n} 精密废件',
+      backToHub: '返回工位',
+      lockedStage: '先打通上一关解锁',
+      zoneLocked: 'Phase 2 施工中（敬请期待）',
+      trackMods: {
+        oilFloor: { name: '油污轨', desc: '路面打滑：非履带底盘抓地下降，履带底盘稳抓地面' },
+        redHeat: { name: '高压快热', desc: '黄/红区震脱风险提高' },
+        shortTrack: { name: '断桥短轨', desc: '轨道缩短，更易推下深渊' },
+        fastClock: { name: '限时压榨', desc: '对撞时限缩短，速战速决' },
+      },
+      zones: {
+        1: { name: '区 1 · 生锈试车坪', sub: '夺回 ① 0 号主车架与 ② 助推总成 · 学习推落与首次升星' },
+        2: { name: '区 2 · 油污斜坡道', sub: '油污轨登场 · 夺回 ③ 强抓地轮组，解锁履带底盘与 6 轮耐力赛' },
+        3: { name: '区 3 · 高压电弧区', sub: '夺回 ④ 高压电容核 · 解锁轻型高速底盘' },
+        4: { name: '区 4 · 磁轨断桥段', sub: '夺回 ⑤ 矢量防推盾 · 传说件登场' },
+        5: { name: '区 5 · 报废压榨机', sub: '夺回 ⑥ 红区超频阀 · 24 基础件齐' },
+        6: { name: '区 6 · 闸前封锁线', sub: '精英车队验收 · 为冲碎 GATE-0 做最后升星' },
+      },
+      stages: {
+        '1-1': { name: '霸轨小黄鸭', line: '先把霸着零号单轨的试验鸭撞下去，拆走第一块新零件！' },
+        '1-2': { name: '铁铲推土机', line: '对手装着斜铲挑高，选好车头和推力把这台重矿车送下轨。' },
+        '1-3': { name: '燃气重压手', line: '高爆发燃气罐迎面撞来，用你收集的新件组合反制它。' },
+        '1-4': { name: '废料传送带试车', line: '临时传送带试玩关：两轮挑件即装即撞，提前体验高阶火力！' },
+        '1-5': { name: '区 1 守关 · 暴走工头', line: '打倒区 1 守关工头，焊回 ② 0 号助推总成并灭掉第 2 盏红灯！' },
+        '2-1': { name: '油污滑轨先锋', line: '进入油污斜坡道！普通轮胎打滑严重，想办法撞赢它拿下履带底盘。' },
+        '2-2': { name: '履带喷油手', line: '对手踩着履带还朝你喷油！换上刚拿到的履带底盘稳住抓地。' },
+        '2-3': { name: '双涡轮电锯车', line: '电锯削护甲 + 双涡轮后程加速，正面硬刚或巧用机关送它出界。' },
+        '2-4': { name: '锯片传送带试车', line: '临时传送带试玩关：上手电锯与喷油器，测试油污轨极限抓地。' },
+        '2-5': { name: '区 2 守关 · 铁甲矿王', line: '油污轨上的重装履带头目！换上履带底盘配合锯片与高推力把它掀下轨，解锁 6 轮耐力赛！' },
+        '3-1': { name: '电弧操作手', line: '进入高压电弧区！黄红区震脱风险大增，用磁铁与鸡叫链稳住正面。' },
+        '3-2': { name: '电压滑行者', line: '反光镜把冲击打回来，别用单一大力硬撞，靠多段与侧推耗掉它。' },
+        '3-3': { name: '电花装配车', line: '满装履带硬壳，正面锯片开路、磁铁吸件，稳住黄区不要冲红。' },
+        '3-4': { name: '电弧传送带试车', line: '临时传送带试玩关：提前上手反射镜与液氮，熟悉电弧轨。' },
+        '3-5': { name: '区 3 守关 · 电弧典狱长', line: '打倒电弧区守关，夺回 ④ 0 号高压电容核并灭掉第 4 盏红灯！' },
+        '4-1': { name: '轨道拼接工', line: '磁轨断桥段：轨道缩短，任何一次失位都可能直接落桥，先稳住中心。' },
+        '4-2': { name: '钩爪装配师', line: '对手带吸盘钩爪会把你的车头拉进深渊，保持推力别被拖走。' },
+        '4-3': { name: '烤面包守望者', line: '弹跳面包与磁贼偷件双重骚扰，护住车头核心，短轨上速战速决。' },
+        '4-4': { name: '断桥跑者', line: '临时传送带试玩关：短轨上的钩爪与微波核心一次试足。' },
+        '4-5': { name: '区 4 守关 · 断桥暴君', line: '打倒断桥守关，夺回 ⑤ 0 号矢量防推盾并灭掉第 5 盏红灯！' },
+        '5-1': { name: '压榨进料工', line: '报废压榨机：对撞时限缩短到 4.5 秒，速攻与爆发件才是正解。' },
+        '5-2': { name: '计时夹钳手', line: '对手带怀表滞缓，你要抢在时限内把决定性一击打出来。' },
+        '5-3': { name: '王冠锤击者', line: '王冠信标强化耐久，先用锯片削甲再一口气掀下轨。' },
+        '5-4': { name: '压榨侦察车', line: '临时传送带试玩关：短时限里试玩瞬冲与王冠信标。' },
+        '5-5': { name: '区 5 守关 · 压榨霸主', line: '打倒压榨区守关，夺回 ⑥ 0 号红区超频阀并灭掉第 6 盏红灯！' },
+        '6-1': { name: '封锁哨兵', line: '闸前封锁线：首个解锁件保险杠入队，油污轨上先站稳。' },
+        '6-2': { name: '高压哨兵', line: '喷气滑板提速但更轻，电弧轨上要靠走位而不是硬顶。' },
+        '6-3': { name: '断桥哨兵', line: '派对喇叭与磁贼组合，短轨上别给对方贴身偷件的机会。' },
+        '6-4': { name: '时钟哨兵', line: '临时传送带试玩关：4.5 秒短时限里把三个解锁件试个够。' },
+        '6-5': { name: '闸门队长', line: '闸前最后一战！打赢即颁发《终局试车通行证》，GATE-0 冲闸战解锁。' },
       },
     },
 };
@@ -1957,17 +2235,17 @@ const EN_MESSAGES: ClashMessages = {
       bumper_pad: {
         name: 'Bumper Pad',
         effect: 'Lighter than the anvil and tougher, hits a little softer',
-        perk: 'Durability and impact grow with stars',
+        perk: 'Durability and impact scale to 1.55× at Lv.3',
       },
       jet_skates: {
         name: 'Jet Skates',
         effect: 'A 2 kg thruster, a little less push than the rocket',
-        perk: 'Durability and thrust grow with stars',
+        perk: 'Durability and thrust scale to 1.55× at Lv.3',
       },
       party_horn: {
         name: 'Party Horn',
         effect: 'A featherweight top part, +8% impact',
-        perk: 'Durability and impact grow with stars',
+        perk: 'Durability and impact scale to 1.55× at Lv.3',
       },
     },
     synergy: {
@@ -2387,6 +2665,7 @@ const EN_MESSAGES: ClashMessages = {
       opponent: 'Rival',
       goalLine: 'Goal: {goal}',
       goal: { out: 'Push the rival off the rail', core: "Destroy the rival's core (a ring-out does not count)" },
+      goalShort: { out: 'Push the rival off the rail →', core: "Break the rival's core" },
       extrasLabel: 'Bonus stars',
       extra: {
         maxTick: 'Done within {sec}s',
@@ -2463,6 +2742,35 @@ const EN_MESSAGES: ClashMessages = {
       zoneBlue: 'Steady',
       zoneYellow: 'Boosted, a bit shaky',
       zoneRed: 'Overloaded, unstable',
+      bestOf: 'Best {n}/{max}',
+      teachOf: 'Tutorial {n}/{max}',
+      thisOf: 'This run {n}/{max}',
+      nextReq: 'Next: {req}',
+      resume: 'Resume',
+      starsTitle: 'Star goals',
+      teachOnlyStar: 'Tutorials have one star: the clear',
+      checkOk: '✓ Met now',
+      checkOver: '✗ Over now (you can still clear)',
+      checkPending: 'Known after launch',
+      ocWarn: 'Unstable in red',
+      ocTip: 'Slide right for more thrust; red can shake parts loose',
+      ocNudgeUp: 'Slide {n} step(s) right. Try ×{v}',
+      ocNudgeDown: 'Slide {n} step(s) left, back to ×{v}',
+      ocNudgeHere: 'At ×{v}. Try a launch',
+      ocRedTip: 'Overload shakes parts loose. Dial back',
+      readEdge: 'Closest to edge {d} m',
+      readOc: 'Overdrive ×{v}',
+      atEdge: 'At the edge, still on the rail',
+      sugRed: 'Dial back out of red, then check the build',
+      sugCore: 'Try a build that can break the core',
+      sugAlmost: 'Almost! Try one step higher',
+      sugParts: 'Try a different set of parts',
+      tune: 'Tune overdrive',
+      retry: 'Retry order',
+      actualParts: '{n} fitted',
+      actualMass: '{kg} kg',
+      actualTime: '{sec}s',
+      ocUsed: 'Run ×{v}',
       clients: {
         duck: { name: 'Rubber Duck Toyworks', car: '@DUCK_LORD', line: 'Our duck car hogs the test rail all day. Get it off.' },
         quarry: { name: 'Quarry Haulage', car: '@ORE_HAULER', line: 'This ore crawler is heavy and steady. Nobody moves it head-on.' },
@@ -2472,6 +2780,138 @@ const EN_MESSAGES: ClashMessages = {
         rush: { name: 'Redline Proving Ground', car: '@REDLINE', line: 'It runs at 1.9× and nobody has taken its first hit.' },
         baron: { name: 'Baron Magnus', car: '@MAG_BARON', line: "The baron's crawler pulls parts off anything that gets close." },
         scrap: { name: 'Scrapyard Recovery', car: '@SCRAP_ME', line: 'We need this car taken apart. Pushed off the rail it is no use to us.' },
+      },
+    },
+    campaign: {
+      hubTitle: 'RIG-0 // ZERO BAY',
+      gateTitle: 'GATE-0 LOCKDOWN',
+      gateLamps: 'PROTOTYPE LAMPS {n}/6',
+      gateSub: 'Recover all 6 Prototype Zero parts to kill the red lamps, then slam red-zone through GATE-0.',
+      protoCarTitle: 'PROTOTYPE ZERO FRAME',
+      protoSlotEmpty: 'EMPTY SLOT',
+      protoRogueMod: 'Reserve Proto Module',
+      protoNames: {
+        stage_1_1: '① Zero Main Frame',
+        zone_1_boss: '② Zero Thruster Pack',
+        zone_2_boss: '③ Zero Grip Treads',
+        zone_3_boss: '④ Zero Arc Core',
+        zone_4_boss: '⑤ Zero Vector Shield',
+        zone_5_boss: '⑥ Zero Redline Valve',
+        rogue_clear: 'Reserve Module · Breakout',
+        rogue_peak: 'Reserve Module · Peak',
+      },
+      firstHint: 'Prototype Zero was stripped across the yard. Clear 1-1 to bolt back the first frame and kill Lamp 1!',
+      firstCta: 'Launch 1-1',
+      continueCta: 'Continue · {id}',
+      garageBtn: 'Garage & Weld',
+      garageTitle: 'Garage Inventory & Star Weld',
+      garageClose: 'Close',
+      scrapLabel: 'Precision Scrap',
+      scrapUnit: '{n} Scrap',
+      ownedTitle: 'Owned Parts',
+      blueprintsTitle: 'Seen Blueprints (Weld ★1 with Scrap)',
+      blueprintsEmpty: 'Unchosen wreck parts are recorded here automatically as weldable blueprints.',
+      weldBtn: 'Weld ★1',
+      weldCost: '{scrap} Scrap',
+      upgradeBtn: 'Weld to ★{star}',
+      upgradeCostCopy: 'Uses {copies} copy',
+      upgradeCostScrap: 'Uses {scrap} scrap',
+      upgradeCostMix: 'Uses {copies} copy + {scrap} scrap',
+      maxedTag: 'MAX ★3',
+      copiesTag: 'Copies ×{n}',
+      starLabel: '★{n}',
+      chassisOwnedTitle: 'Chassis',
+      chassisSwitch: 'Chassis',
+      chassisLocked: 'Clear target zone to unlock',
+      starOverrideHint: 'Tap a mounted slot badge to toggle ★1–★{max} for mass or core goals',
+      slotStarBtn: '{slot} ★{star}',
+      filterAll: 'All',
+      filterLabels: {
+        propulsion: 'Drive',
+        front: 'Front',
+        core: 'Core',
+        toy: 'Top',
+      },
+      salvageTitle: 'Wreck Salvage · Pick 1 of 3',
+      salvageSub: 'Pull 1 part from the wrecked rival into your garage. The other 2 convert to scrap & blueprints:',
+      salvagePickNew: 'NEW PART',
+      salvagePickCopy: 'Owned ★{star} · Copy +1',
+      salvageScrapNote: 'Fixed yield +{n} scrap',
+      salvageBtn: 'Salvage Part',
+      newPartBadge: 'UNOWNED',
+      enemyNewHint: 'Salvage NEW: {parts}',
+      enemyChassisTag: 'Chassis: {name}',
+      conveyorBadge: 'CONVEYOR TRIAL',
+      conveyorPickStep: 'Trial pick {step}/2',
+      conveyorPrompt: 'Conveyor trial stage! Pick 1 part to bolt on: {parts}',
+      conveyorReady: 'Trial rig ready — set overdrive and launch!',
+      modeDockTitle: 'Endurance & Daily',
+      rogueBtn: 'Yard Endurance (6-Round Rogue)',
+      rogueSub: 'Full 6-round draft & Overload 1–5 · Earns scrap (daily cap 4)',
+      dailyBtn: 'Daily Inspection',
+      dailySub: 'Shared daily seed & board · +2 scrap once per day',
+      rogueLocked: 'Clear Zone 2 (2-5) to unlock Endurance & Daily Inspection',
+      returnToHub: 'Back to Zero Bay',
+      phase1CertBadge: 'Phase 1 Proving Pass Issued',
+      phase1CertTitle: 'PHASE 1 PROVING PASS',
+      phase1CertDesc: 'Zones 1–2 cleared! First 3 Prototype Zero parts, Crawler treads, and Endurance mode unlocked. Zones 3–6 and GATE-0 await in Phase 2/3.',
+      phase2CertBadge: 'Endgame Proving Pass Issued',
+      phase2CertTitle: 'ENDGAME PROVING PASS',
+      phase2CertDesc: 'Zones 3–6 cleared: every Prototype Zero module recovered and all 27 blueprints logged. The GATE-0 breach awaits.',
+      unlockableRewardBanner: 'New part stored: {name}',
+      rogueCertTitle: 'TRACK BREAKOUT PASS',
+      breakoutCertTitle: 'UNIT ZERO FACTORY CERTIFICATE',
+      protoRewardBanner: 'Lamp Off: Recovered {name}!',
+      chassisRewardBanner: 'New Chassis Unlocked: {name}',
+      scrapRewardChip: '+{n} Scrap',
+      backToHub: 'Back to Bay',
+      lockedStage: 'Clear previous stage first',
+      zoneLocked: 'Under construction (Phase 2)',
+      trackMods: {
+        oilFloor: { name: 'Oil Slick', desc: 'Slick rail: non-crawler chassis lose grip; Crawler holds steady' },
+        redHeat: { name: 'High Arc', desc: 'Higher yellow/red shake-off pressure' },
+        shortTrack: { name: 'Short Span', desc: 'Shorter rail for faster ring-outs' },
+        fastClock: { name: 'Pressing Clock', desc: 'Tighter clash timer' },
+      },
+      zones: {
+        1: { name: 'Zone 1 · Rusty Proving Lot', sub: 'Recover ① Main Frame & ② Thruster Pack · Ring-outs & first ★2 weld' },
+        2: { name: 'Zone 2 · Oil Slick Ramp', sub: 'Oil Slick modifier · Recover ③ Grip Treads, unlock Crawler & Endurance' },
+        3: { name: 'Zone 3 · High-Voltage Arc', sub: 'Recover ④ Arc Core · Unlock Feather chassis' },
+        4: { name: 'Zone 4 · Mag-Rail Gap', sub: 'Recover ⑤ Vector Shield · Legendary parts enter play' },
+        5: { name: 'Zone 5 · Scrap Crusher', sub: 'Recover ⑥ Redline Valve · All 24 base parts complete' },
+        6: { name: 'Zone 6 · Gate Lockdown Line', sub: 'Elite proving line · Final star welds for GATE-0' },
+      },
+      stages: {
+        '1-1': { name: 'Track Hogger', line: 'Knock the duck hogging Zero Rail off the deck and salvage your first new part.' },
+        '1-2': { name: 'Scoop Hauler', line: 'A front wedge lifts light rigs — bring steady thrust and weight to shove it off.' },
+        '1-3': { name: 'Pressurized Loader', line: 'A burst gas canister rig charges hard. Counter with your salvaged parts.' },
+        '1-4': { name: 'Conveyor Trial I', line: 'Two quick 3-pick-1 trial offers — test heavy firepower right off the belt.' },
+        '1-5': { name: 'Zone 1 Boss · Foreman Bull', line: 'Beat the Zone 1 boss to weld back ② Zero Thruster Pack and kill Lamp 2!' },
+        '2-1': { name: 'Slick Drifter', line: 'Welcome to the Oil Slick! Standard tyres slip hard here — clear this to unlock Crawler treads.' },
+        '2-2': { name: 'Crawler Oiler', line: 'An enemy Crawler spraying extra oil! Switch to your new Crawler chassis to hold grip.' },
+        '2-3': { name: 'Twin-Turbo Ripper', line: 'Buzzsaw shredder backed by growing Twin-Turbo thrust. Out-muscle or tip it off.' },
+        '2-4': { name: 'Conveyor Trial II', line: 'Two 3-pick-1 trial offers featuring Buzzsaw & Oil Sprayer on slick track.' },
+        '2-5': { name: 'Zone 2 Boss · Iron Ore King', line: 'Heavy Crawler boss on Oil Slick! Run Crawler + buzzsaw/thrust to shove it off and unlock Endurance!' },
+        '3-1': { name: 'Arc Handler', line: 'Enter the High Arc! Yellow/red shake-off pressure spikes — hold the line with magnet & scream chain.' },
+        '3-2': { name: 'Volt Skater', line: 'A Reflect Mirror bounces your blows back. Chip it with multi-hits instead of one big shove.' },
+        '3-3': { name: 'Spark Rigger', line: 'A fully loaded tread shell: lead with the buzzsaw, yank parts with the magnet, stay out of red.' },
+        '3-4': { name: 'Arc Conveyor Trial', line: 'Two quick trial offers — try the Reflect Mirror and cryo brake on the arc rail.' },
+        '3-5': { name: 'Zone 3 Boss · Arc Warden', line: 'Beat the arc warden to weld back ④ Zero Arc Core and kill Lamp 4!' },
+        '4-1': { name: 'Rail Splicer', line: 'Broken-bridge span: the rail is shorter, so one lost position can drop you off it.' },
+        '4-2': { name: 'Claw Fitter', line: 'A suction grapple drags your nose toward the gap — keep thrust on and never get reeled in.' },
+        '4-3': { name: 'Toaster Warden', line: 'Toaster ejects and a mag-thief harass you at once. Guard the core and end it fast on the short rail.' },
+        '4-4': { name: 'Gap Runner', line: 'Two trial offers: grapple and microwave core on the shortened rail.' },
+        '4-5': { name: 'Zone 4 Boss · Bridge Tyrant', line: 'Beat the bridge tyrant to weld back ⑤ Zero Vector Shield and kill Lamp 5!' },
+        '5-1': { name: 'Press Feeder', line: 'Scrap Presser: the clash clock shrinks to 4.5 s — burst parts and fast finishers win here.' },
+        '5-2': { name: 'Timer Clamp', line: 'A chrono watch staggers you — land the deciding blow before the clock runs out.' },
+        '5-3': { name: 'Crown Hammer', line: 'A crown beacon boosts its durability. Saw off the armour, then shove it off in one push.' },
+        '5-4': { name: 'Press Scout', line: 'Two trial offers inside a 4.5 s clock: warp thruster and crown beacon.' },
+        '5-5': { name: 'Zone 5 Boss · Press Overlord', line: 'Beat the press overlord to weld back ⑥ Zero Redline Valve and kill Lamp 6!' },
+        '6-1': { name: 'Lockdown Picket', line: 'Gate Lockdown Line: the first unlockable, Bumper Pad, joins your garage. Hold the oil rail.' },
+        '6-2': { name: 'Heat Picket', line: 'Jet Skates are fast but light — on the arc rail, out-position it instead of trading blows.' },
+        '6-3': { name: 'Bridge Picket', line: 'Party Horn plus a mag-thief: never let it get nose-to-nose on the short rail.' },
+        '6-4': { name: 'Clock Picket', line: 'Two trial offers inside 4.5 s — try every unlockable on the shortened rail.' },
+        '6-5': { name: 'Gate Captain', line: 'The last gate picket! Win to earn the Endgame Proving Pass and open the GATE-0 breach.' },
       },
     },
 };

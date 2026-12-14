@@ -1,10 +1,16 @@
 # RIG-0（零号调机台 / Calibrator Zero）
 
-面向 **Tripothon S1.5 Game Jam** 的潮玩工业风 2.5D 单轨对撞轻肉鸽。界面默认 **中文（`zh`）**，右上角常驻 `EN / 中文` 切换，支持 `?lang=zh|en` 与 `localStorage` 记忆。
+面向 **Tripothon S1.5 Game Jam** 的潮玩工业风 2.5D 单轨对撞轻肉鸽。界面默认 **中文（`zh`）**，右上角常驻单个语言图标按钮（点击展开可滚动语言列表），支持 `?lang=<code>` 与 `localStorage` 记忆。
 
 ## 玩法一览
 
-- **24 种零件 / 6 个槽位 / 3 种底盘 / 4 套羁绊 / 6 轮**：每轮从传送带 3 选 1 装机，拧旋钮超频（黄区起可能震脱零件，红区为工业超临界过载），拉红杆发车与对手单轨对撞。
+- **统一工位与寻件突围战（默认入口 `/`）**：Zero Bay 工位围绕「寻回 6 块 0 号原型件灭掉 GATE-0 全部红灯、夺回 0 号原型车并冲闸」统一展开（Phase 1 交付区 1–2 共 10 关，Phase 2 续接区 3–6 共 20 关，合计 **6 区 30 关**全部可玩；GATE-0 终极冲闸战与正式《0 号出厂证》在 Phase 3；方案见 [docs/plans/2026-12-14-rig-zero-breakout-campaign-plan.md](docs/plans/2026-12-14-rig-zero-breakout-campaign-plan.md)）：
+  - `rig0.campaign.v1` 持久化车库收藏、`seenBlueprints`、精密废件与 6 槽原型件进度；
+  - **1-1 首通即灭第 1 盏红灯**（① 0 号主车架）并获 `+2` 废件，战后残骸 **3 选 1 拆件**、**废件确定性熔焊 ★1 蓝图**（C=2/R=3/E=4/L=6）、**★1→★2→★3 升星**（支持已装槽位降星切换）；
+  - 每区固定「3 关自由配装 + 1 关传送带试玩 + 1 关守区 Boss」，区 1–6 共 30 关；打通区 2 守关 `2-5` 颁发《先期试车通行证》并解锁 **6 轮肉鸽耐力赛** 与 **每日质检**，打通区 6 守关 `6-5` 颁发《终局试车通行证》；
+  - **四条单轨环境词条**（`TrackMod`）：`oilFloor` 油污打滑（2-1 解锁履带底盘 `crawler` 抵抗）、`redHeat` 黄/红区震脱风险 ×1.6（区 3）、`shortTrack` 轨道与出界线缩短至 0.78×（区 4，场景轨道、接触阴影与碎屑落点同步缩短）、`fastClock` 对撞时限压到 4.5 秒（区 5）；区 6 轮换前四条；
+  - 区 3 解锁 `feather` 轻型底盘，区 3–6 每次首通投放本区 4 件零件与 1 件解锁件（`bumper_pad` / `jet_skates` / `party_horn`），集齐 27 件全图鉴。
+- **6 轮肉鸽模式（`?mode=rogue` 直达，或工位解锁后切入）**：24 种零件 / 6 个槽位 / 3 种底盘 / 4 套羁绊 / 6 轮：每轮从传送带 3 选 1 装机，拧旋钮超频（黄区起可能震脱零件，红区为工业超临界过载），拉红杆发车与对手单轨对撞；从工位进入时 ☰ 菜单支持直接「返回零号工位」，无损复用同一 WebGL 舞台，结算并发放精密废件（日上限 4）与备用原型模组。
 - 第 1 轮是撞墙教学；第 3 轮起可换底盘、选择常规班次或越级悬赏（奖励紫金零件与扩展槽）；第 6 轮是终局对手。
 - 完整性 2 格：输一轮扣 1 格并进入返修台（重洗传送带换件，或自由挪动零件与改超频；本轮刚装的零件含升星可卸下、回传送带重选），再复仇重战；2 格耗尽即报废。
 - 通关颁发《出厂证》，失败颁发《报废证》，均带 4:3 机台照片与 18 位挑战码。
@@ -21,8 +27,9 @@ npm install
 npm run dev
 ```
 
-- 确定性测试模式：`http://localhost:5173/?test=1&seed=42`（不访问外网；仅此模式挂载只读 `window.__RIG0_TEST__`）
-- 碰撞实验室：`http://localhost:5173/?lab=1`；E2E：`node scripts/e2e-lab.mjs`（加 `E2E_LAB_TOUR=1` 时 8 关各用已知解真实拖拽通关一次并截图）
+- 统一工位（默认 `/`）：`http://localhost:5173/`；确定性测试模式：`http://localhost:5173/?test=1&seed=42`（不访问外网、不读真实存储；仅此模式挂载只读 `window.__RIG0_TEST__`）
+- 直达 6 轮肉鸽：`http://localhost:5173/?mode=rogue`；挑战码对决：`http://localhost:5173/?vs=CODE`
+- 碰撞实验室：`http://localhost:5173/?lab=1`；战役 E2E：`node scripts/e2e-campaign.mjs`；肉鸽 E2E：`node scripts/e2e-two-page.mjs`；实验室 E2E：`node scripts/e2e-lab.mjs`（加 `E2E_LAB_TOUR=1` 时 8 关各用已知解真实拖拽通关一次并截图）
 
 ## 验证与门禁
 
@@ -104,8 +111,9 @@ wrangler d1 migrations apply rig-zero-stats --local    # 本地 wrangler pages d
 - `packages/audio`：纯 Web Audio 合成音效（零音频文件）
 - `packages/assets`：模型清单、GLB 加载器与程序化零件
 - `packages/ui`：原生 DOM HUD、图鉴、证书与幽灵客户端
-- `src/main.ts`：唯一入口，只负责装配
+- `src/main.ts` / `src/campaign.ts`：单一 App Shell 与统一工位 / 肉鸽装配入口（严禁切换销毁 WebGL 上下文）
 
 ## 文档
-- 当前方案：[docs/plans/2026-12-06-rig-zero-v2-plan.md](docs/plans/2026-12-06-rig-zero-v2-plan.md)
+- 现行方案：[docs/plans/2026-12-14-rig-zero-breakout-campaign-plan.md](docs/plans/2026-12-14-rig-zero-breakout-campaign-plan.md)
+- 历史主线：[docs/plans/2026-12-06-rig-zero-v2-plan.md](docs/plans/2026-12-06-rig-zero-v2-plan.md)
 - 仓库协作契约：[AGENTS.md](AGENTS.md)

@@ -7,10 +7,20 @@
  * index, ...) raises pitch where a cue climbs.
  */
 import type { ClashCue } from '@core/contracts';
-import { MusicPlayer } from './music';
+import { BUS_GAIN, MusicPlayer } from './music';
 import { levelForCue } from './musicPattern';
 
 type Wave = OscillatorType;
+
+/** Page phases a screen can drive the music with (crash lab); once used, cues stop moving the level. */
+export type MusicPhase = 'off' | 'build' | 'clash';
+/** Lab music bus: build and clash sit at different depths under the effects. */
+const LAB_BUS = { build: 0.16, clash: 0.13 } as const;
+/** Same cue inside this window plays once (several hits in one physics step). */
+const CUE_DEDUPE_S = 0.055;
+/** Red-zone warning: needs this long out of red, and this long since the last one, to sound again. */
+const RED_REARM_S = 0.25;
+const RED_COOLDOWN_S = 0.6;
 
 export class BrawlerSynth {
   private ctx: AudioContext | null = null;
@@ -20,6 +30,14 @@ export class BrawlerSynth {
   /** Background loop; exists only after `unlock()`, follows the mute switch and `dispose()`. */
   private music: MusicPlayer | null = null;
   private roarNodes: { osc: OscillatorNode; osc2: OscillatorNode; noise: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode } | null = null;
+  /** Set by a screen that drives the music by page phase (`musicPhase`); null = cues drive it. */
+  private phase: MusicPhase | null = null;
+  /** Overclock drive 0..1 of the current run: ignition and thrust get higher and brighter, not louder. */
+  private drive = 0;
+  private lastCueAt = new Map<string, number>();
+  private redOutSince = -Infinity;
+  private lastRedAt = -Infinity;
+  private wasRed = false;
 
   /** Creates the context on first use; call from a pointer / key gesture. */
   unlock(): void {
@@ -37,7 +55,8 @@ export class BrawlerSynth {
       this.master = master;
       this.music = new MusicPlayer(ctx, master);
       this.music.setEnabled(!this.muted);
-      this.music.start();
+      if (this.phase) this.applyPhase(this.phase);
+      else this.music.start();
     }
     if (!this.muted && this.ctx.state === 'suspended') void this.ctx.resume();
   }
@@ -72,6 +91,120 @@ export class BrawlerSynth {
     this.master = null;
     this.noiseBuf = null;
     if (ctx && ctx.state !== 'closed') void ctx.close();
+  }
+
+  // ---- page-driven music (crash lab) -------------------------------------
+
+  /**
+   * Hands the music to the page: `off` = silent (work-order list, result panel), `build` = the
+   * lab's sparse workbench beat, `clash` = the full beat from bar 1. From the first call on, cues
+   * no longer move the music level. Works before `unlock()`: the phase is applied on unlock.
+   */
+  musicPhase(phase: MusicPhase): void {
+    const prev = this.phase;
+    this.phase = phase;
+    if (prev === phase) return;
+    this.applyPhase(phase);
+  }
+
+  private applyPhase(phase: MusicPhase): void {
+    const m = this.music;
+    if (!m) return;
+    m.setTheme('lab');
+    if (phase === 'off') {
+      this.resetOcZone();
+      m.stop();
+      return;
+    }
+    m.setBusLevel(LAB_BUS[phase]);
+    // clash: the old section is cut, the first 250 ms is left to the ignition (fade-in)
+    m.restart(phase === 'clash' ? 1 : 0, 0.25);
+  }
+
+  /** Overclock of the coming run, 0..1 over the knob range. */
+  setDrive(u: number): void {
+    this.drive = Number.isFinite(u) ? Math.min(1, Math.max(0, u)) : 0;
+  }
+
+  /** Clears red-zone hysteresis when switching work orders or resetting the slider. */
+  resetOcZone(): void {
+    this.wasRed = false;
+    this.redOutSince = -Infinity;
+  }
+
+  /** Restores default main-mode cue-driven music after leaving lab/campaign phase music. */
+  resetToCueMusic(): void {
+    this.phase = null;
+    this.drive = 0;
+    this.lastCueAt.clear();
+    this.resetOcZone();
+    this.roar(0, 0);
+    const m = this.music;
+    if (!m) return;
+    m.setTheme('main');
+    m.setLevel(0);
+    m.setBusLevel(BUS_GAIN);
+    m.restart(0);
+  }
+
+  // ---- power slider -------------------------------------------------------
+
+  /** One detent click: pitch climbs with the detent (`i` = 0..31). */
+  ocStep(i: number): void {
+    const idx = Number.isFinite(i) ? Math.max(0, i) : 0;
+    const f = 420 + idx * 22;
+    this.tone(f, f * 0.8, 0.02, 'square', 0.052);
+  }
+
+  /** The suggested detent was reached. */
+  ocTarget(): void {
+    this.tone(660, 740, 0.085, 'triangle', 0.065);
+  }
+
+  /**
+   * Call on every slider change with whether the value is in the red band: the warning plays on
+   * the way in, then needs 250 ms out of red and 600 ms since the last one before it re-arms.
+   * Returns true when the warning played (the caller skips its detent click then).
+   */
+  ocZone(red: boolean): boolean {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    const now = ctx.currentTime;
+    if (!red) {
+      if (this.wasRed) this.redOutSince = now;
+      this.wasRed = false;
+      return false;
+    }
+    const entering = !this.wasRed;
+    this.wasRed = true;
+    if (!entering || now - this.redOutSince < RED_REARM_S || now - this.lastRedAt < RED_COOLDOWN_S) return false;
+    this.lastRedAt = now;
+    this.tone(740, 520, 0.075, 'triangle', 0.1);
+    this.tone(740, 520, 0.075, 'triangle', 0.1, 0.11);
+    this.noise(0.045, 'bandpass', 1800, 900, 0.04);
+    this.music?.duck();
+    return true;
+  }
+
+  // ---- lab result -----------------------------------------------------------
+
+  /** Short phrase when the result panel appears (replaces the generic win / lose in the lab). */
+  stinger(cleared: boolean): void {
+    if (cleared) {
+      [440, 523.25, 659.25].forEach((f, i) => this.tone(f, f, i === 2 ? 0.155 : 0.105, 'triangle', 0.11, 0.04 + i * 0.09));
+      this.tone(1318.5, 1318.5, 0.08, 'sine', 0.025, 0.22);
+    } else {
+      this.tone(329.63, 293.66, 0.125, 'triangle', 0.085, 0.06);
+      this.tone(220, 207.65, 0.185, 'triangle', 0.085, 0.205);
+    }
+  }
+
+  /** One star lighting up on the result panel (`i` = 0, 1, 2 climbs). */
+  starChime(i: number): void {
+    const idx = Math.min(2, Math.max(0, Math.trunc(Number.isFinite(i) ? i : 0)));
+    const f = [880, 1046.5, 1318.5][idx]!;
+    this.tone(f, f, 0.125, 'sine', 0.09);
+    this.tone(f * 2, f * 2, 0.045, 'triangle', 0.022);
   }
 
   // ---- primitives ------------------------------------------------------
@@ -178,9 +311,10 @@ export class BrawlerSynth {
     const n = this.roarNodes;
     const t = ctx.currentTime;
     const p = Math.min(1, Math.max(0, pitch));
-    n.osc.frequency.setTargetAtTime(48 + p * 70, t, 0.06);
-    n.osc2.frequency.setTargetAtTime(24 + p * 35, t, 0.06);
-    n.filter.frequency.setTargetAtTime(380 + p * 1500 + lv * 500, t, 0.06);
+    const u = this.drive;
+    n.osc.frequency.setTargetAtTime((48 + p * 70) * (1 + 0.18 * u), t, 0.06);
+    n.osc2.frequency.setTargetAtTime((24 + p * 35) * (1 + 0.18 * u), t, 0.06);
+    n.filter.frequency.setTargetAtTime(380 + p * 1500 + lv * 500 + 400 * u, t, 0.06);
     n.gain.gain.setTargetAtTime(0.05 + lv * 0.13, t, 0.05);
   }
 
@@ -190,19 +324,29 @@ export class BrawlerSynth {
     // Never creates the context: audio stays silent until a user gesture called unlock().
     if (!this.ctx) return;
     const level = levelForCue(cue);
-    if (level !== null) this.music?.setLevel(level);
+    if (level !== null && !this.phase) this.music?.setLevel(level);
     const k = Math.min(1, Math.max(0, intensity));
     const s = Math.max(0, step);
+    if (this.phase && (cue === 'hit' || cue === 'wall')) {
+      const now = this.ctx.currentTime;
+      if (now - (this.lastCueAt.get(cue) ?? -Infinity) < CUE_DEDUPE_S) return;
+      this.lastCueAt.set(cue, now);
+    }
+    // De-dupe and ducking are part of the lab mix only (phase is set only by the lab); main mode is untouched.
+    if (this.phase && (cue === 'hit' || cue === 'break' || cue === 'destroyed')) this.music?.duck();
     switch (cue) {
       case 'unlock':
         this.tone(520, 780, 0.09, 'triangle', 0.14);
         this.tone(780, 1170, 0.12, 'triangle', 0.12, 0.08);
         break;
-      case 'snap':
-        this.tone(240, 640, 0.055, 'triangle', 0.16);
-        this.tone(980, 480, 0.04, 'square', 0.05, 0.015);
-        this.noise(0.03, 'highpass', 3000, 3000, 0.06);
+      case 'snap': {
+        // lab only: a light snap (k 0.35) lands at about half the weight of a full one
+        const w = this.phase ? 0.3 + 0.7 * k : 1;
+        this.tone(240, 640, 0.055, 'triangle', 0.16 * w);
+        this.tone(980, 480, 0.04, 'square', 0.05 * w, 0.015);
+        this.noise(0.03, 'highpass', 3000, 3000, 0.06 * w);
         break;
+      }
       case 'lever':
         this.tone(170, 80, 0.14, 'sawtooth', 0.14);
         this.tone(340, 560, 0.08, 'triangle', 0.09, 0.08);
@@ -220,10 +364,12 @@ export class BrawlerSynth {
       case 'offer':
         this.tone(660, 990, 0.1, 'triangle', 0.07);
         break;
-      case 'ignition':
-        this.noise(0.45, 'bandpass', 300, 2200, 0.1 + k * 0.1, 0, 1.4);
-        this.tone(70, 120, 0.4, 'sawtooth', 0.07 + k * 0.05);
+      case 'ignition': {
+        const u = this.drive;
+        this.noise(0.45, 'bandpass', 300, 2200 + 700 * u, 0.1 + k * 0.1, 0, 1.4);
+        this.tone(70, 120 + 45 * u, 0.4, 'sawtooth', 0.07 + k * 0.05);
         break;
+      }
       case 'hit': {
         const base = 115 + Math.min(12, s) * 14;
         this.tone(base * 1.9, base * 0.5, 0.14, 'sine', 0.22 + k * 0.2);

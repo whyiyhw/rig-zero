@@ -129,9 +129,10 @@ export function computeFraming(
   lift = 0,
   insets: StageInsets = NO_INSETS,
   pair: WorldBox | null = null,
+  noDeck = false,
 ): Framing {
   // The battle page owns the whole canvas: no deck, no bar.
-  const consoleH = mode === 'clash' ? 0 : consoleHeightFor(width, height) + reserve;
+  const consoleH = mode === 'clash' ? 0 : (noDeck ? 0 : consoleHeightFor(width, height)) + reserve;
   const stageH = Math.max(1, height - consoleH);
   const aspect = Math.max(0.1, width / stageH);
   const portrait = isPortraitViewport(width, height);

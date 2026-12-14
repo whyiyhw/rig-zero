@@ -407,7 +407,7 @@ async function run(label, viewport, touch) {
   }
   const mutedNow = () => page.evaluate(() => document.querySelector('.pb-util-row [data-act="mute"]').getAttribute('data-muted') === 'true');
 
-  await page.goto(`${BASE}/?test=1&seed=7&lang=zh`);
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&mode=rogue`);
   await page.evaluate(() => localStorage.removeItem('rig0.muted.v1'));
   await page.reload();
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
@@ -847,7 +847,7 @@ async function runTour(label, viewport, touch) {
       };
     });
 
-  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&onboarding=1`);
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&onboarding=1&mode=rogue`);
   await page.evaluate(() => localStorage.removeItem('rig0.onboarding.v1'));
   await page.reload();
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
@@ -1084,7 +1084,7 @@ async function runSideways() {
     const b = await page.locator(sel).first().boundingBox();
     await tap(b.x + b.width / 2, b.y + b.height / 2);
   };
-  await page.goto(`${BASE}/?test=1&seed=7&lang=zh`);
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&mode=rogue`);
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
   const s = await st();
@@ -1268,7 +1268,7 @@ async function runLoop(label, viewport, viaShareSheet, dsf = 2) {
   }
 
   // ---- 0. a first run that falls short: two main buttons ------------------------------------------
-  await page.goto(`${BASE}/?test=1&seed=3&lang=zh&day=${LOOP_DAY}`);
+  await page.goto(`${BASE}/?test=1&seed=3&lang=zh&day=${LOOP_DAY}&mode=rogue`);
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
   await playToCertificate(null);
@@ -1286,7 +1286,7 @@ async function runLoop(label, viewport, viaShareSheet, dsf = 2) {
   let attempted = 0;
   await page.route('**/api/runs', (r) => { attempted++; return r.abort(); });
   await page.route('**/api/leaderboard', (r) => r.abort());
-  await page.goto(`${BASE}/?test=1&seed=${LOOP_SEED}&lang=zh&stats=1&day=${LOOP_DAY}`);
+  await page.goto(`${BASE}/?test=1&seed=${LOOP_SEED}&lang=zh&stats=1&day=${LOOP_DAY}&mode=rogue`);
   await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
   await sleep(1200);
   let s = await st();
@@ -1516,7 +1516,7 @@ async function runDifficulty(label, viewport, touch, full) {
     return line;
   }
   const open = async (query, seed = DIFF_SEED) => {
-    await page.goto(`${BASE}/?test=1&seed=${seed}&lang=zh${query}`);
+    await page.goto(`${BASE}/?test=1&seed=${seed}&lang=zh&mode=rogue${query}`);
     await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
     await sleep(1200);
   };
