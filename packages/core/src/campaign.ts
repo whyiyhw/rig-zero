@@ -36,6 +36,7 @@ import {
   makeBuild,
   OVERCLOCK_MIN,
 } from './parts';
+import { OVERLOAD_MAX } from './overload';
 import { parseMeta, type MetaProgress, type PlayMode } from './postgame';
 
 export const CAMPAIGN_STORAGE_KEY = 'rig0.campaign.v1';
@@ -840,11 +841,77 @@ export function settleRogueReward(
   };
 }
 
-/** Syncs campaign-owned unlockable parts into `MetaProgress.parts` for free-play rogue runs (never affects daily). */
+/**
+ * Syncs campaign-owned unlockable parts and GATE-0 Endless Overload unlock into `MetaProgress`
+ * for free-play rogue runs (never affects daily challenge, which ignores `MetaProgress` completely).
+ */
 export function syncUnlockablesToMeta(save: CampaignSave, meta: MetaProgress): MetaProgress {
   const merged = UNLOCKABLE_PART_IDS.filter((id) => meta.parts.includes(id) || Boolean(save.inventory[id]));
-  if (merged.length === meta.parts.length) return meta;
-  return { ...meta, parts: merged };
+  const nextOverload = save.gateBroken ? Math.max(meta.overload, OVERLOAD_MAX) : meta.overload;
+  if (merged.length === meta.parts.length && nextOverload === meta.overload) return meta;
+  return { ...meta, overload: nextOverload, parts: merged };
+}
+
+export interface CampaignCollectionSummary {
+  readonly ownedParts: number;
+  readonly maxedParts: number;
+  readonly totalParts: number;
+  readonly starsEarned: number;
+  readonly starsTotal: number;
+  readonly fullStarredStages: number;
+  readonly stagesTotal: number;
+  readonly fullCodex: boolean;
+  readonly fullMaxStars: boolean;
+  readonly allStagesFullStars: boolean;
+}
+
+/** Total earnable stars on one campaign stage (★1 clear + one per bonus star rule). */
+export function stageMaxStars(stage: CampaignStage): number {
+  return 1 + stage.stars.length;
+}
+
+/** Computes garage collection (owned / ★3 maxed out of 27) and 30-stage full-star mastery progress. */
+export function campaignCollectionSummary(
+  save: CampaignSave,
+  stages: readonly CampaignStage[],
+): CampaignCollectionSummary {
+  let ownedParts = 0;
+  let maxedParts = 0;
+  for (const id of PART_IDS) {
+    const own = save.inventory[id];
+    if (!own) continue;
+    ownedParts++;
+    if (own.star >= 3) maxedParts++;
+  }
+  let starsEarned = 0;
+  let starsTotal = 0;
+  let fullStarredStages = 0;
+  for (const st of stages) {
+    const slots = stageMaxStars(st);
+    starsTotal += slots;
+    const prog = save.stages[st.id];
+    if (!prog) continue;
+    let earned = 0;
+    for (let i = 0; i < slots; i++) {
+      if (prog.stars[i]) earned++;
+    }
+    starsEarned += earned;
+    if (earned >= slots) fullStarredStages++;
+  }
+  const totalParts = PART_IDS.length;
+  const stagesTotal = stages.length;
+  return {
+    ownedParts,
+    maxedParts,
+    totalParts,
+    starsEarned,
+    starsTotal,
+    fullStarredStages,
+    stagesTotal,
+    fullCodex: ownedParts >= totalParts,
+    fullMaxStars: maxedParts >= totalParts,
+    allStagesFullStars: stagesTotal > 0 && fullStarredStages >= stagesTotal,
+  };
 }
 
 /** Visual fill order of the 6 Prototype Zero slots on the hub chassis (base slots first, then extensions). */
@@ -864,7 +931,7 @@ export function prototypeCount(save: CampaignSave): number {
 }
 
 export function isRogueUnlocked(save: CampaignSave): boolean {
-  return Boolean(save.stages['2-5']?.cleared) || save.legacyMetaUnlocked;
+  return Boolean(save.stages['2-5']?.cleared) || save.legacyMetaUnlocked || save.gateBroken;
 }
 
 export function isGateReady(save: CampaignSave): boolean {

@@ -19,6 +19,7 @@ import {
   buildCampaignMachine,
   campaignBeatOf,
   campaignChassisSlots,
+  campaignCollectionSummary,
   campaignFailOf,
   campaignGatePhases,
   campaignRulePreview,
@@ -54,6 +55,7 @@ import {
   clampOverclock,
   suggestSlot,
 } from '@core/parts';
+import { clampOverload } from '@core/overload';
 import type { PlayMode } from '@core/postgame';
 import { createHubHud } from '@ui/hubHud';
 import {
@@ -75,7 +77,7 @@ import type {
 const TRAY_SIZE = 3;
 
 export interface MountCampaignOptions {
-  readonly onEnterRogue: (initialMode: PlayMode) => void;
+  readonly onEnterRogue: (initialMode: PlayMode, initialLevel?: number) => void;
 }
 
 export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): ModeHandle {
@@ -94,6 +96,8 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
   let overclock = OVERCLOCK_MIN;
   let page = 0;
   let garageOpen = false;
+  let overloadPick = 0;
+  let overloadPickedByUser = false;
   let conveyorStep = 0;
   let focusOc = false;
   let audioPhase: MusicPhase | null = null;
@@ -156,6 +160,21 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
   };
 
   const currentSave = (): CampaignSave => campaignStore.get();
+
+  const syncedMeta = syncUnlockablesToMeta(currentSave(), metaStore.load());
+  if (syncedMeta !== metaStore.load()) metaStore.save(syncedMeta);
+
+  const overloadUnlockedNow = (save: CampaignSave = currentSave()): number => {
+    const meta = syncUnlockablesToMeta(save, metaStore.load());
+    return meta.overload;
+  };
+
+  const resolvedOverloadPick = (save: CampaignSave = currentSave()): number => {
+    const unlocked = overloadUnlockedNow(save);
+    if (unlocked <= 0) return 0;
+    if (!overloadPickedByUser && save.gateBroken) return 1;
+    return Math.min(clampOverload(overloadPick), unlocked);
+  };
 
   const unlockedSlotsOf = (cid: ChassisId): SlotId[] => campaignChassisSlots(cid);
 
@@ -376,6 +395,8 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
           stages: CAMPAIGN_STAGES,
           nextStageId: nextCampaignStageId(save, CAMPAIGN_STAGES),
           garageOpen,
+          overloadUnlocked: overloadUnlockedNow(save),
+          overloadPick: resolvedOverloadPick(save),
           salvage:
             view === 'salvage' && salvageStage?.salvagePool
               ? { stage: salvageStage, options: salvageStage.salvagePool }
@@ -798,9 +819,15 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
         setAudio('build');
         refresh();
       },
-      onStartRogue() {
+      onPickOverload(lv) {
+        overloadPickedByUser = true;
+        overloadPick = Math.min(clampOverload(lv), overloadUnlockedNow());
+        renderHuds();
+      },
+      onStartRogue(lv) {
+        const chosen = lv !== undefined ? Math.min(clampOverload(lv), overloadUnlockedNow()) : resolvedOverloadPick();
         synth.resetToCueMusic();
-        opts.onEnterRogue('free');
+        opts.onEnterRogue('free', chosen);
       },
       onStartDaily() {
         synth.resetToCueMusic();
@@ -1189,6 +1216,9 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
           }
         : null,
       audioPhase,
+      overloadUnlocked: overloadUnlockedNow(save),
+      overloadPick: resolvedOverloadPick(save),
+      collection: campaignCollectionSummary(save, CAMPAIGN_STAGES),
     };
   };
 

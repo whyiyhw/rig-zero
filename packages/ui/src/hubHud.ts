@@ -8,6 +8,7 @@
  * Every visible string reads from `MESSAGES[locale]`. Thin DOM shell with hash-diffed sections.
  */
 import {
+  campaignCollectionSummary,
   canUpgradePart,
   canWeldBlueprint,
   isGateReady,
@@ -16,6 +17,7 @@ import {
   PROTOTYPE_SLOTS_TOTAL,
   prototypeCount,
   prototypeSlotsView,
+  stageMaxStars,
   upgradeCost,
   weldCostOf,
   type CampaignSave,
@@ -24,8 +26,9 @@ import {
 } from '@core/campaign';
 import { CHASSIS_IDS, PART_IDS, type PartId } from '@core/clashTypes';
 import { formatMessage, LOCALES, MESSAGES, type Locale } from '@core/i18n';
-import { CAMPAIGN_ZONES } from '@core/campaignLevels';
+import { CAMPAIGN_STAGES, CAMPAIGN_ZONES } from '@core/campaignLevels';
 import { TOPBAR_PX } from '@core/layout';
+import { clampOverload, OVERLOAD_MAX, overloadRuleOf } from '@core/overload';
 import { PART_SPECS } from '@core/parts';
 import { renderLangButton, renderLangSheet, renderMuteButton } from './brawlerHud';
 import { getLocale, setLocale as setSharedLocale } from './locale';
@@ -37,6 +40,10 @@ export interface HubHudState {
   readonly stages: readonly CampaignStage[];
   readonly nextStageId: string;
   readonly garageOpen: boolean;
+  /** Highest free-play overload level currently unlocked (0..5). */
+  readonly overloadUnlocked?: number;
+  /** Selected overload level for the next Endurance launch from the hub (0..overloadUnlocked). */
+  readonly overloadPick?: number;
   readonly salvage?: {
     readonly stage: CampaignStage;
     readonly options: readonly PartId[];
@@ -48,7 +55,8 @@ export interface HubHudActions {
   onPickSalvage?(part: PartId): void;
   onUpgradePart?(part: PartId): void;
   onWeldBlueprint?(part: PartId): void;
-  onStartRogue?(): void;
+  onPickOverload?(level: number): void;
+  onStartRogue?(level?: number): void;
   onStartDaily?(): void;
   onToggleGarage?(open: boolean): void;
   onToggleMute?(): void;
@@ -353,10 +361,123 @@ const HUB_CSS = `
   border-radius: 9px;
   padding: 7px 9px;
 }
-.hub-modedock__title {
+.hub-modedock__head {
   width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.hub-modedock__title {
   font-size: 11px;
   font-weight: 900;
+}
+.hub-olbadge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ff5a1f;
+  color: #fff8ef;
+  border: 1.5px solid #141416;
+  font-size: 10px;
+  font-weight: 900;
+}
+.hub-olrow {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.hub-olchip {
+  min-width: 28px;
+  min-height: 26px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1.5px solid #141416;
+  background: #f6f6f2;
+  color: #141416;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.hub-olchip.is-on {
+  background: #141416;
+  color: #ffd000;
+}
+.hub-olrule {
+  width: 100%;
+  font-size: 10px;
+  color: #4f5259;
+  font-weight: 700;
+}
+.hub-modedock__hint {
+  width: 100%;
+  font-size: 10px;
+  color: #4f5259;
+  font-weight: 700;
+}
+.hub-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #ffffff;
+  border: 2px solid #141416;
+  border-radius: 9px;
+  padding: 7px 9px;
+}
+.hub-progress__stats,
+.hub-progress__achs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.hub-statpill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1.5px solid #141416;
+  background: #f6f6f2;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hub-statpill.is-done {
+  background: #dcedc8;
+}
+.hub-ach {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1.5px dashed #8a8d94;
+  background: #ededeb;
+  color: #55575c;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hub-ach.is-done {
+  border-style: solid;
+  border-color: #141416;
+  background: #ffd000;
+  color: #141416;
+}
+.hub-mastery {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #ffffff;
+  border: 2px solid #141416;
+  border-radius: 9px;
+  padding: 8px 10px;
 }
 .hub-modedock__btn {
   flex: 1 1 130px;
@@ -500,15 +621,60 @@ export function renderHubProto(locale: Locale, save: CampaignSave): string {
     .join('');
 }
 
-function stageStarsText(prog: CampaignSave['stages'][string] | undefined): string {
+function stageStarsText(prog: CampaignSave['stages'][string] | undefined, slots = 3): string {
   const s = prog?.stars ?? [false, false, false];
-  return s.map((on) => (on ? '★' : '☆')).join('');
+  return s.slice(0, slots).map((on) => (on ? '★' : '☆')).join('');
 }
 
-export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonly CampaignStage[], nextStageId: string): string {
+export function renderHubCollection(
+  locale: Locale,
+  save: CampaignSave,
+  stages: readonly CampaignStage[] = CAMPAIGN_STAGES,
+  compact = false,
+): string {
+  const C = MESSAGES[locale].campaign;
+  const sum = campaignCollectionSummary(save, stages);
+  const ownedPill = `<span class="hub-statpill${sum.fullCodex ? ' is-done' : ''}" data-stat="owned">${esc(formatMessage(C.collectionOwned, { n: sum.ownedParts, total: sum.totalParts }))}</span>`;
+  const maxPill = `<span class="hub-statpill${sum.fullMaxStars ? ' is-done' : ''}" data-stat="maxed">${esc(formatMessage(C.collectionMaxed, { n: sum.maxedParts, total: sum.totalParts }))}</span>`;
+  const stagePill = `<span class="hub-statpill${sum.allStagesFullStars ? ' is-done' : ''}" data-stat="stages">${esc(formatMessage(C.collectionStages, { n: sum.fullStarredStages, total: sum.stagesTotal }))}</span>`;
+  const starsPill = compact
+    ? ''
+    : `<span class="hub-statpill${sum.allStagesFullStars ? ' is-done' : ''}" data-stat="stars">${esc(formatMessage(C.collectionStars, { n: sum.starsEarned, total: sum.starsTotal }))}</span>`;
+  const ach = (key: string, done: boolean, label: string): string =>
+    `<span class="hub-ach${done ? ' is-done' : ''}" data-ach="${key}">${done ? '✓' : '○'} ${esc(label)}</span>`;
+  const achs =
+    ach('fullCodex', sum.fullCodex, C.achFullCodex) +
+    ach('fullMaxStars', sum.fullMaxStars, C.achFullMaxStars) +
+    ach('allStagesFullStars', sum.allStagesFullStars, C.achAllStagesStars);
+
+  if (compact) {
+    return (
+      `<section class="hub-progress" data-role="hub-collection">` +
+      `<div class="hub-progress__stats">${ownedPill}${maxPill}${stagePill}</div>` +
+      `<div class="hub-progress__achs">${achs}</div></section>`
+    );
+  }
+  return (
+    `<section class="hub-mastery" data-role="garage-collection">` +
+    `<div class="hub-zone__title">${esc(C.masteryTitle)}</div>` +
+    `<div class="hub-progress__stats">${ownedPill}${maxPill}${stagePill}${starsPill}</div>` +
+    `<div class="hub-progress__achs">${achs}</div></section>`
+  );
+}
+
+export function renderHubMap(
+  locale: Locale,
+  save: CampaignSave,
+  stages: readonly CampaignStage[],
+  nextStageId: string,
+  overloadUnlocked = 0,
+  overloadPick = 0,
+): string {
   const C = MESSAGES[locale].campaign;
   const activeZones = CAMPAIGN_ZONES.filter((z) => z.available);
   const lockedZones = CAMPAIGN_ZONES.filter((z) => !z.available);
+  const maxOl = save.gateBroken ? Math.max(clampOverload(overloadUnlocked), OVERLOAD_MAX) : clampOverload(overloadUnlocked);
+  const pickedOl = Math.min(clampOverload(overloadPick), maxOl);
 
   const firstClear = Boolean(save.stages['1-1']?.cleared);
   // Banner priority: first run → GATE-0 (once six lamps are dark) → the next stage on the map.
@@ -516,8 +682,11 @@ export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonl
   const gateBanner = !isGateReady(save)
     ? `<div class="hub-banner is-gate"><span>${esc(formatMessage(C.gateLockedSub, { n: remainingLamps }))}</span>` +
       `<button class="pb-btn hub-banner__cta" type="button" disabled>${esc(C.gateOpenCta)}</button></div>`
-    : `<div class="hub-banner is-gate"><span>${esc(save.gateBroken ? C.gateResultDesc : C.gateOpenSub)}</span>` +
-      `<button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="gate-0">${esc(C.gateOpenCta)}</button></div>`;
+    : save.gateBroken
+      ? `<div class="hub-banner is-gate is-broken"><span>${esc(C.gateBrokenBanner)}</span>` +
+        `<button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="rogue" data-arg="${Math.max(1, pickedOl)}">${esc(C.gateBrokenCta)}</button></div>`
+      : `<div class="hub-banner is-gate"><span>${esc(C.gateOpenSub)}</span>` +
+        `<button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="gate-0">${esc(C.gateOpenCta)}</button></div>`;
   // An open gate always wins the banner: nothing outranks the finale, and a run that lit all six
   // lamps (including a seeded test save) has long since outgrown the first-run hint.
   const banner = isGateReady(save)
@@ -544,7 +713,7 @@ export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonl
             `<button class="hub-stagebtn${isNext ? ' is-next' : ''}${prog?.cleared ? ' is-cleared' : ''}" type="button" data-act="play" data-arg="${esc(s.id)}"${unlocked ? '' : ' disabled'}>` +
             `<div class="hub-stagebtn__id"><span>${esc(s.id)}</span>${conv}</div>` +
             `<div class="hub-stagebtn__name">${esc(info?.name ?? s.enemyName)}</div>` +
-            `<div class="hub-stagebtn__stars">${stageStarsText(prog)}</div>` +
+            `<div class="hub-stagebtn__stars">${stageStarsText(prog, stageMaxStars(s))}</div>` +
             `</button>`
           );
         })
@@ -566,21 +735,44 @@ export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonl
           .join('') +
         `</div>`;
 
-  const dockHtml = renderHubDock(locale, save);
-  return `${banner}<div class="hub-zones">${zoneHtml}</div><div class="hub-bottomrow${previewHtml ? '' : ' is-single'}">${previewHtml}${dockHtml}</div>`;
+  const progressHtml = renderHubCollection(locale, save, stages, true);
+  const dockHtml = renderHubDock(locale, save, maxOl, pickedOl);
+  return `${banner}<div class="hub-zones">${zoneHtml}</div>${progressHtml}<div class="hub-bottomrow${previewHtml ? '' : ' is-single'}">${previewHtml}${dockHtml}</div>`;
 }
 
-export function renderHubDock(locale: Locale, save: CampaignSave): string {
-  const C = MESSAGES[locale].campaign;
+export function renderHubDock(locale: Locale, save: CampaignSave, overloadUnlocked = 0, overloadPick = 0): string {
+  const M = MESSAGES[locale];
+  const C = M.campaign;
+  const P = M.postgame;
   const open = isRogueUnlocked(save);
+  const maxOl = save.gateBroken ? Math.max(clampOverload(overloadUnlocked), OVERLOAD_MAX) : clampOverload(overloadUnlocked);
+  const pick = Math.min(clampOverload(overloadPick), maxOl);
+  const badge = save.gateBroken ? `<span class="hub-olbadge" data-role="overload-badge">${esc(C.overloadUnlockedBadge)}</span>` : '';
+
+  let olHtml = '';
+  if (open && maxOl > 0) {
+    const chips = Array.from({ length: maxOl + 1 }, (_, l) => {
+      const label = l === 0 ? C.overloadPlain : String(l);
+      return `<button class="hub-olchip${l === pick ? ' is-on' : ''}" type="button" data-act="pickOverload" data-arg="${l}" aria-pressed="${l === pick}">${esc(label)}</button>`;
+    }).join('');
+    const rule = overloadRuleOf(pick);
+    const ruleLine = rule
+      ? `<div class="hub-olrule" data-role="hub-olrule">${esc(formatMessage(P.ruleLine, { n: pick, rule: P.rules[rule] }))}${pick > 1 ? ` · ${esc(P.rulesUpTo)}` : ''}</div>`
+      : '';
+    olHtml = `<div class="hub-olrow" role="group" aria-label="${esc(C.overloadPickLabel)}"><span>${esc(C.overloadPickLabel)}</span>${chips}</div>${ruleLine}`;
+  } else if (open) {
+    olHtml = `<div class="hub-modedock__hint">${esc(C.overloadHint)}</div>`;
+  }
+
+  const rogueTitle = pick > 0 ? formatMessage(C.overloadBtn, { n: pick }) : C.rogueBtn;
   const body = open
-    ? `<button class="hub-modedock__btn" type="button" data-act="rogue"><b>${esc(C.rogueBtn)}</b><span>${esc(C.rogueSub)}</span></button>` +
+    ? `${olHtml}<button class="hub-modedock__btn" type="button" data-act="rogue" data-arg="${pick}"><b>${esc(rogueTitle)}</b><span>${esc(C.rogueSub)}</span></button>` +
       `<button class="hub-modedock__btn is-daily" type="button" data-act="daily"><b>${esc(C.dailyBtn)}</b><span>${esc(C.dailySub)}</span></button>`
     : `<div class="hub-modedock__locked">🔒 ${esc(C.rogueLocked)}</div>`;
-  return `<section class="hub-modedock"><div class="hub-modedock__title">${esc(C.modeDockTitle)}</div>${body}</section>`;
+  return `<section class="hub-modedock"><div class="hub-modedock__head"><span class="hub-modedock__title">${esc(C.modeDockTitle)}</span>${badge}</div>${body}</section>`;
 }
 
-export function renderHubGarage(locale: Locale, save: CampaignSave): string {
+export function renderHubGarage(locale: Locale, save: CampaignSave, stages: readonly CampaignStage[] = CAMPAIGN_STAGES): string {
   const M = MESSAGES[locale];
   const C = M.campaign;
 
@@ -639,6 +831,7 @@ export function renderHubGarage(locale: Locale, save: CampaignSave): string {
     `<div class="hub-modal" role="dialog" aria-modal="true" aria-label="${esc(C.garageTitle)}">` +
     `<div class="hub-modal__head"><span class="hub-modal__title">${esc(C.garageTitle)} · <span class="hub-scrap">${esc(formatMessage(C.scrapUnit, { n: save.scrap }))}</span></span>` +
     `<button class="pb-btn" type="button" data-act="closeGarage">${esc(C.garageClose)}</button></div>` +
+    renderHubCollection(locale, save, stages, false) +
     `<div><div class="hub-zone__title">${esc(C.chassisOwnedTitle)}</div><div class="hub-grid2">${chassisRow}</div></div>` +
     `<div><div class="hub-zone__title">${esc(C.ownedTitle)}</div><div class="hub-grid2">${partCards}</div></div>` +
     `<div><div class="hub-zone__title">${esc(C.blueprintsTitle)}</div>${bpCards}</div>` +
@@ -741,12 +934,12 @@ export function createHubHud(
     put(langEl, langOpen ? renderLangSheet(locale) : '');
     langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
     put(proto, s ? renderHubProto(locale, s.save) : '');
-    put(dock, s ? renderHubMap(locale, s.save, s.stages, s.nextStageId) : '');
+    put(dock, s ? renderHubMap(locale, s.save, s.stages, s.nextStageId, s.overloadUnlocked ?? 0, s.overloadPick ?? 0) : '');
     const modalHtml =
       s?.view === 'salvage' && s.salvage
         ? renderSalvageModal(locale, s.save, s.salvage.stage, s.salvage.options)
         : s?.garageOpen
-          ? renderHubGarage(locale, s.save)
+          ? renderHubGarage(locale, s.save, s.stages)
           : '';
     put(modal, modalHtml);
   };
@@ -797,8 +990,11 @@ export function createHubHud(
       case 'weld':
         if (a.arg) actions.onWeldBlueprint?.(a.arg as PartId);
         break;
+      case 'pickOverload':
+        if (a.arg !== undefined) actions.onPickOverload?.(clampOverload(Number(a.arg)));
+        break;
       case 'rogue':
-        actions.onStartRogue?.();
+        actions.onStartRogue?.(a.arg !== undefined ? clampOverload(Number(a.arg)) : undefined);
         break;
       case 'daily':
         actions.onStartDaily?.();

@@ -1533,14 +1533,15 @@ const CMP_CSS = `
 .cmp-stitle { margin-left: 8px; font-weight: 900; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-role="campaign-stage-hud"] .lab-board__rival { flex: 0 1 auto; }
 .cmp-tags { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
-.cmp-tag { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 900; border: 1.5px solid #141416; background: #fff7cf; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmp-tag { display: inline-block; flex: 0 1 auto; min-width: 0; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 900; border: 1.5px solid #141416; background: #fff7cf; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cmp-tag.is-gatephase {
+  flex: 0 0 auto;
   background: #fff1e2;
   border-color: #ff5a1f;
 }
-.cmp-tag.is-mod { background: #ffe0b2; }
-.cmp-tag.is-conv { background: #dcedc8; }
-.cmp-tag.is-new { background: #ffd000; }
+.cmp-tag.is-mod { flex: 0 0 auto; background: #ffe0b2; }
+.cmp-tag.is-conv { flex: 0 0 auto; background: #dcedc8; }
+.cmp-tag.is-new { flex: 0 1 auto; background: #ffd000; }
 .cmp-controls {
   position: fixed;
   left: 8px;
@@ -1578,7 +1579,9 @@ const CMP_CSS = `
 @media (max-width: 520px) {
   [data-role="campaign-stage-hud"] .lab-board { height: auto; padding-top: 4px; padding-bottom: 4px; }
   [data-role="campaign-stage-hud"] .lab-board__row { flex-wrap: wrap; row-gap: 2px; }
-  [data-role="campaign-stage-hud"] .lab-board__quote { white-space: nowrap; display: block; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; }
+  [data-role="campaign-stage-hud"] .lab-board__quote { font-size: 11px; line-height: 1.25; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  [data-role="campaign-stage-hud"] .lab-goalcap { top: calc(100% - ${LAB_GOAL_H_NARROW}px + 4px); }
+  [data-role="campaign-stage-hud"] .lab-pop { top: calc(100% - ${LAB_GOAL_H_NARROW}px - 2px); }
   .cmp-tags { order: 3; flex: 1 1 100%; }
 }
 @media (max-width: 440px) {

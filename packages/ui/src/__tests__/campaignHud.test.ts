@@ -4,15 +4,18 @@ import {
   claimSalvage,
   createInitialCampaignSave,
   nextCampaignStageId,
+  PROTOTYPE_SOURCES,
   settleStageClear,
+  stageMaxStars,
   type CampaignSave,
 } from '@core/campaign';
 import { CAMPAIGN_STAGES, campaignStageById } from '@core/campaignLevels';
+import { PART_IDS, type PartId } from '@core/clashTypes';
 import { LOCALES, MESSAGES } from '@core/i18n';
 import { META_STORAGE_KEY } from '@core/postgame';
 import { renderActions, renderUtilRow } from '../brawlerHud';
 import { createCampaignStore, type CampaignStorageLike } from '../campaignStorage';
-import { renderHubDock, renderHubGarage, renderHubGate, renderHubMap, renderHubProto, renderSalvageModal } from '../hubHud';
+import { renderHubCollection, renderHubDock, renderHubGarage, renderHubGate, renderHubMap, renderHubProto, renderSalvageModal } from '../hubHud';
 import { LAB_STORAGE_KEY } from '../labStorage';
 import { renderBriefBoard, renderBriefStarPop, renderCampaignStageResult, stageBriefFromCampaign } from '../labHud';
 
@@ -219,5 +222,51 @@ describe('hubHud + stageBrief + brawlerHud menu', () => {
       expect(text).not.toMatch(forbidden);
     }
     expect(allEn).not.toMatch(forbidden);
+  });
+
+  it('renders Endless Overload 1-5 hub controls when gateBroken and full 27/27 + 30-stage mastery collection', () => {
+    const fresh = createInitialCampaignSave();
+    const broken: CampaignSave = {
+      ...fresh,
+      prototypes: [...PROTOTYPE_SOURCES.slice(0, 6)],
+      gateBroken: true,
+    };
+    const brokenMapZh = renderHubMap('zh', broken, CAMPAIGN_STAGES, '1-1', 5, 3);
+    expect(brokenMapZh).toContain('data-act="rogue" data-arg="3"');
+    expect(brokenMapZh).not.toContain('data-act="play" data-arg="gate-0"');
+    expect(brokenMapZh).toContain('data-role="overload-badge"');
+    for (let l = 0; l <= 5; l++) {
+      expect(brokenMapZh).toContain(`data-act="pickOverload" data-arg="${l}"`);
+    }
+    expect(brokenMapZh).toContain('data-role="hub-olrule"');
+    expect(brokenMapZh).toContain('data-act="daily"');
+
+    // Conveyor stages render 2 star slots; garage stages render 3 star slots
+    expect(brokenMapZh).toMatch(/data-arg="1-4"[\s\S]*?<div class="hub-stagebtn__stars">☆☆<\/div>/);
+    expect(brokenMapZh).toMatch(/data-arg="1-1"[\s\S]*?<div class="hub-stagebtn__stars">☆☆☆<\/div>/);
+
+    // Mastered save lights up all 3 collection/full-star achievements in both zh and en
+    const fullInventory: Partial<Record<PartId, { star: 3; copies: 0 }>> = {};
+    for (const id of PART_IDS) fullInventory[id] = { star: 3, copies: 0 };
+    const fullStages: Record<string, { cleared: true; stars: readonly [boolean, boolean, boolean]; salvageClaimed: true }> = {};
+    for (const st of CAMPAIGN_STAGES) {
+      const slots = stageMaxStars(st);
+      fullStages[st.id] = { cleared: true, stars: [true, slots >= 2, slots >= 3], salvageClaimed: true };
+    }
+    const mastered: CampaignSave = { ...broken, inventory: fullInventory, stages: fullStages };
+    const colZh = renderHubCollection('zh', mastered, CAMPAIGN_STAGES, false);
+    expect(colZh).toContain('已入库 27/27');
+    expect(colZh).toContain('★3 满星 27/27');
+    expect(colZh).toContain('30 关满星 30/30');
+    expect(colZh).toContain('总星 84/84');
+    expect(colZh.match(/hub-ach is-done/g) ?? []).toHaveLength(3);
+
+    const garageEn = renderHubGarage('en', mastered, CAMPAIGN_STAGES);
+    const dockEn = renderHubDock('en', broken, 5, 4);
+    expect(garageEn).toContain('Stored 27/27');
+    expect(garageEn).toContain('★3 Max 27/27');
+    expect(garageEn).toContain('Full-★ Stages 30/30');
+    expect(dockEn).toContain('OVERLOAD 1–5');
+    expect(garageEn + dockEn).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

@@ -290,6 +290,7 @@ async function run(label, viewport, touch, fullWalkthrough, lamps = null) {
   if (lamps === null) check(`${label}: Hub shows 1 lamp off`, (await page.locator('.hub-lamp.is-off').count()) === 1);
   await tap('[data-act="garage"]');
   await waitFor(async () => (await page.locator('[data-panel="garage"]').count()) === 1);
+  check(`${label}: Garage shows collection & mastery summary`, (await page.locator('[data-role="garage-collection"]').count()) === 1);
   await tap('[data-act="upgrade"][data-arg="rocket"]');
   s = await st();
   check(`${label}: Garage upgraded rocket to ★2`, s.save.inventory.rocket?.star === 2);
@@ -491,10 +492,190 @@ async function run(label, viewport, touch, fullWalkthrough, lamps = null) {
   await browser.close();
 }
 
+async function runEndgamePolish(label, viewport, touch, checkGateBuild = false) {
+  const browser = await chromium.launch({
+    executablePath: findChromium(),
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  });
+  const ctx = await browser.newContext({
+    viewport,
+    hasTouch: touch,
+    isMobile: touch,
+    deviceScaleFactor: touch ? 2 : 1,
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.addInitScript(() => {
+    window.addEventListener('webglcontextlost', () => {
+      window.__RIG0_WGL_LOST__ = (window.__RIG0_WGL_LOST__ || 0) + 1;
+    }, true);
+  });
+
+  const cdp = touch ? await ctx.newCDPSession(page) : null;
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const waitFor = async (fn, ms = 25000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await sleep(100);
+    }
+    return false;
+  };
+  const shot = (name) => page.screenshot({ path: `${OUT}/${label}-${name}.png` });
+  async function tap(sel) {
+    const loc = page.locator(sel).first();
+    await loc.scrollIntoViewIfNeeded();
+    const box = await loc.boundingBox();
+    if (!box) throw new Error(`Missing element ${sel}`);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (!touch) {
+      await page.mouse.click(x, y);
+    } else {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    await sleep(220);
+  }
+
+  // A. Broken GATE-0 -> Endless Overload 1-5 + Daily zero-impact
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&broken=1`);
+  await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
+  await sleep(600);
+  let s = await st();
+  check(`${label}: broken save unlocks Overload 1-5`, s.save.gateBroken === true && s.overloadUnlocked === 5 && s.overloadPick === 1);
+  check(`${label}: broken hub switches banner to Endless Overload (no dead gate-0 CTA)`, (await page.locator('[data-act="play"][data-arg="gate-0"]').count()) === 0 && (await page.locator('[data-role="overload-badge"]').count()) === 1);
+  const topbarOk = await page.evaluate(() => {
+    const top = document.querySelector('.hub-top');
+    return top ? top.scrollWidth <= top.clientWidth + 1 : false;
+  });
+  check(`${label}: hub topbar has zero horizontal overflow`, topbarOk);
+
+  await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: d.scrollHeight }));
+  await sleep(250);
+  await tap('[data-act="pickOverload"][data-arg="3"]');
+  s = await st();
+  check(`${label}: overload picker selects level 3 with rule text`, s.overloadPick === 3 && (await page.locator('[data-role="hub-olrule"]').count()) === 1);
+  await shot('12-endgame-hub-zh');
+
+  await tap('.hub-modedock [data-act="rogue"]');
+  await waitFor(async () => (await st()).mode === 'free');
+  await sleep(300);
+  const rs = await st();
+  check(`${label}: entering rogue from hub starts directly at Overload 3`, rs.mode === 'free' && rs.overload === 3 && rs.meta.overload === 5);
+
+  await tap('[data-act="menu"]');
+  await waitFor(async () => (await page.locator('[data-act="hub"]:visible').count()) === 1);
+  await tap('[data-act="hub"]');
+  await waitFor(async () => (await st()).mode === 'campaign' && (await st()).view === 'hub');
+
+  await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: d.scrollHeight }));
+  await sleep(200);
+  await tap('[data-act="daily"]');
+  await waitFor(async () => (await st()).mode === 'daily');
+  await sleep(300);
+  const ds = await st();
+  check(`${label}: daily challenge stays at overload 0 (zero impact)`, ds.mode === 'daily' && ds.overload === 0);
+
+  await tap('[data-act="menu"]');
+  await waitFor(async () => (await page.locator('[data-act="hub"]:visible').count()) === 1);
+  await tap('[data-act="hub"]');
+  await waitFor(async () => (await st()).mode === 'campaign' && (await st()).view === 'hub');
+
+  // B. Mastered 27/27 + 30/30 full-star collection (zh & en)
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&mastered=1`);
+  await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
+  await sleep(600);
+  s = await st();
+  check(
+    `${label}: mastered save reports 27/27 owned, 27/27 ★3, 30/30 full-star (84 stars)`,
+    s.collection.ownedParts === 27 &&
+      s.collection.maxedParts === 27 &&
+      s.collection.fullStarredStages === 30 &&
+      s.collection.starsEarned === 84 &&
+      s.collection.fullCodex &&
+      s.collection.fullMaxStars &&
+      s.collection.allStagesFullStars,
+  );
+  check(`${label}: hub collection lights all 3 mastery badges`, (await page.locator('[data-role="hub-collection"] .hub-ach.is-done').count()) === 3);
+
+  await tap('[data-act="garage"]');
+  await waitFor(async () => (await page.locator('[data-panel="garage"]').count()) === 1);
+  check(`${label}: garage modal lights all 3 mastery badges`, (await page.locator('[data-role="garage-collection"] .hub-ach.is-done').count()) === 3);
+  await shot('13-mastered-garage-zh');
+  await tap('[data-act="closeGarage"]');
+
+  await tap('[data-role="hub-hud"] [data-act="langmenu"]');
+  await tap('[data-role="hub-hud"] [data-act="lang"][data-arg="en"]');
+  await sleep(250);
+  await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: d.scrollHeight }));
+  await sleep(200);
+  const enHubText = await page.locator('body').innerText();
+  check(`${label}: en mastered hub has zero CJK & shows 27/27`, !/[\u4e00-\u9fff]/.test(enHubText) && /27\/27/.test(enHubText));
+  await shot('14-endgame-hub-en');
+
+  await tap('[data-act="garage"]');
+  await waitFor(async () => (await page.locator('[data-panel="garage"]').count()) === 1);
+  const enGarageCheck = await page.evaluate(() => {
+    const modal = document.querySelector('.hub-modal');
+    const txt = document.body.innerText;
+    return {
+      noCjk: !/[\u4e00-\u9fff]/.test(txt),
+      noOverflow: modal ? modal.scrollWidth <= modal.clientWidth + 1 : false,
+    };
+  });
+  check(`${label}: en mastered garage has zero CJK and zero horizontal overflow`, enGarageCheck.noCjk && enGarageCheck.noOverflow, JSON.stringify(enGarageCheck));
+  await shot('15-mastered-garage-en');
+  await tap('[data-act="closeGarage"]');
+
+  // C. Narrow-screen GATE-0 build page chip & red-zone rule readability
+  if (checkGateBuild) {
+    await page.goto(`${BASE}/?test=1&seed=7&lang=zh&lamps=6`);
+    await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
+    await sleep(600);
+    await tap('[data-act="play"][data-arg="gate-0"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === 'gate-0');
+    await sleep(700);
+    const gateUiZh = await page.evaluate(() => {
+      const board = document.querySelector('[data-role="campaign-stage-hud"] .lab-board')?.getBoundingClientRect();
+      const cap = document.querySelector('[data-role="campaign-stage-hud"] .lab-goalcap')?.getBoundingClientRect();
+      const quote = document.querySelector('[data-role="campaign-stage-hud"] .lab-board__quote')?.textContent ?? '';
+      const fixedChips = [...document.querySelectorAll('[data-role="campaign-stage-hud"] .cmp-tag.is-mod, [data-role="campaign-stage-hud"] .cmp-tag.is-gatephase')];
+      const chipsFit = fixedChips.length === 2 && fixedChips.every((el) => el.scrollWidth <= el.clientWidth + 1);
+      return { capClear: Boolean(board && cap && cap.top >= board.bottom - 1), hasRule: /2\.05/.test(quote), chipsFit };
+    });
+    check(`${label}: gate-0 build chips unclipped & goalcap clear of board (zh)`, gateUiZh.capClear && gateUiZh.hasRule && gateUiZh.chipsFit, JSON.stringify(gateUiZh));
+    await shot('16-phone-gate-build-zh');
+
+    await tap('[data-role="campaign-stage-hud"] [data-act="langmenu"]');
+    await tap('[data-role="campaign-stage-hud"] [data-act="lang"][data-arg="en"]');
+    await sleep(300);
+    const gateUiEn = await page.evaluate(() => {
+      const board = document.querySelector('[data-role="campaign-stage-hud"] .lab-board')?.getBoundingClientRect();
+      const cap = document.querySelector('[data-role="campaign-stage-hud"] .lab-goalcap')?.getBoundingClientRect();
+      const fixedChips = [...document.querySelectorAll('[data-role="campaign-stage-hud"] .cmp-tag.is-mod, [data-role="campaign-stage-hud"] .cmp-tag.is-gatephase')];
+      const chipsFit = fixedChips.length === 2 && fixedChips.every((el) => el.scrollWidth <= el.clientWidth + 1);
+      return { capClear: Boolean(board && cap && cap.top >= board.bottom - 1), noCjk: !/[\u4e00-\u9fff]/.test(document.body.innerText), chipsFit };
+    });
+    check(`${label}: gate-0 build chips unclipped & zero CJK (en)`, gateUiEn.capClear && gateUiEn.noCjk && gateUiEn.chipsFit, JSON.stringify(gateUiEn));
+    await shot('17-phone-gate-build-en');
+  }
+
+  const wgl = await page.evaluate(() => window.__RIG0_WGL_LOST__ || 0);
+  check(`${label}: zero WebGL context loss`, wgl === 0, `lost=${wgl}`);
+  check(`${label}: zero console/page errors`, errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 await run('desktop', { width: 1280, height: 800 }, false, true);
 await run('desktop-wide', { width: 1366, height: 768 }, false, false);
 await run('phone', { width: 390, height: 844 }, true, false);
 await run('gate', { width: 1280, height: 800 }, false, false, 6);
+await runEndgamePolish('polish-desktop', { width: 1280, height: 800 }, false, false);
+await runEndgamePolish('polish-wide', { width: 1366, height: 768 }, false, false);
+await runEndgamePolish('polish-phone', { width: 390, height: 844 }, true, true);
 
 stop();
 console.log(`\nTotal failures: ${failures}`);

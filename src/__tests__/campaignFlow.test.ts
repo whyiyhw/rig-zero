@@ -245,7 +245,8 @@ function setupCampaign(initialSave?: CampaignSave) {
     },
   };
 
-  const handle = mountCampaign(shell, { onEnterRogue: vi.fn() });
+  const onEnterRogue = vi.fn();
+  const handle = mountCampaign(shell, { onEnterRogue });
   const hubHudEl = hudRoot.children.find((c) => c.attrs['data-role'] === 'hub-hud')!;
   const stageHudEl = hudRoot.children.find((c) => c.attrs['data-role'] === 'campaign-stage-hud')!;
   const bridge = fakeWin.__RIG0_TEST__!;
@@ -260,6 +261,8 @@ function setupCampaign(initialSave?: CampaignSave) {
     playClash,
     syncPrepReserve,
     setBattleInsets,
+    onEnterRogue,
+    getMeta: () => meta,
     getCallbacks: () => callbacks!,
     ocRow: () => findChildByClass(stageHudEl, 'lab-oc')!,
     controls: () => findChildByClass(stageHudEl, 'cmp-controls')!,
@@ -399,6 +402,29 @@ describe('mountCampaign retry & clash state machine', () => {
     // Clash still completes cleanly to result/salvage
     ctx.getCallbacks().onClashDone(makeResult('enemy'), {} as never);
     expect(ctx.bridge.getStatus().view).toBe('result');
+    ctx.handle.unmount();
+  });
+
+  it('syncs gateBroken to MetaProgress.overload=5 and forwards picked overload level to rogue while leaving daily untouched', () => {
+    const broken: CampaignSave = {
+      ...createInitialCampaignSave(),
+      prototypes: ['stage_1_1', 'zone_1_boss', 'zone_2_boss', 'zone_3_boss', 'zone_4_boss', 'zone_5_boss'],
+      gateBroken: true,
+    };
+    const ctx = setupCampaign(broken);
+    expect(ctx.getMeta().overload).toBe(5);
+    expect(ctx.bridge.getStatus().overloadUnlocked).toBe(5);
+    expect(ctx.bridge.getStatus().overloadPick).toBe(1);
+
+    ctx.hubHudEl.fire('click', makeFakeClick('pickOverload', '4'));
+    expect(ctx.bridge.getStatus().overloadPick).toBe(4);
+
+    ctx.hubHudEl.fire('click', makeFakeClick('rogue', '4'));
+    expect(ctx.onEnterRogue).toHaveBeenCalledWith('free', 4);
+
+    ctx.hubHudEl.fire('click', makeFakeClick('daily'));
+    expect(ctx.onEnterRogue).toHaveBeenLastCalledWith('daily');
+
     ctx.handle.unmount();
   });
 });

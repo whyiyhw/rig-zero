@@ -702,6 +702,21 @@ export interface ClashMessages {
     readonly gatePhaseNames: Readonly<Record<'gatekeeper' | 'door', string>>;
     readonly gateCrackTitle: string;
     readonly gateCrackDesc: string;
+    readonly gateBrokenBanner: string;
+    readonly gateBrokenCta: string;
+    readonly overloadUnlockedBadge: string;
+    readonly overloadPickLabel: string;
+    readonly overloadPlain: string;
+    readonly overloadBtn: string;
+    readonly overloadHint: string;
+    readonly collectionOwned: string;
+    readonly collectionMaxed: string;
+    readonly collectionStages: string;
+    readonly collectionStars: string;
+    readonly masteryTitle: string;
+    readonly achFullCodex: string;
+    readonly achFullMaxStars: string;
+    readonly achAllStagesStars: string;
     readonly protoCarTitle: string;
     readonly protoSlotEmpty: string;
     readonly protoRogueMod: string;
@@ -1509,6 +1524,14 @@ const ZH_MESSAGES: ClashMessages = {
       close: '关闭',
       versionTag: 'v{v}',
       releases: {
+        '0.5.0': {
+          changes: [
+            '三十关推图 + 六盏红灯的完整战役：先撞飞闸前守门车，再拉满红区一头撞穿 GATE-0 铁门，领《0 号出厂证》',
+            '撞穿闸门后开放无尽过载 1–5 阶：工位可以直选阶位开局，每一阶都写明它加什么规矩；每日质检仍是全服同种',
+            '车库随时能看到收尾进度：已入库几件、几件练到三星、三十关里几关拿满星，三项终局徽章点亮即收口',
+            '四条赛道词条都会真的改变手感：油污打滑、高压电弧、断桥短轨、限时压榨',
+          ],
+        },
         '0.4.3': {
           changes: [
             '不再一上来弹说明：第 1 轮手把手装件开战，撞穿墙后告诉你下一轮怎么赢、先看什么',
@@ -1547,14 +1570,6 @@ const ZH_MESSAGES: ClashMessages = {
             '局外解锁 3 个新零件：碰碰车保险杠、喷气旱冰鞋、派对喇叭',
             '今日挑战：☰ 菜单与结算页可进，全天所有人打同一局，带每日排行榜',
             '一键分享战报：一行 ✅/❌，加过关数与得分',
-          ],
-        },
-        '0.2.3': {
-          changes: [
-            '全程竖屏游玩；手机横放时提示「竖起手机」',
-            '零件拖进槽位圈就能装上，圈的颜色说明是装入、升星还是替换',
-            '按钮写明目标槽，如「装到尾舱并开战」；本轮装上的零件可以卸下',
-            '顶栏新增音效开关，刷新后保持',
           ],
         },
       },
@@ -1731,7 +1746,22 @@ const ZH_MESSAGES: ClashMessages = {
       gateFlowChip: '守门车 › 铁门',
       gatePhaseNames: { gatekeeper: 'GATE-0 守门车', door: 'GATE-0 铁门' },
       gateCrackTitle: 'GATE-0 封锁解除',
-      gateCrackDesc: '铁门已碎，0 号原型车正式出厂；无尽过载与全图鉴待后续批次。',
+      gateCrackDesc: '铁门已碎，0 号原型车正式出厂；无尽过载 1–5 阶已全部开放。',
+      gateBrokenBanner: 'GATE-0 已冲穿！无尽过载 1–5 阶已全部开放，可直开高阶耐力赛或冲刺全图鉴满星。',
+      gateBrokenCta: '进入无尽过载',
+      overloadUnlockedBadge: '破闸解锁 · 过载 1–5 阶',
+      overloadPickLabel: '过载阶位',
+      overloadPlain: '常规',
+      overloadBtn: '废品场耐力赛 · 过载 {n} 阶',
+      overloadHint: '冲穿 GATE-0 后开放无尽过载 1–5 阶（日赛恒定常规同种）',
+      collectionOwned: '已入库 {n}/{total}',
+      collectionMaxed: '★3 满星 {n}/{total}',
+      collectionStages: '30 关满星 {n}/{total}',
+      collectionStars: '总星 {n}/{total}',
+      masteryTitle: '全图鉴与满星收口',
+      achFullCodex: '全图鉴 27/27',
+      achFullMaxStars: '全件 ★3 满星',
+      achAllStagesStars: '30 关全满星',
       protoCarTitle: '0 号原型车骨架',
       protoSlotEmpty: '空槽 · 待焊回',
       protoRogueMod: '备用原型模组',
@@ -2597,6 +2627,14 @@ const EN_MESSAGES: ClashMessages = {
       close: 'Close',
       versionTag: 'v{v}',
       releases: {
+        '0.5.0': {
+          changes: [
+            'The full 30-stage campaign with six lights: shove the gatekeeper off, then ride the red zone straight through the GATE-0 door for the factory certificate',
+            'Breaking the gate opens Endless Overload Lv 1-5: pick a level straight from the bay, each with its own stated rule; the daily stays the same seed for everyone',
+            'The garage always shows how close you are: parts stored, parts maxed out, stages at full stars — light every badge to close the run',
+            'All four rail modifiers now really bite: oil slick, high arc, broken-bridge span, and the 4.5 s clock',
+          ],
+        },
         '0.4.3': {
           changes: [
             'No more wall of text up front: round 1 walks you through fitting and fighting, then the wall tells you how round 2 is won',
@@ -2635,14 +2673,6 @@ const EN_MESSAGES: ClashMessages = {
             '3 new parts to unlock outside a run: Bumper Pad, Jet Skates and Party Horn',
             'Daily challenge from the menu and the results page: everyone plays the same run, with a daily board',
             'Share your result: one line of ticks and crosses, rounds cleared and your score',
-          ],
-        },
-        '0.2.3': {
-          changes: [
-            'Played upright throughout; a phone on its side is asked to turn back',
-            'Drop a part inside a socket ring to install it; ring colours say install, star up or replace',
-            'Buttons name the target socket before you commit; this round\'s pick can be taken off',
-            'Sound toggle in the top bar, remembered after a reload',
           ],
         },
       },
@@ -2819,7 +2849,22 @@ const EN_MESSAGES: ClashMessages = {
       gateFlowChip: 'GATEKEEPER › DOOR',
       gatePhaseNames: { gatekeeper: 'GATE-0 Gatekeeper', door: 'GATE-0 Iron Door' },
       gateCrackTitle: 'GATE-0 UNSEALED',
-      gateCrackDesc: 'The door is down and Unit Zero is factory-released; Endless Overload and the full codex land in a later batch.',
+      gateCrackDesc: 'The door is down and Unit Zero is factory-released — Endless Overload Lv 1–5 is now open.',
+      gateBrokenBanner: 'GATE-0 breached! Endless Overload Lv 1–5 is open — jump straight into Endurance or complete 27/27 mastery.',
+      gateBrokenCta: 'Endless Overload',
+      overloadUnlockedBadge: 'GATE-0 UNLOCKED · OVERLOAD 1–5',
+      overloadPickLabel: 'Overload',
+      overloadPlain: 'Std',
+      overloadBtn: 'Yard Endurance · Overload {n}',
+      overloadHint: 'Breach GATE-0 to unlock Overload 1–5 (Daily stays stock seed)',
+      collectionOwned: 'Stored {n}/{total}',
+      collectionMaxed: '★3 Max {n}/{total}',
+      collectionStages: 'Full-★ Stages {n}/{total}',
+      collectionStars: 'Stars {n}/{total}',
+      masteryTitle: 'Codex & Full-Star Mastery',
+      achFullCodex: 'Full Codex 27/27',
+      achFullMaxStars: 'All Parts ★3',
+      achAllStagesStars: 'All 30 Stages Full-★',
       protoCarTitle: 'PROTOTYPE ZERO FRAME',
       protoSlotEmpty: 'EMPTY SLOT',
       protoRogueMod: 'Reserve Proto Module',
