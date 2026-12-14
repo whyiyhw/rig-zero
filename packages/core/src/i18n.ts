@@ -697,6 +697,8 @@ export interface ClashMessages {
     readonly gateResultTitle: string;
     readonly gateResultDesc: string;
     readonly gatePhaseLocked: string;
+    /** Short chip for the build page (`gatekeeper › door`), kept short so the chip row never clips it. */
+    readonly gateFlowChip: string;
     readonly gatePhaseNames: Readonly<Record<'gatekeeper' | 'door', string>>;
     readonly gateCrackTitle: string;
     readonly gateCrackDesc: string;
@@ -1726,6 +1728,7 @@ const ZH_MESSAGES: ClashMessages = {
       gateResultTitle: '《0 号出厂证》已颁发',
       gateResultDesc: '0 号原型车焊回完整，撞飞守门车并碎开 GATE-0 铁门——正式出厂。',
       gatePhaseLocked: '本段需超频 ≥ ×{oc}（红区）才能破门',
+      gateFlowChip: '守门车 › 铁门',
       gatePhaseNames: { gatekeeper: 'GATE-0 守门车', door: 'GATE-0 铁门' },
       gateCrackTitle: 'GATE-0 封锁解除',
       gateCrackDesc: '铁门已碎，0 号原型车正式出厂；无尽过载与全图鉴待后续批次。',
@@ -2813,6 +2816,7 @@ const EN_MESSAGES: ClashMessages = {
       gateResultTitle: 'UNIT ZERO FACTORY CERTIFICATE ISSUED',
       gateResultDesc: 'Prototype Zero welded whole, gatekeeper knocked off and the GATE-0 door smashed — officially released.',
       gatePhaseLocked: 'This phase needs overclock ≥ ×{oc} (red zone) to break through',
+      gateFlowChip: 'GATEKEEPER › DOOR',
       gatePhaseNames: { gatekeeper: 'GATE-0 Gatekeeper', door: 'GATE-0 Iron Door' },
       gateCrackTitle: 'GATE-0 UNSEALED',
       gateCrackDesc: 'The door is down and Unit Zero is factory-released; Endless Overload and the full codex land in a later batch.',

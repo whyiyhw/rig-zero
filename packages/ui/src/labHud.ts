@@ -93,12 +93,17 @@ export function stageBriefFromLab(locale: Locale, level: LabLevel): StageBriefVi
 }
 
 export function stageBriefFromCampaign(locale: Locale, stage: CampaignStage, capacity = 4): StageBriefView {
-  const info = MESSAGES[locale].campaign.stages[stage.id];
+  const C = MESSAGES[locale].campaign;
+  const info = C.stages[stage.id];
+  // The GATE-0 finale states its own red-zone rule in the brief line: the chip row is nowrap and
+  // would clip it, and this is the one place a player is guaranteed to read.
+  const door = stage.gatePhases?.[1];
+  const rule = door?.minOverclock === undefined ? '' : ` · ${formatMessage(C.gatePhaseLocked, { oc: door.minOverclock.toFixed(2) })}`;
   return {
     id: stage.id,
     title: info?.name ?? stage.enemyName,
     rivalTag: stage.enemyName,
-    line: info?.line ?? '',
+    line: (info?.line ?? '') + rule,
     win: stage.win,
     stars: stage.stars,
     capacity,
@@ -1857,15 +1862,10 @@ export function createCampaignStageHud(
         const names = build.enemyNewParts.map((p) => M.parts[p].name).join(' / ');
         chips.push(`<span class="cmp-tag is-new">${esc(formatMessage(C.enemyNewHint, { parts: names }))}</span>`);
       }
-      // GATE-0 finale: one compact chip for the whole two-phase flow (the row is nowrap + ellipsis,
-      // so a per-phase chip would truncate the red-zone requirement at phone widths).
+      // GATE-0 finale: one short chip names the flow; the red-zone rule lives in `brief.line`
+      // (see `stageBriefFromCampaign`) because this chip row is nowrap + ellipsis and would clip it.
       if (build.stage.gatePhases) {
-        const door = build.stage.gatePhases[1];
-        const req = door.minOverclock === undefined ? '' : ` ≥ ×${door.minOverclock.toFixed(2)}`;
-        chips.push(
-          `<span class="cmp-tag is-gatephase" title="${esc(formatMessage(C.gatePhaseLocked, { oc: (door.minOverclock ?? 1).toFixed(2) }))}">` +
-            `${esc(C.gatePhaseNames[build.stage.gatePhases[0].label])} › ${esc(C.gatePhaseNames[door.label])}${esc(req)}</span>`,
-        );
+        chips.push(`<span class="cmp-tag is-gatephase">${esc(C.gateFlowChip)}</span>`);
       }
       put(board, renderBriefBoard(locale, build.brief, build.best, starsOpen, chips.join('')));
       put(goal, renderBriefGoalStrip(locale, build.brief.win, 'a'));
