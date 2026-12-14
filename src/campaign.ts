@@ -96,6 +96,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
   let launched = false;
   let replayMatches: boolean | null = null;
   let hubRaf = 0;
+  let layoutRaf = 0;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   let prevShot: { readonly judgement: LabJudgement; readonly closest: number } | null = null;
@@ -127,7 +128,6 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
 
   let salvageStage: CampaignStage | null = null;
   let resultFromSalvage = false;
-  let lastConsoleHeight = -1;
   let clashFrameState = {
     playerX: 0,
     enemyX: null as number | null,
@@ -349,7 +349,9 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     };
   };
 
-  const renderHuds = (): void => {
+  const buildConsoleHeight = (): number => scene.getBuildConsoleHeight?.() ?? scene.getConsoleHeight();
+
+  const renderHuds = (consoleHeightOverride?: number): void => {
     if (unmounted) return;
     const save = currentSave();
     const locale = localeStore.get();
@@ -400,7 +402,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
         pages: totalPages,
         mounted: mountedCount(),
         overclock,
-        consoleHeight: scene.getConsoleHeight(),
+        consoleHeight: consoleHeightOverride ?? buildConsoleHeight(),
         enemyNewParts: enemyNewParts(save, stage),
         canLaunch: canLaunchNow(),
         focus: focusOc,
@@ -456,26 +458,50 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     }
   };
 
+  const syncBuildLayout = (): void => {
+    if (unmounted || view !== 'build') return;
+    // Pass 1: paint HUD using pure viewport build console geometry so ocRow/controls sit above the deck
+    // immediately and stageHud.reserveHeight() measures the true (1-row or 2-row) controls height.
+    const paintedConsoleH = buildConsoleHeight();
+    renderHuds(paintedConsoleH);
+    // Pass 2: rebuild scene in build mode with the measured reserve height.
+    scene.refreshBuild();
+    // Guard against any viewport change during Pass 2.
+    const actualConsoleH = buildConsoleHeight();
+    if (actualConsoleH !== paintedConsoleH) {
+      renderHuds(actualConsoleH);
+      scene.syncPrepReserve?.(Math.max(110, stageHud.reserveHeight()));
+    }
+    updatePrediction();
+  };
+
   const refresh = (): void => {
     if (unmounted) return;
-    renderHuds();
+    if (view === 'clash') {
+      // Never call scene.refreshBuild() while a clash is running (e.g. mid-clash locale switch):
+      // doing so calls stopRun(false) and would hardlock the campaign in `view === 'clash'`.
+      renderHuds();
+      scene.setBattleInsets?.({ top: stageHud.topHeight(), right: 0, bottom: 0, left: 0 });
+      return;
+    }
     if (view === 'result' && !resultFromSalvage) {
+      renderHuds();
       scene.setBattleInsets?.({ top: stageHud.topHeight(), right: 0, bottom: stageHud.resultHeight(), left: 0 });
       updatePrediction();
       return;
     }
-    scene.refreshBuild();
-    const nextConsoleH = scene.getConsoleHeight();
-    if (nextConsoleH !== lastConsoleHeight) {
-      lastConsoleHeight = nextConsoleH;
-      renderHuds();
+    if (view === 'build') {
+      syncBuildLayout();
+      return;
     }
+    renderHuds();
+    scene.refreshBuild();
     updatePrediction();
-    if (view === 'hub' || view === 'salvage') {
+    if (view === 'hub' || view === 'salvage' || resultFromSalvage) {
       if (hubRaf) cancelAnimationFrame(hubRaf);
       hubRaf = requestAnimationFrame(() => {
         hubRaf = 0;
-        if (unmounted || (view !== 'hub' && view !== 'salvage')) return;
+        if (unmounted || view === 'clash' || view === 'build') return;
         scene.refreshBuild();
       });
     }
@@ -543,37 +569,55 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     refresh();
   };
 
-  const enterStage = (stageId: string): void => {
+  const returnToBuild = (opts: {
+    readonly clearShots: boolean;
+    readonly resetConveyor: boolean;
+    readonly focusOc: boolean;
+    readonly resetPage: boolean;
+  }): void => {
     const save = currentSave();
-    const target = campaignStageById(stageId);
-    if (!target || !isStageUnlocked(save, stageId, CAMPAIGN_STAGES)) return;
     clashToken++;
-    stage = target;
-    prevShot = null;
-    lastShot = null;
+    if (opts.clearShots) {
+      prevShot = null;
+      lastShot = null;
+    }
     pendingRun = null;
     salvageStage = null;
     resultFromSalvage = false;
     garageOpen = false;
     launched = false;
-    focusOc = false;
+    focusOc = opts.focusOc;
     showNotice(null);
     synth.resetOcZone();
-    if (target.mode === 'conveyor') {
+    if (opts.resetConveyor) {
       chassisId = 'standard';
       loadout = {};
       slotStars = {};
       conveyorStep = 0;
       overclock = OVERCLOCK_MIN;
-    } else {
+    } else if (stage.mode === 'garage') {
       conveyorStep = 0;
       sanitizeBuildForSave(save);
     }
     synth.setDrive(driveOf(overclock));
-    page = 0;
+    if (opts.resetPage) page = 0;
+    else page = Math.max(0, Math.min(page, pagesForBuild(save) - 1));
     view = 'build';
     setAudio('build');
     refresh();
+  };
+
+  const enterStage = (stageId: string): void => {
+    const save = currentSave();
+    const target = campaignStageById(stageId);
+    if (!target || !isStageUnlocked(save, stageId, CAMPAIGN_STAGES)) return;
+    stage = target;
+    returnToBuild({
+      clearShots: true,
+      resetConveyor: target.mode === 'conveyor',
+      focusOc: false,
+      resetPage: true,
+    });
   };
 
   const adviceFor = (judgement: LabJudgement, closest: number): LabAdvice | null => {
@@ -745,6 +789,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       },
       onOverclock(value) {
         overclock = clampOverclock(value);
+        focusOc = false;
         synth.setDrive(driveOf(overclock));
         renderHuds();
         updatePrediction();
@@ -753,15 +798,22 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
         launch();
       },
       onAgain() {
-        enterStage(stage.id);
+        if (view !== 'result') return;
+        returnToBuild({
+          clearShots: false,
+          resetConveyor: stage.mode === 'conveyor',
+          focusOc: false,
+          resetPage: false,
+        });
       },
       onTune() {
-        view = 'build';
-        launched = false;
-        focusOc = true;
-        synth.setDrive(driveOf(overclock));
-        setAudio('build');
-        refresh();
+        if (view !== 'result') return;
+        returnToBuild({
+          clearShots: false,
+          resetConveyor: false,
+          focusOc: true,
+          resetPage: false,
+        });
       },
       onNext() {
         const idx = CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id);
@@ -856,6 +908,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     },
     onOverclockChange(value) {
       overclock = clampOverclock(value);
+      focusOc = false;
       synth.setDrive(driveOf(overclock));
       renderHuds();
       updatePrediction();
@@ -966,15 +1019,43 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     ev.preventDefault();
     launch();
   };
+  const syncLayoutOnResize = (): void => {
+    if (unmounted) return;
+    if (view === 'clash') {
+      renderHuds();
+      scene.setBattleInsets?.({ top: stageHud.topHeight(), right: 0, bottom: 0, left: 0 });
+      return;
+    }
+    if (view === 'result' && !resultFromSalvage) {
+      renderHuds();
+      scene.setBattleInsets?.({ top: stageHud.topHeight(), right: 0, bottom: stageHud.resultHeight(), left: 0 });
+      return;
+    }
+    if (view === 'build') {
+      renderHuds(buildConsoleHeight());
+      scene.syncPrepReserve?.(Math.max(110, stageHud.reserveHeight()));
+      return;
+    }
+    renderHuds();
+    scene.refreshBuild();
+  };
+  const scheduleLayoutSync = (): void => {
+    if (unmounted) return;
+    if (layoutRaf) cancelAnimationFrame(layoutRaf);
+    layoutRaf = requestAnimationFrame(() => {
+      layoutRaf = 0;
+      syncLayoutOnResize();
+    });
+  };
   const onResize = (): void => {
-    if (!unmounted) renderHuds();
+    scheduleLayoutSync();
   };
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
 
   const appEl = (canvas.parentElement as HTMLElement | null) ?? document.body;
   const disposeFrame = watchFrame(appEl, window, () => {
-    if (!unmounted) renderHuds();
+    scheduleLayoutSync();
   });
 
   const statusSnapshot = (): CampaignTestStatus => {
@@ -1037,6 +1118,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       unmounted = true;
       clashToken++;
       if (hubRaf) cancelAnimationFrame(hubRaf);
+      if (layoutRaf) cancelAnimationFrame(layoutRaf);
       if (noticeTimer) clearTimeout(noticeTimer);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);

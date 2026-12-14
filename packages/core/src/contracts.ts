@@ -310,6 +310,10 @@ export interface ClashSceneHandle {
   kick(strength: number): void;
   getScreenPoints(): ClashScreenPoints;
   getConsoleHeight(): number;
+  /** Pure viewport geometry for the build console deck + bottom bar, independent of current scene mode. */
+  getBuildConsoleHeight?(): number;
+  /** Lightweight framing update for build mode when DOM controls wrap or viewport resizes (no drag cancel). */
+  syncPrepReserve?(reservePx: number): void;
   isPortrait(): boolean;
   /**
    * CSS px of DOM covering the battle canvas on each side (top bar + HP bars, result panel).

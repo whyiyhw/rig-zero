@@ -2200,6 +2200,30 @@ export function createClashScene(
     kick,
     getScreenPoints,
     getConsoleHeight: () => (mode === 'clash' || build?.hubMode ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
+    getBuildConsoleHeight: () => {
+      const cw = Math.max(1, canvas.clientWidth || W);
+      const ch = Math.max(1, canvas.clientHeight || H);
+      return consoleHeightFor(cw, Math.max(1, ch - PREP_BAR_PX)) + PREP_BAR_PX;
+    },
+    syncPrepReserve(reservePx) {
+      if (disposed || mode !== 'build' || !build || build.hubMode) return;
+      const cw = Math.max(1, canvas.clientWidth || W);
+      const ch = Math.max(1, canvas.clientHeight || H);
+      build = { ...build, prepReservePx: Math.max(0, reservePx) };
+      if (cw !== W || ch !== H) {
+        W = cw;
+        H = ch;
+        resize();
+        return;
+      }
+      const f = buildFraming();
+      applyFraming(buildCam, f, W / prepStageHeight());
+      camNow.x = f.x;
+      camNow.y = f.y;
+      camNow.z = f.z;
+      camNow.lookX = f.lookX;
+      camNow.lookY = f.lookY;
+    },
     isPortrait: () => isPortraitViewport(W, H),
     getSettleFocus() {
       if (mode !== 'clash' || !settleSide) return null;

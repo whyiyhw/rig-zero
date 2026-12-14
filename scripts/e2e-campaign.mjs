@@ -177,9 +177,26 @@ async function run(label, viewport, touch, fullWalkthrough) {
       const hits = (pt) => overlays.some((r) => pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom);
       const badSlots = Object.entries(pts.slots).filter(([, p]) => hits(p)).map(([k]) => k);
       const badParts = Object.entries(pts.parts).filter(([, p]) => hits(p)).map(([k]) => k);
-      return { badSlots, badParts };
+      const blockedParts = Object.entries(pts.parts)
+        .map(([k, p]) => ({ k, tag: document.elementFromPoint(p.x, p.y)?.tagName || null }))
+        .filter((x) => x.tag !== 'CANVAS');
+      const oc = document.querySelector('[data-role="campaign-stage-hud"] .lab-oc');
+      const ctrl = document.querySelector('[data-role="campaign-stage-hud"] .cmp-controls');
+      const ocBottomStyle = oc ? parseFloat(oc.style.bottom || '0') : 0;
+      const ocRect = oc?.getBoundingClientRect();
+      const ctrlRect = ctrl?.getBoundingClientRect();
+      const ctrlAboveOc = !ocRect || !ctrlRect || ctrlRect.bottom <= ocRect.top + 1;
+      return { badSlots, badParts, blockedParts, ocBottomStyle, ctrlAboveOc };
     });
-    check(`${label} ${tag}: slots & tray parts clear of HUD overlays`, geom.badSlots.length === 0 && geom.badParts.length === 0, JSON.stringify(geom));
+    check(
+      `${label} ${tag}: slots & tray parts clear of HUD overlays`,
+      geom.badSlots.length === 0 &&
+        geom.badParts.length === 0 &&
+        geom.blockedParts.length === 0 &&
+        geom.ocBottomStyle >= 100 &&
+        geom.ctrlAboveOc,
+      JSON.stringify(geom),
+    );
   }
 
   async function launchAndSettle(salvagePick) {
@@ -227,11 +244,19 @@ async function run(label, viewport, touch, fullWalkthrough) {
   await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: 0 }));
   await sleep(200);
 
-  // ---- Stage 1-1: Real pointer drag install + clear -> Lamp 1 off + Salvage 3-pick-1 ----
+  // ---- Stage 1-1: Fail -> Retry ("again") regression guard + real pointer drag install + clear ----
   await tap('[data-act="play"][data-arg="1-1"]');
   await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-1');
   await sleep(900);
   await verifyBuildGeometry('1-1');
+  // Deliberately lose once with only duck_head, then click "again" ("回去改车") and verify conveyor stays unblocked
+  await setLoadout({ top: 'duck_head' });
+  s = await launchAndSettle(null);
+  check(`${label}: 1-1 deliberate loss enters result`, s.view === 'result' && s.lastResult?.cleared === false);
+  await tap('[data-role="campaign-stage-hud"] [data-act="again"]');
+  await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-1');
+  await sleep(600);
+  await verifyBuildGeometry('1-1-after-again');
   await setLoadout({ back: 'rocket', front: 'anvil', top: 'spring' });
   s = await st();
   check(`${label}: 1-1 real pointer drag mounted rocket, anvil & spring`, s.loadout.back === 'rocket' && s.loadout.front === 'anvil' && s.loadout.top === 'spring');
@@ -305,6 +330,7 @@ async function run(label, viewport, touch, fullWalkthrough) {
     await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
     await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-5');
     await sleep(900);
+    await verifyBuildGeometry('1-5-after-conveyor-next');
     await setLoadout({ back: 'rocket', front: 'anvil' });
     s = await launchAndSettle('wedge');
     check(`${label}: 1-5 Boss cleared & Lamp 2 off`, s.lastResult?.cleared === true && s.save.prototypes.includes('zone_1_boss'));
@@ -378,7 +404,7 @@ async function run(label, viewport, touch, fullWalkthrough) {
     }
     check(`${label}: zero rogue DOM leftovers after round-trips`, (await page.locator('[data-role="hub-hud"]').count()) === 1 && (await page.locator('.pb-top').count()) === 0);
 
-    // Space key guard: Space launches once cleanly on build page
+    // Space key guard + mid-clash language switch guard: Space launches once cleanly, switching lang mid-clash never hardlocks
     await tap('[data-act="play"][data-arg="1-1"]');
     await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-1');
     await sleep(900);
@@ -386,7 +412,12 @@ async function run(label, viewport, touch, fullWalkthrough) {
     await page.keyboard.press('Space');
     await page.keyboard.press('Space');
     await waitFor(async () => (await st()).view === 'clash');
-    await waitFor(async () => (await st()).view === 'result', 25000);
+    await tap('[data-role="campaign-stage-hud"] [data-act="langmenu"]');
+    await tap('[data-role="campaign-stage-hud"] [data-act="lang"][data-arg="en"]');
+    const settledAfterLang = await waitFor(async () => (await st()).view === 'result', 25000);
+    check(`${label}: mid-clash locale switch finishes cleanly without hardlock`, settledAfterLang && (await st()).locale === 'en');
+    await tap('[data-role="campaign-stage-hud"] [data-act="langmenu"]');
+    await tap('[data-role="campaign-stage-hud"] [data-act="lang"][data-arg="zh"]');
     await tap('[data-role="campaign-stage-hud"] [data-act="hub"]');
     await waitFor(async () => (await st()).view === 'hub');
   }

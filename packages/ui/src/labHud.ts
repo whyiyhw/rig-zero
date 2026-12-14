@@ -1521,6 +1521,7 @@ export interface CampaignStageHud {
 }
 
 const CMP_STYLE_ID = 'cmp-stage-styles';
+const LAB_CTRL_GAP_PX = 4;
 const CMP_CSS = `
 .cmp-stitle { margin-left: 8px; font-weight: 900; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-role="campaign-stage-hud"] .lab-board__rival { flex: 0 1 auto; }
@@ -1870,7 +1871,7 @@ export function createCampaignStageHud(
       put(ocTip, esc(build.overclock >= OVERCLOCK_RED_MIN ? L.ocRedTip : L.ocTip));
 
       put(controls, renderControlsHtml(build));
-      controls.style.bottom = `${deck + LAB_POWER_GAP_PX + ocH + 4}px`;
+      controls.style.bottom = `${deck + LAB_POWER_GAP_PX + ocH + LAB_CTRL_GAP_PX}px`;
 
       const pips = Array.from({ length: build.brief.capacity }, (_, i) => `<i class="lab-pip${i < build.mounted ? ' is-full' : ''}"></i>`).join('');
       const hidePager = build.stage.mode === 'conveyor' || build.pages <= 1;
@@ -2068,7 +2069,7 @@ export function createCampaignStageHud(
       if (state?.view !== 'build') return 0;
       const ocH = height(ocRow) || labPowerPx(doc.defaultView?.innerHeight ?? 1000);
       const ctrlH = height(controls) || 64;
-      return LAB_POWER_GAP_PX + ocH + 6 + ctrlH;
+      return LAB_POWER_GAP_PX + ocH + LAB_CTRL_GAP_PX + ctrlH + 2;
     },
     topHeight: () => height(top) + (track.style.display === 'none' ? 0 : height(track) + 4),
     resultHeight: () => height(result),
