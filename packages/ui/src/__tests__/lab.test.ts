@@ -2,13 +2,28 @@ import { describe, expect, it } from 'vitest';
 import { LAB_LEVELS, labLevelById, labTimeline, playLab, type LabBeat, type LabJudgement } from '@core/index';
 import { clampMarkerTipPx, sideMarkerSize } from '@core/layout';
 import { MESSAGES } from '@core/i18n';
-import { GOAL_CORE_FRAME_AT, GOAL_FRAME_AT, goalAnimCss, labExtraText, renderBrief, renderCompare, renderGoalStrip, renderOrderCard, renderResult, renderTimeline, renderTrack } from '../labHud';
+import {
+  GOAL_CORE_FRAME_AT,
+  GOAL_FRAME_AT,
+  adviceIsTune,
+  adviceText,
+  goalAnimCss,
+  labExtraText,
+  powerTip,
+  renderBoard,
+  renderCompare,
+  renderGoalStrip,
+  renderOrderCard,
+  renderResult,
+  renderStarPop,
+  renderTimeline,
+  renderTrack,
+} from '../labHud';
 import { EMPTY_LAB_SAVE, LAB_STORAGE_KEY, REVISIT_GAP_MS, createLabStore, parseLabSave, revisitOf, type LabStorageLike } from '../labStorage';
 
 const L1 = labLevelById('lab-01')!;
 const L2 = labLevelById('lab-02')!;
 const L4 = labLevelById('lab-04')!;
-const L6 = labLevelById('lab-06')!;
 
 const memory = (): LabStorageLike & { data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -17,22 +32,33 @@ const memory = (): LabStorageLike & { data: Map<string, string> } => {
 const hasHan = (s: string): boolean => /\p{Script=Han}/u.test(s.replace(/<[^>]*>/g, ''));
 
 describe('lab work-order cards', () => {
-  it('shows a training tag and no stars on an order without extra requests', () => {
-    const html = renderOrderCard('zh', { id: L2.id, client: L2.client, kind: L2.kind, extras: 0, best: undefined }, 1);
-    expect(html).toContain('新手教学单');
-    expect(html).not.toContain('☆');
+  const stars = (html: string): { on: number; all: number } => ({ on: (html.match(/lab-st is-on/g) ?? []).length, all: (html.match(/class="lab-st/g) ?? []).length });
+
+  it('gives a teaching order one drawn star and a "Tutorial n/1" label', () => {
+    const html = renderOrderCard('zh', { id: L2.id, client: L2.client, kind: L2.kind, rules: L2.stars, best: undefined }, 1);
+    expect(stars(html)).toEqual({ on: 0, all: 1 });
+    expect(html).toContain('教学 0/1');
     expect(html).not.toContain('lab-card__stamp');
+    const done = renderOrderCard('en', { id: L2.id, client: L2.client, kind: L2.kind, rules: L2.stars, best: [true, false, false] }, 1);
+    expect(stars(done)).toEqual({ on: 1, all: 1 });
+    expect(done).toContain('Tutorial 1/1');
   });
 
-  it('shows earned stars and the stamp once cleared', () => {
-    const html = renderOrderCard('zh', { id: L4.id, client: L4.client, kind: L4.kind, extras: 2, best: [true, false, true] }, 3);
-    expect(html).toContain('★☆★');
+  it('shows earned stars, best n/max, the stamp, and names the first open request once cleared', () => {
+    const html = renderOrderCard('zh', { id: L4.id, client: L4.client, kind: L4.kind, rules: L4.stars, best: [true, false, true] }, 3);
+    expect(stars(html)).toEqual({ on: 2, all: 3 });
+    expect(html).toContain('最佳 2/3');
     expect(html).toContain('lab-card__stamp');
     expect(html).toContain(MESSAGES.zh.lab.clients.tank.name);
+    expect(html).toContain(`还差：${labExtraText('zh', L4.stars[0]!)}`);
+    const fresh = renderOrderCard('zh', { id: L4.id, client: L4.client, kind: L4.kind, rules: L4.stars, best: undefined, resume: true }, 3);
+    expect(fresh).toContain(MESSAGES.zh.lab.clients.tank.line);
+    expect(fresh).toContain('is-resume');
+    expect(fresh).toContain('继续');
   });
 });
 
-describe('lab brief and extra requests', () => {
+describe('lab order board and extra requests', () => {
   it('words every star rule as a bonus condition in both languages', () => {
     expect(labExtraText('zh', { kind: 'maxTick', tick: 244 })).toBe('2.03 秒内搞定');
     expect(labExtraText('en', { kind: 'maxMass', kg: 37 })).toBe('Car weight ≤ 37 kg');
@@ -41,21 +67,40 @@ describe('lab brief and extra requests', () => {
     expect(labExtraText('en', { kind: 'noFamily', family: 'propulsion' })).toBe('No thrust parts');
   });
 
-  it('brief names the rival, then one star row per star: main goal with the slot cap, then bonus rows', () => {
-    const zh = renderBrief('zh', L1, [true, true, false]);
-    expect(zh).toContain(MESSAGES.zh.lab.clients.duck.line);
+  it('board head names the rival and the client line, with a star badge', () => {
+    const zh = renderBoard('zh', L1, [true, true, false], false);
     expect(zh).toContain('对手车 @DUCK_LORD');
-    const text = (html: string): string[] => [...html.matchAll(/<div class="lab-star[^"]*">(.*?)<\/div>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ''));
-    // the slot cap and the bonus part count sit on different rows, each with its own star
-    expect(text(zh)).toEqual(['★过关把对手车推下轨道 · 车位上限 2 件', '★加星最多装 1 件']);
-    const L4zh = renderBrief('zh', L4, [true, false, true]);
-    expect(text(L4zh)).toHaveLength(1 + L4.stars.length);
-    expect(L4zh.match(/lab-star is-got/g)).toHaveLength(2);
-    const en = renderBrief('en', L6, undefined);
-    expect(en).toContain('Push the rival off the rail');
-    expect(en).toContain('Bonus');
-    expect(en).not.toContain('is-got');
+    expect(zh).toContain(MESSAGES.zh.lab.clients.duck.line);
+    expect(zh).toContain('最佳 2/2');
+    expect(zh).toContain('data-act="stars"');
+    expect(zh).toContain('aria-expanded="false"');
+    const en = renderBoard('en', L2, undefined, true);
+    expect(en).toContain('Tutorial 0/1');
+    expect(en).toContain('aria-expanded="true"');
     expect(hasHan(en)).toBe(false);
+  });
+
+  it('star drop-down: one row per star, the main goal with the slot cap, bonus rows checked live', () => {
+    const text = (html: string): string[] => [...html.matchAll(/<div class="lab-star[^"]*">(.*?)<\/div>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ''));
+    const zh = renderStarPop('zh', L1, [true, false, false], ['over']);
+    expect(text(zh)).toEqual(['过关把对手车推下轨道 · 车位上限 2 件', `加星最多装 1 件${MESSAGES.zh.lab.checkOver}`]);
+    expect(zh.match(/lab-star is-got/g)).toHaveLength(1);
+    expect(zh).toContain(MESSAGES.zh.lab.bonusLocked);
+    const L4zh = renderStarPop('zh', L4, undefined, ['pending', 'ok']);
+    expect(text(L4zh)).toHaveLength(1 + L4.stars.length);
+    expect(L4zh).toContain('lab-check is-pending');
+    expect(L4zh).toContain('lab-check is-ok');
+    const teach = renderStarPop('en', L2, undefined, []);
+    expect(teach).toContain(MESSAGES.en.lab.teachOnlyStar);
+    expect(hasHan(teach)).toBe(false);
+  });
+
+  it('power tip: red warning first, then the teaching suggestion, else the plain hint', () => {
+    expect(powerTip('zh', 2.1, { target: 1.1, steps: -20 })).toEqual({ cls: 'is-red', text: MESSAGES.zh.lab.ocRedTip });
+    expect(powerTip('zh', 1, { target: 1.1, steps: 2 })).toEqual({ cls: 'is-nudge', text: '右调 2 格，试试 ×1.10' });
+    expect(powerTip('en', 1.5, { target: 1.4, steps: -2 }).text).toBe('Slide 2 step(s) left, back to ×1.40');
+    expect(powerTip('zh', 1.1, { target: 1.1, steps: 0 }).text).toBe('已调到 ×1.10，发车试试');
+    expect(powerTip('en', 1, null)).toEqual({ cls: '', text: MESSAGES.en.lab.ocTip });
   });
 });
 
@@ -195,37 +240,81 @@ describe('lab result panel', () => {
   });
 
   it('renders a full panel in English without Chinese', () => {
-    const html = renderResult('en', { view: 'result', level: L1, best: j.stars, shot: view, prev: null, fail: null, timeline: [], hasNext: true });
+    const html = renderResult('en', { view: 'result', level: L1, best: j.stars, shot: view, prev: null, fail: null, timeline: [], hasNext: true, overclock: 1, advice: null });
     expect(html).toContain('Order cleared!');
+    // a clear: "next order" leads, "retry" follows
+    expect(html.indexOf('data-act="next"')).toBeLessThan(html.indexOf('data-act="again"'));
     expect(html).toContain('Next order');
+    expect(html).toContain('Retry order');
+    expect(html).toContain('Overdrive ×1.00');
     expect(hasHan(html)).toBe(false);
   });
 
   it('lights one star row per star earned this shot and keeps the best line', () => {
     const shotView = { judgement: { ...j, stars: [true, false, true] as const }, closest: 0 };
-    const html = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: shotView, prev: null, fail: null, timeline: [], hasNext: false });
+    const html = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: shotView, prev: null, fail: null, timeline: [], hasNext: false, overclock: 1.2, advice: null });
     expect(html.match(/class="lab-star[ "]/g)).toHaveLength(1 + L4.stars.length);
     expect(html.match(/lab-star is-got/g)).toHaveLength(2);
-    expect(html).toContain('本关最佳');
+    expect(html).toContain('本次 2/3');
+    expect(html).toContain('最佳 3/3');
+    // stars light one after another (first at 400 ms, then +160 ms)
+    expect(html).toContain('animation-delay:400ms');
+    expect(html).toContain('animation-delay:560ms');
+    // measured value next to each request; the last order goes back to the list
+    expect(html).toContain(`实重 ${shotView.judgement.mass} kg`);
+    expect(html).toContain('data-act="orders"');
+    expect(html).not.toContain('data-act="next"');
   });
 
   it('locks the bonus rows behind a clear on a lost run and stars only the main row', () => {
     const miss = { judgement: { ...j, cleared: false, tick: null, stars: [false, false, false] as const }, closest: 0.8 };
-    const html = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: miss, prev: null, fail: 'timeout' as never, timeline: [], hasNext: false });
+    const html = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: miss, prev: null, fail: 'timeout' as never, timeline: [], hasNext: true, overclock: 1, advice: { kind: 'parts' } });
     expect(html).toContain('过关后才评加星');
     const lock = html.slice(html.indexOf('<div class="lab-lock">'));
     const lockBody = lock.slice(0, lock.indexOf('</div></div>'));
-    expect(lockBody).not.toMatch(/[☆★]/); // the locked box carries conditions, never stars
-    const thisShot = html.match(/这次 <b>(.*?)<\/b>/)![1]!;
-    expect(thisShot.startsWith('☆')).toBe(true);
-    expect(thisShot.match(/☆/g)).toHaveLength(1); // main star only — no empty bonus stars this time
+    expect(lockBody).not.toContain('lab-st'); // the locked box carries conditions, never stars
+    const thisShot = html.match(/<span class="lab-result__this"[^>]*>(.*?)<\/span>/)![1]!;
+    expect(thisShot.match(/class="lab-st/g)).toHaveLength(1); // main star only — no empty bonus stars this time
+    expect(thisShot).not.toContain('is-on');
     expect(thisShot).toContain('lab-lock__ico'); // and the lock after it
     expect(html.match(/lab-lock__ico/g)!.length).toBeGreaterThanOrEqual(2); // box head + the "this shot" lock
+    // the fail reason is the title; a miss never offers the next order
+    expect(html).toContain(MESSAGES.zh.lab.fail.timeout);
+    expect(html).not.toContain('data-act="next"');
+    expect(html).toContain('最近距边 0.8 米');
+    expect(html).toContain(MESSAGES.zh.lab.sugParts);
     // no bonus rows at all: no lock box (the "this shot" lock icon stays); a clear run: neither
-    const noBonus = renderResult('zh', { view: 'result', level: { ...L4, stars: [] }, best: [true, false, false], shot: miss, prev: null, fail: 'timeout' as never, timeline: [], hasNext: false });
+    const noBonus = renderResult('zh', { view: 'result', level: { ...L4, stars: [] }, best: [true, false, false], shot: miss, prev: null, fail: 'timeout' as never, timeline: [], hasNext: false, overclock: 1, advice: { kind: 'parts' } });
     expect(noBonus).not.toContain('<div class="lab-lock">');
-    const won = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: view, prev: null, fail: null, timeline: [], hasNext: false });
+    const won = renderResult('zh', { view: 'result', level: L4, best: [true, true, true], shot: view, prev: null, fail: null, timeline: [], hasNext: false, overclock: 1, advice: null });
     expect(won).not.toContain('lab-lock');
+  });
+
+  it('a miss with an overclock suggestion leads with "Tune overdrive" and draws the slider sketch', () => {
+    const L3 = labLevelById('lab-03')!;
+    const miss = { judgement: { ...j, cleared: false, tick: null, stars: [false, false, false] as const }, closest: 0.01 };
+    const advice = { kind: 'nudge' as const, nudge: { target: 1.1, steps: 2 } };
+    const html = renderResult('zh', { view: 'result', level: L3, best: [false, false, false], shot: miss, prev: null, fail: 'timeout', timeline: [], hasNext: true, overclock: 1, advice });
+    expect(html.indexOf('data-act="tune"')).toBeLessThan(html.indexOf('data-act="again"'));
+    expect(html).toContain('调整超频');
+    expect(html).toContain('右调 2 格，试试 ×1.10');
+    expect(html).toContain('lab-advice__sketch');
+    expect(html).toContain(MESSAGES.zh.lab.atEdge);
+    expect(html).toContain('本次超频 ×1.00');
+    expect(adviceIsTune(advice)).toBe(true);
+    expect(adviceIsTune({ kind: 'parts' })).toBe(false);
+    expect(adviceIsTune(null)).toBe(false);
+    for (const loc of ['zh', 'en'] as const) {
+      for (const a of [{ kind: 'red' }, { kind: 'core' }, { kind: 'almost' }, { kind: 'parts' }, advice, { kind: 'nudge', nudge: { target: 1.1, steps: 0 } }] as const) {
+        expect(adviceText(loc, a).length).toBeGreaterThan(4);
+      }
+    }
+    expect(adviceText('zh', { kind: 'nudge', nudge: { target: 1.1, steps: 0 } })).toContain('已调到 ×1.10');
+    expect(hasHan(adviceText('en', advice))).toBe(false);
+    // core-goal clash rail also carries the run's overclock
+    const L8 = labLevelById('lab-08')!;
+    const coreTrack = renderTrack('zh', { view: 'clash', level: L8, playerX: -1, enemyX: 1, coreHp: 0.5, overclock: 1.25 });
+    expect(coreTrack).toContain('本次 ×1.25');
   });
 
   it('every work order has client copy in every language', () => {

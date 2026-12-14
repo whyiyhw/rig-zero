@@ -51,6 +51,18 @@ export const LAB_GOAL_H = 160;
 export const LAB_GOAL_H_NARROW = 132;
 /** Narrow breakpoint shared by the goal-panel CSS and the marker size. */
 export const LAB_GOAL_NARROW_MAX = 480;
+/** Order-board head above the goal animation (rival + star badge, client line), lab v3. */
+export const LAB_BOARD_H = 52;
+export const LAB_BOARD_H_NARROW = 62;
+/** Lab power panel (overclock title, slider, tip) that replaces the brief strip + overclock row. */
+export const LAB_POWER_PX = 116;
+/** Same panel on short screens (below `LAB_SHORT_MAX_H` px tall): tighter rows give the stage room. */
+export const LAB_POWER_PX_SHORT = 104;
+export const LAB_SHORT_MAX_H = 799;
+/** Power-panel height for a viewport height; the HUD and the scene reserve both read this. */
+export const labPowerPx = (viewportH: number): number => (viewportH <= LAB_SHORT_MAX_H ? LAB_POWER_PX_SHORT : LAB_POWER_PX);
+/** Gap between the power panel and the crate deck; the scene reserves panel + gap. */
+export const LAB_POWER_GAP_PX = 8;
 
 export const KNOB_ROUND = 2;
 export const CHIPS_ROUND = 3;

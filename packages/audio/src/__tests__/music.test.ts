@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrawlerSynth } from '../brawlerSynth';
 import { MusicPlayer } from '../music';
-import { LOOP_STEPS, STEPS_PER_BAR, STEP_SECONDS, levelForCue, maxVoicesPerStep, notesAt } from '../musicPattern';
+import { LAB_STEP_SECONDS, LOOP_STEPS, STEPS_PER_BAR, STEP_SECONDS, labNotesAt, levelForCue, maxVoicesPerStep, notesAt } from '../musicPattern';
 
 describe('musicPattern', () => {
   it('prep is sparser and quieter than the clash level', () => {
@@ -25,6 +25,21 @@ describe('musicPattern', () => {
     }
     expect(STEPS_PER_BAR * 4).toBe(LOOP_STEPS);
   });
+  it('lab theme: 120 BPM, the 6 s clash is three bars, level 1 is busier, every pitch is in A minor pentatonic', () => {
+    expect(LAB_STEP_SECONDS * STEPS_PER_BAR * 3).toBeCloseTo(6);
+    const count = (level: 0 | 1): number => Array.from({ length: LOOP_STEPS }, (_, s) => labNotesAt(s, level).length).reduce((a, b) => a + b, 0);
+    expect(count(0)).toBeLessThan(count(1) / 2);
+    const pc = (f: number): number => ((Math.round(12 * Math.log2(f / 440)) % 12) + 12) % 12; // 0 = A
+    for (const level of [0, 1] as const) {
+      for (let s = 0; s < LOOP_STEPS; s++) {
+        for (const n of labNotesAt(s, level)) {
+          expect(n.vol).toBeGreaterThan(0);
+          expect(n.vol).toBeLessThanOrEqual(1);
+          if (n.voice === 'bass' || n.voice === 'lead') expect([0, 3, 5, 7, 10]).toContain(pc(n.freq));
+        }
+      }
+    }
+  });
   it('maps the cues the synth already receives', () => {
     expect(levelForCue('lever')).toBe(1);
     expect(levelForCue('ignition')).toBe(1);
@@ -45,6 +60,11 @@ describe('BrawlerSynth without an AudioContext (node / vitest)', () => {
       s.setMuted(true);
       s.setMuted(false);
       s.roar(0.5, 0.5);
+      s.setDrive(Number.NaN);
+      s.ocStep(Number.NaN);
+      s.starChime(Number.NaN);
+      expect(s.ocZone(true)).toBe(false);
+      s.resetOcZone();
       s.dispose();
       s.dispose();
     }).not.toThrow();
@@ -89,6 +109,8 @@ class FakeParam {
   setValueAtTime(): void {}
   linearRampToValueAtTime(): void {}
   exponentialRampToValueAtTime(): void {}
+  setTargetAtTime(): void {}
+  cancelScheduledValues(): void {}
 }
 class FakeGraph {
   nodes: FakeNode[] = [];
@@ -175,6 +197,30 @@ describe('MusicPlayer', () => {
     run(ctx, 1);
     expect(ctx.graph.nodes.length).toBeGreaterThan(n);
     music.dispose();
+  });
+
+  it('page phases: stop queues nothing, restart picks up at step 0 with the lab theme', () => {
+    const { ctx, music } = setup();
+    music.setTheme('lab');
+    music.restart(0);
+    run(ctx, 1);
+    expect(music.running).toBe(true);
+    music.stop();
+    expect(music.running).toBe(false);
+    const n = ctx.graph.nodes.length;
+    run(ctx, 1);
+    expect(ctx.graph.nodes.length).toBeLessThanOrEqual(n + 1); // only the fresh (silent) section gain
+    music.restart(1);
+    run(ctx, 1);
+    expect(music.currentLevel).toBe(1);
+    expect(music.currentTheme).toBe('lab');
+    expect(ctx.graph.nodes.length).toBeGreaterThan(n + 10);
+    music.duck();
+    music.setBusLevel(0.13);
+    music.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    music.restart(0);
+    expect(music.running).toBe(false);
   });
 
   it('dispose stops the timer, silences the bus and ignores later calls', () => {

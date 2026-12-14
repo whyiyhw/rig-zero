@@ -687,7 +687,7 @@ export function createClashScene(
   const prepHeight = (): number => Math.max(1, H - PREP_BAR_PX);
   /** Stage height on the prep page (above the deck). */
   /** DOM rows (info strip, overclock, chips) stacked between the deck and the stage. */
-  const prepReserve = (): number => (build ? prepReserveAbove(build.round, build.knobVisible) : prepReserveAbove(1, false));
+  const prepReserve = (): number => (build ? (build.prepReservePx ?? prepReserveAbove(build.round, build.knobVisible)) : prepReserveAbove(1, false));
   const prepStageHeight = (): number => Math.max(1, prepHeight() - consoleHeightFor(W, prepHeight()) - prepReserve());
   const buildFraming = (): Framing => computeFraming(W, prepHeight(), 'build', 0, 0, 0, prepReserve());
   /** Battle page: the stage fills the canvas; no deck, no bar. */

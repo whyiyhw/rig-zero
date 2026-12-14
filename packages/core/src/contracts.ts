@@ -195,6 +195,11 @@ export interface BuildView {
    * open socket rings turn grey once this many slots hold parts.
    */
   readonly capacity?: number;
+  /**
+   * Crash lab only: canvas px the DOM rows above the deck take on the build page, replacing the
+   * main mode's strip + overclock + chips budget (`prepReserveAbove`).
+   */
+  readonly prepReservePx?: number;
 }
 
 export type SlotDropKind = 'new' | 'star' | 'replace';

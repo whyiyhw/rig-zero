@@ -565,6 +565,8 @@ export interface ClashMessages {
     /** `{goal}` = one `goal` line. */
     readonly goalLine: string;
     readonly goal: Readonly<Record<LabWin, string>>;
+    /** Short goal caption over the goal animation (the animation shows the rest). */
+    readonly goalShort: Readonly<Record<LabWin, string>>;
     readonly extrasLabel: string;
     /** ★2/★3 as the client's extra requests; `{sec}` `{kg}` `{n}` `{part}` filled in. */
     readonly extra: {
@@ -642,6 +644,42 @@ export interface ClashMessages {
     readonly zoneBlue: string;
     readonly zoneYellow: string;
     readonly zoneRed: string;
+    /** v3 order board / star badge. `{n}` earned of `{max}`. */
+    readonly bestOf: string;
+    readonly teachOf: string;
+    readonly thisOf: string;
+    /** First unmet request of a cleared order, on its card. */
+    readonly nextReq: string;
+    readonly resume: string;
+    readonly starsTitle: string;
+    readonly teachOnlyStar: string;
+    /** Live check of one request on the build page. */
+    readonly checkOk: string;
+    readonly checkOver: string;
+    readonly checkPending: string;
+    /** v3 power panel: warning, default tip, suggestions (`{n}` detents, `{v}` value). */
+    readonly ocWarn: string;
+    readonly ocTip: string;
+    readonly ocNudgeUp: string;
+    readonly ocNudgeDown: string;
+    readonly ocNudgeHere: string;
+    readonly ocRedTip: string;
+    /** v3 result panel: readouts, one suggestion, buttons. */
+    readonly readEdge: string;
+    readonly readOc: string;
+    readonly atEdge: string;
+    readonly sugRed: string;
+    readonly sugCore: string;
+    readonly sugAlmost: string;
+    readonly sugParts: string;
+    readonly tune: string;
+    readonly retry: string;
+    /** Measured value next to a request on the result panel. */
+    readonly actualParts: string;
+    readonly actualMass: string;
+    readonly actualTime: string;
+    /** Clash rail: the overclock this run uses. */
+    readonly ocUsed: string;
     readonly clients: Readonly<Record<LabClientId, { readonly name: string; readonly car: string; readonly line: string }>>;
   };
 }
@@ -1472,6 +1510,7 @@ const ZH_MESSAGES: ClashMessages = {
       opponent: '对手车',
       goalLine: '过关目标：{goal}',
       goal: { out: '把对手车推下轨道', core: '打爆对手车核心（推下轨道不算）' },
+      goalShort: { out: '把对手车推下轨道 →', core: '打爆对手车核心' },
       extrasLabel: '加星挑战',
       extra: {
         maxTick: '{sec} 秒内搞定',
@@ -1548,6 +1587,35 @@ const ZH_MESSAGES: ClashMessages = {
       zoneBlue: '平稳',
       zoneYellow: '增压微晃',
       zoneRed: '过载失稳',
+      bestOf: '最佳 {n}/{max}',
+      teachOf: '教学 {n}/{max}',
+      thisOf: '本次 {n}/{max}',
+      nextReq: '还差：{req}',
+      resume: '继续',
+      starsTitle: '星级要求',
+      teachOnlyStar: '教学单只有 1 颗过关星',
+      checkOk: '✓ 现在满足',
+      checkOver: '✗ 现在超了（不影响过关）',
+      checkPending: '发车后才知道',
+      ocWarn: '红区易失稳',
+      ocTip: '往右推力更猛，红区容易甩件',
+      ocNudgeUp: '右调 {n} 格，试试 ×{v}',
+      ocNudgeDown: '往左调 {n} 格，回到 ×{v}',
+      ocNudgeHere: '已调到 ×{v}，发车试试',
+      ocRedTip: '过载容易甩件，往左调',
+      readEdge: '最近距边 {d} 米',
+      readOc: '本次超频 ×{v}',
+      atEdge: '已到边缘，还没掉下去',
+      sugRed: '先退出红区，再检查装配',
+      sugCore: '换个能打爆核心的零件组合',
+      sugAlmost: '差一点！右调一格再试',
+      sugParts: '换个零件组合再试',
+      tune: '调整超频',
+      retry: '再试本单',
+      actualParts: '实装 {n} 件',
+      actualMass: '实重 {kg} kg',
+      actualTime: '用时 {sec} 秒',
+      ocUsed: '本次 ×{v}',
       clients: {
         duck: { name: '小黄鸭玩具厂', car: '@DUCK_LORD', line: '我们的鸭子车天天霸着测试轨，请它下去。' },
         quarry: { name: '矿山运输队', car: '@ORE_HAULER', line: '这台矿车又重又稳，正面谁也推不动。' },
@@ -2387,6 +2455,7 @@ const EN_MESSAGES: ClashMessages = {
       opponent: 'Rival',
       goalLine: 'Goal: {goal}',
       goal: { out: 'Push the rival off the rail', core: "Destroy the rival's core (a ring-out does not count)" },
+      goalShort: { out: 'Push the rival off the rail →', core: "Break the rival's core" },
       extrasLabel: 'Bonus stars',
       extra: {
         maxTick: 'Done within {sec}s',
@@ -2463,6 +2532,35 @@ const EN_MESSAGES: ClashMessages = {
       zoneBlue: 'Steady',
       zoneYellow: 'Boosted, a bit shaky',
       zoneRed: 'Overloaded, unstable',
+      bestOf: 'Best {n}/{max}',
+      teachOf: 'Tutorial {n}/{max}',
+      thisOf: 'This run {n}/{max}',
+      nextReq: 'Next: {req}',
+      resume: 'Resume',
+      starsTitle: 'Star goals',
+      teachOnlyStar: 'Tutorials have one star: the clear',
+      checkOk: '✓ Met now',
+      checkOver: '✗ Over now (you can still clear)',
+      checkPending: 'Known after launch',
+      ocWarn: 'Unstable in red',
+      ocTip: 'Slide right for more thrust; red can shake parts loose',
+      ocNudgeUp: 'Slide {n} step(s) right. Try ×{v}',
+      ocNudgeDown: 'Slide {n} step(s) left, back to ×{v}',
+      ocNudgeHere: 'At ×{v}. Try a launch',
+      ocRedTip: 'Overload shakes parts loose. Dial back',
+      readEdge: 'Closest to edge {d} m',
+      readOc: 'Overdrive ×{v}',
+      atEdge: 'At the edge, still on the rail',
+      sugRed: 'Dial back out of red, then check the build',
+      sugCore: 'Try a build that can break the core',
+      sugAlmost: 'Almost! Try one step higher',
+      sugParts: 'Try a different set of parts',
+      tune: 'Tune overdrive',
+      retry: 'Retry order',
+      actualParts: '{n} fitted',
+      actualMass: '{kg} kg',
+      actualTime: '{sec}s',
+      ocUsed: 'Run ×{v}',
       clients: {
         duck: { name: 'Rubber Duck Toyworks', car: '@DUCK_LORD', line: 'Our duck car hogs the test rail all day. Get it off.' },
         quarry: { name: 'Quarry Haulage', car: '@ORE_HAULER', line: 'This ore crawler is heavy and steady. Nobody moves it head-on.' },

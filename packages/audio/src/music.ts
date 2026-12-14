@@ -4,15 +4,24 @@
  * plays `musicPattern`. Every voice is a one-shot oscillator or noise burst that disconnects
  * itself when it ends. No audio files.
  */
-import { LOOP_STEPS, STEP_SECONDS, notesAt, type MusicLevel, type MusicNote } from './musicPattern';
+import { LOOP_STEPS, themeNotesAt, themeStepSeconds, type MusicLevel, type MusicNote, type MusicTheme } from './musicPattern';
 
 const LOOKAHEAD_S = 0.15;
 const TICK_MS = 30;
 /** Music sits well below the effects (their peaks are 0.1 - 0.45 behind the same master). */
 const BUS_GAIN = 0.24;
 
+/** Section fades: a phase change fades the old section out fast and the new one in. */
+const SECTION_OUT_S = 0.035;
+const SECTION_IN_S = 0.25;
+
 export class MusicPlayer {
   private readonly bus: GainNode;
+  /** Current section: every note goes through it, so a section change can cut notes already queued. */
+  private section: GainNode;
+  private theme: MusicTheme = 'main';
+  private busLevel = BUS_GAIN;
+  private duckUntil = 0;
   private noiseBuf: AudioBuffer | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private level: MusicLevel = 0;
@@ -22,6 +31,7 @@ export class MusicPlayer {
   private enabled = true;
   private hidden = false;
   private disposed = false;
+  private readonly disconnectTimers = new Map<ReturnType<typeof setTimeout>, GainNode>();
   private readonly onVisibility = (): void => {
     this.hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     this.sync();
@@ -34,6 +44,9 @@ export class MusicPlayer {
     this.bus = ctx.createGain();
     this.bus.gain.value = BUS_GAIN;
     this.bus.connect(out);
+    this.section = ctx.createGain();
+    this.section.gain.value = 1;
+    this.section.connect(this.bus);
     if (typeof document !== 'undefined') {
       this.hidden = document.visibilityState === 'hidden';
       document.addEventListener('visibilitychange', this.onVisibility);
@@ -64,11 +77,102 @@ export class MusicPlayer {
     this.level = level;
   }
 
+  get currentTheme(): MusicTheme {
+    return this.theme;
+  }
+
+  /** Switches the arrangement (takes effect on the next queued step). */
+  setTheme(theme: MusicTheme): void {
+    this.theme = theme;
+  }
+
+  /** Music bus level (the lab mixes build and clash differently); a running duck keeps its dip and returns to the new level. */
+  setBusLevel(v: number): void {
+    this.busLevel = v;
+    const t = this.ctx.currentTime;
+    if (t < this.duckUntil) this.duckTo(t);
+    else this.ramp(this.bus.gain, v, t, 0.05);
+  }
+
+  /** Dips the music under a big effect: 50% in 10 ms, held 100 ms, then back; a repeat restarts the hold. */
+  duck(): void {
+    const t = this.ctx.currentTime;
+    this.duckUntil = t + 0.1;
+    this.duckTo(t);
+  }
+
+  private duckTo(t: number): void {
+    const g = this.bus.gain;
+    this.ramp(g, this.busLevel * 0.5, t, 0.01);
+    g.setTargetAtTime?.(this.busLevel, this.duckUntil, 0.06);
+  }
+
+  /**
+   * Starts a fresh section from step 0 at `level`: the old section (and every note it already
+   * queued) fades out in 35 ms, the new one fades in over `fadeIn` seconds.
+   */
+  restart(level: MusicLevel, fadeIn = SECTION_IN_S): void {
+    if (this.disposed) return;
+    this.level = level;
+    this.step = 0;
+    this.cutSection();
+    const g = this.section.gain;
+    const t = this.ctx.currentTime;
+    g.setValueAtTime(0.0001, t);
+    g.linearRampToValueAtTime(1, t + Math.max(0.005, fadeIn));
+    this.nextTime = t + 0.02;
+    this.wanted = true;
+    this.sync();
+  }
+
+  /** Stops the loop and fades out whatever is already queued (resume with `restart`). */
+  stop(): void {
+    if (this.disposed) return;
+    this.wanted = false;
+    this.sync();
+    this.cutSection();
+  }
+
+  private cutSection(): void {
+    const old = this.section;
+    const t = this.ctx.currentTime;
+    const g = old.gain;
+    // prefer cancelAndHoldAtTime so an in-progress fade-in holds its level instead of snapping back
+    if (typeof g.cancelAndHoldAtTime === 'function') g.cancelAndHoldAtTime(t);
+    else {
+      g.cancelScheduledValues?.(t);
+      g.setValueAtTime(Number.isFinite(g.value) ? g.value : 1, t);
+    }
+    g.linearRampToValueAtTime(0.0001, t + SECTION_OUT_S);
+    const id = setTimeout(() => {
+      this.disconnectTimers.delete(id);
+      old.disconnect();
+    }, (SECTION_OUT_S + 0.4) * 1000);
+    this.disconnectTimers.set(id, old);
+    this.section = this.ctx.createGain();
+    this.section.gain.value = 1;
+    this.section.connect(this.bus);
+  }
+
+  private ramp(p: AudioParam, v: number, t: number, dur: number): void {
+    if (typeof p.cancelAndHoldAtTime === 'function') p.cancelAndHoldAtTime(t);
+    else {
+      p.cancelScheduledValues?.(t);
+      p.setValueAtTime(Number.isFinite(p.value) ? p.value : v, t);
+    }
+    p.linearRampToValueAtTime(v, t + dur);
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.wanted = false;
     this.stopTimer();
+    for (const [id, node] of this.disconnectTimers) {
+      clearTimeout(id);
+      node.disconnect();
+    }
+    this.disconnectTimers.clear();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     this.bus.disconnect();
     this.noiseBuf = null;
@@ -98,9 +202,9 @@ export class MusicPlayer {
     if (this.nextTime < ctx.currentTime - 0.2) this.nextTime = ctx.currentTime + 0.05;
     let guard = 8;
     while (this.nextTime < ctx.currentTime + LOOKAHEAD_S && guard-- > 0) {
-      for (const n of notesAt(this.step, this.level)) this.voice(n, this.nextTime);
+      for (const n of themeNotesAt(this.theme, this.step, this.level)) this.voice(n, this.nextTime);
       this.step = (this.step + 1) % LOOP_STEPS;
-      this.nextTime += STEP_SECONDS;
+      this.nextTime += themeStepSeconds(this.theme);
     }
   }
 
@@ -132,7 +236,7 @@ export class MusicPlayer {
       tail = f;
     }
     tail.connect(g);
-    g.connect(this.bus);
+    g.connect(this.section);
     o.onended = () => {
       o.disconnect();
       f?.disconnect();
@@ -164,7 +268,7 @@ export class MusicPlayer {
     const g = this.env(t, peak, dur, 0.002);
     src.connect(f);
     f.connect(g);
-    g.connect(this.bus);
+    g.connect(this.section);
     src.onended = () => {
       src.disconnect();
       f.disconnect();
