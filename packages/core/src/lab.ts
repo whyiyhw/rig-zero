@@ -26,8 +26,8 @@ export type LabClientId = (typeof LAB_CLIENT_IDS)[number];
 /** teach: learn one trick · apply: spot it among decoys · combine: two tricks · twist: the trick is banned or the goal changes */
 export type LabKind = 'teach' | 'apply' | 'combine' | 'twist';
 
-/** out: push the opponent off the rail · core: destroy its core (a ring-out does not count) */
-export type LabWin = 'out' | 'core';
+/** out: push the opponent off the rail · core: destroy its core (a ring-out does not count) · wall: break through the block wall */
+export type LabWin = 'out' | 'core' | 'wall';
 
 export type StarRule =
   | { readonly kind: 'maxMass'; readonly kg: number }

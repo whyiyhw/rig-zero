@@ -3,12 +3,14 @@ import {
   buildCampaignMachine,
   campaignChassisSlots,
   createInitialCampaignSave,
+  judgeGateFinale,
   playCampaignStage,
+  runGateFinale,
   STARTER_PARTS,
   type CampaignSave,
   type CampaignStage,
 } from '../campaign';
-import { CAMPAIGN_STAGES } from '../campaignLevels';
+import { CAMPAIGN_STAGES, GATE_STAGE } from '../campaignLevels';
 import { BASE_PART_IDS, UNLOCKABLE_PART_IDS, type ChassisId, type Loadout, type PartId, type SlotId } from '../clashTypes';
 import { LAB_BLUE_MAX, LAB_OVERCLOCKS } from '../lab';
 import { PART_SPECS } from '../parts';
@@ -431,4 +433,46 @@ describe('campaign Zone 3-6 two-way solver balance gates', () => {
       }
     }
   }, 120_000);
+});
+
+describe('GATE-0 finale balance gate', () => {
+  /** The bruiser every six-zone player can field: all six slots, ★3. */
+  const MAX_KIT: Loadout = {
+    front: 'buzzsaw',
+    ext_front: 'bumper_pad',
+    core: 'crown_beacon',
+    top: 'mini_welder',
+    back: 'gas_canister',
+    ext_rear: 'jet_skates',
+  };
+
+  function saveWith(parts: readonly PartId[], star: 1 | 2 | 3, chassis: ChassisId[]): CampaignSave {
+    const inventory: Record<string, { star: 1 | 2 | 3; copies: 0 }> = {};
+    for (const part of parts) inventory[part] = { star, copies: 0 };
+    return { ...createInitialCampaignSave(), chassis, inventory };
+  }
+
+  it('a fully upgraded build breaks the gate at the red-zone detents', () => {
+    const maxSave = saveWith([...BASE_PART_IDS, ...UNLOCKABLE_PART_IDS], 3, ['standard', 'crawler', 'feather']);
+    for (const overclock of [2.05, 2.15]) {
+      const build = buildCampaignMachine(maxSave, 'crawler', MAX_KIT, {}, overclock)!;
+      const finale = runGateFinale(GATE_STAGE, build);
+      const verdict = judgeGateFinale(GATE_STAGE, build, finale.phases);
+      expect(verdict.cleared, `maxed build must break GATE-0 at ×${overclock}`).toBe(true);
+    }
+  }, 180_000);
+
+  it('the starter set cannot carry the finale, and the door refuses a blue-zone launch', () => {
+    const starterSave = saveWith(STARTER_PARTS, 2, ['standard']);
+    const starterKit: Loadout = { front: 'anvil', top: 'spring', back: 'rocket', core: 'duck_head' };
+    for (const overclock of [2.05, 2.15]) {
+      const build = buildCampaignMachine(starterSave, 'standard', starterKit, {}, overclock)!;
+      const finale = runGateFinale(GATE_STAGE, build);
+      expect(judgeGateFinale(GATE_STAGE, build, finale.phases).cleared, `starter ★2 must not break GATE-0 at ×${overclock}`).toBe(false);
+    }
+    // Even a maxed machine is refused by the door below the red zone — that promise is the whole point.
+    const maxSave = saveWith([...BASE_PART_IDS, ...UNLOCKABLE_PART_IDS], 3, ['standard', 'crawler', 'feather']);
+    const blue = buildCampaignMachine(maxSave, 'crawler', MAX_KIT, {}, LAB_BLUE_MAX)!;
+    expect(runGateFinale(GATE_STAGE, blue).phases[1].cleared, 'door must refuse a sub-red-zone launch').toBe(false);
+  }, 180_000);
 });

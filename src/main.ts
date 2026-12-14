@@ -112,6 +112,11 @@ import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
 import { createBrawlerHud, type HudViewExtras, type MountedInfo } from '@ui/brawlerHud';
+import {
+  createInitialCampaignSave,
+  PROTOTYPE_SLOTS_TOTAL,
+  PROTOTYPE_SOURCES,
+} from '@core/campaign';
 import { createCampaignStore } from '@ui/campaignStorage';
 import { fetchGhostFeed, seedGhostsForRound, submitGhost } from '@ui/ghostClient';
 import { requestCounter, settledLaunches } from '@ui/counterClient';
@@ -198,6 +203,11 @@ interface Query {
   readonly lab: boolean;
   /** `?mode=rogue`: jump directly into 6-round rogue mode without hub wrapper. */
   readonly rogue: boolean;
+  /**
+   * `?test=1&lamps=<0..6>`: seed the in-memory campaign save with that many Prototype Zero lamps so a
+   * test can open the GATE-0 finale without replaying the whole campaign. Never touches real storage.
+   */
+  readonly testLamps: number | null;
 }
 
 function parseQuery(): Query {
@@ -226,6 +236,12 @@ function parseQuery(): Query {
     testMeta,
     lab: params.get('lab') === '1',
     rogue: params.get('mode') === 'rogue',
+    testLamps: (() => {
+      if (!testMode) return null;
+      const rawLamps = Number(params.get('lamps'));
+      if (!Number.isInteger(rawLamps) || rawLamps < 0) return null;
+      return Math.min(PROTOTYPE_SLOTS_TOTAL, rawLamps);
+    })(),
   };
 }
 
@@ -1591,7 +1607,13 @@ function bootstrap(): void {
   const synth = new BrawlerSynth();
   const loader = createAssetLoader();
   void loader.preloadReady();
-  const campaignStore = createCampaignStore({ memoryOnly: q.testMode });
+  const campaignStore = createCampaignStore({
+    memoryOnly: q.testMode,
+    seed:
+      q.testMode && q.testLamps !== null
+        ? { ...createInitialCampaignSave(), prototypes: PROTOTYPE_SOURCES.slice(0, q.testLamps) }
+        : undefined,
+  });
   const metaStore = createMetaStore({ memoryOnly: q.testMode, seed: q.testMeta ?? undefined });
 
   const noop = (): void => undefined;

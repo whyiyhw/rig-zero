@@ -690,6 +690,16 @@ export interface ClashMessages {
     readonly gateTitle: string;
     readonly gateLamps: string;
     readonly gateSub: string;
+    /** Banner + top-bar copy once all six lamps are dark (GATE-0 open). */
+    readonly gateOpenSub: string;
+    readonly gateOpenCta: string;
+    readonly gateLockedSub: string;
+    readonly gateResultTitle: string;
+    readonly gateResultDesc: string;
+    readonly gatePhaseLocked: string;
+    readonly gatePhaseNames: Readonly<Record<'gatekeeper' | 'door', string>>;
+    readonly gateCrackTitle: string;
+    readonly gateCrackDesc: string;
     readonly protoCarTitle: string;
     readonly protoSlotEmpty: string;
     readonly protoRogueMod: string;
@@ -1587,8 +1597,8 @@ const ZH_MESSAGES: ClashMessages = {
       client: '客户',
       opponent: '对手车',
       goalLine: '过关目标：{goal}',
-      goal: { out: '把对手车推下轨道', core: '打爆对手车核心（推下轨道不算）' },
-      goalShort: { out: '把对手车推下轨道 →', core: '打爆对手车核心' },
+      goal: { out: '把对手车推下轨道', core: '打爆对手车核心（推下轨道不算）', wall: '全速撞穿铁门 18 块闸砖' },
+      goalShort: { out: '把对手车推下轨道 →', core: '打爆对手车核心', wall: '撞穿铁门 →' },
       extrasLabel: '加星挑战',
       extra: {
         maxTick: '{sec} 秒内搞定',
@@ -1710,6 +1720,15 @@ const ZH_MESSAGES: ClashMessages = {
       gateTitle: 'GATE-0 出厂封锁闸门',
       gateLamps: '原型灯 {n}/6',
       gateSub: '找回 6 块丢失的 0 号原型件灭掉全部红灯，拉满红区撞穿闸门！',
+      gateOpenSub: '6 盏红灯全灭！闸前守门车与铁门都在等你，拉满红区撞穿 GATE-0！',
+      gateOpenCta: '终极冲闸 · GATE-0',
+      gateLockedSub: '还差 {n} 盏原型灯，GATE-0 仍封锁着',
+      gateResultTitle: '《0 号出厂证》已颁发',
+      gateResultDesc: '0 号原型车焊回完整，撞飞守门车并碎开 GATE-0 铁门——正式出厂。',
+      gatePhaseLocked: '本段需超频 ≥ ×{oc}（红区）才能破门',
+      gatePhaseNames: { gatekeeper: 'GATE-0 守门车', door: 'GATE-0 铁门' },
+      gateCrackTitle: 'GATE-0 封锁解除',
+      gateCrackDesc: '铁门已碎，0 号原型车正式出厂；无尽过载与全图鉴待后续批次。',
       protoCarTitle: '0 号原型车骨架',
       protoSlotEmpty: '空槽 · 待焊回',
       protoRogueMod: '备用原型模组',
@@ -1835,6 +1854,7 @@ const ZH_MESSAGES: ClashMessages = {
         '6-3': { name: '断桥哨兵', line: '派对喇叭与磁贼组合，短轨上别给对方贴身偷件的机会。' },
         '6-4': { name: '时钟哨兵', line: '临时传送带试玩关：4.5 秒短时限里把三个解锁件试个够。' },
         '6-5': { name: '闸门队长', line: '闸前最后一战！打赢即颁发《终局试车通行证》，GATE-0 冲闸战解锁。' },
+        'gate-0': { name: '终局 · GATE-0 终极冲闸', line: '6 盏红灯全灭：先把守门车撞下轨，再拉满红区一头撞穿 18 块铁门！' },
       },
     },
 };
@@ -2664,8 +2684,8 @@ const EN_MESSAGES: ClashMessages = {
       client: 'Client',
       opponent: 'Rival',
       goalLine: 'Goal: {goal}',
-      goal: { out: 'Push the rival off the rail', core: "Destroy the rival's core (a ring-out does not count)" },
-      goalShort: { out: 'Push the rival off the rail →', core: "Break the rival's core" },
+      goal: { out: 'Push the rival off the rail', core: "Destroy the rival's core (a ring-out does not count)", wall: 'Smash through all 18 gate blocks' },
+      goalShort: { out: 'Push the rival off the rail →', core: "Break the rival's core", wall: 'Smash the gate →' },
       extrasLabel: 'Bonus stars',
       extra: {
         maxTick: 'Done within {sec}s',
@@ -2787,6 +2807,15 @@ const EN_MESSAGES: ClashMessages = {
       gateTitle: 'GATE-0 LOCKDOWN',
       gateLamps: 'PROTOTYPE LAMPS {n}/6',
       gateSub: 'Recover all 6 Prototype Zero parts to kill the red lamps, then slam red-zone through GATE-0.',
+      gateOpenSub: 'All 6 lamps dark! The gatekeeper and the iron door are waiting — ride the red zone through GATE-0.',
+      gateOpenCta: 'Final Breach · GATE-0',
+      gateLockedSub: '{n} prototype lamps still lit — GATE-0 holds',
+      gateResultTitle: 'UNIT ZERO FACTORY CERTIFICATE ISSUED',
+      gateResultDesc: 'Prototype Zero welded whole, gatekeeper knocked off and the GATE-0 door smashed — officially released.',
+      gatePhaseLocked: 'This phase needs overclock ≥ ×{oc} (red zone) to break through',
+      gatePhaseNames: { gatekeeper: 'GATE-0 Gatekeeper', door: 'GATE-0 Iron Door' },
+      gateCrackTitle: 'GATE-0 UNSEALED',
+      gateCrackDesc: 'The door is down and Unit Zero is factory-released; Endless Overload and the full codex land in a later batch.',
       protoCarTitle: 'PROTOTYPE ZERO FRAME',
       protoSlotEmpty: 'EMPTY SLOT',
       protoRogueMod: 'Reserve Proto Module',
@@ -2912,6 +2941,7 @@ const EN_MESSAGES: ClashMessages = {
         '6-3': { name: 'Bridge Picket', line: 'Party Horn plus a mag-thief: never let it get nose-to-nose on the short rail.' },
         '6-4': { name: 'Clock Picket', line: 'Two trial offers inside 4.5 s — try every unlockable on the shortened rail.' },
         '6-5': { name: 'Gate Captain', line: 'The last gate picket! Win to earn the Endgame Proving Pass and open the GATE-0 breach.' },
+        'gate-0': { name: 'FINALE · GATE-0 BREACH', line: 'All six lamps dark: knock the gatekeeper off the rail, then ride the red zone through 18 iron blocks!' },
       },
     },
 };

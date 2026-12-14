@@ -10,8 +10,10 @@
 import {
   canUpgradePart,
   canWeldBlueprint,
+  isGateReady,
   isRogueUnlocked,
   isStageUnlocked,
+  PROTOTYPE_SLOTS_TOTAL,
   prototypeCount,
   prototypeSlotsView,
   upgradeCost,
@@ -224,6 +226,14 @@ const HUB_CSS = `
   min-height: 36px;
   padding: 0 12px;
   font-weight: 900;
+}
+.hub-banner.is-gate {
+  border-color: #ff5a1f;
+  background: #fff4e8;
+}
+.hub-certpill.is-gate {
+  background: #ff5a1f;
+  color: #fff8ef;
 }
 .hub-zones {
   display: flex;
@@ -466,7 +476,12 @@ export function renderHubGate(locale: Locale, save: CampaignSave): string {
   const lamps = slots
     .map((s) => `<span class="hub-lamp${s.filled ? ' is-off' : ''}" title="${s.source ? esc(C.protoNames[s.source]) : esc(C.protoSlotEmpty)}"></span>`)
     .join('');
-  const cert = save.phase1Certified ? `<span class="hub-certpill">${esc(save.phase2Certified ? C.phase2CertBadge : C.phase1CertBadge)}</span>` : '';
+  // GATE-0 opens on six dark lamps; breaking it retires the pass pills for the factory certificate.
+  const cert = save.gateBroken
+    ? `<span class="hub-certpill is-gate">${esc(C.breakoutCertTitle)}</span>`
+    : save.phase1Certified
+      ? `<span class="hub-certpill">${esc(save.phase2Certified ? C.phase2CertBadge : C.phase1CertBadge)}</span>`
+      : '';
   return (
     `<div class="hub-gate" title="${esc(C.gateSub)}">` +
     `<span>${esc(formatMessage(C.gateLamps, { n: count }))}</span>` +
@@ -496,9 +511,22 @@ export function renderHubMap(locale: Locale, save: CampaignSave, stages: readonl
   const lockedZones = CAMPAIGN_ZONES.filter((z) => !z.available);
 
   const firstClear = Boolean(save.stages['1-1']?.cleared);
-  const banner = !firstClear
-    ? `<div class="hub-banner"><span>${esc(C.firstHint)}</span><button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="1-1">${esc(C.firstCta)}</button></div>`
-    : `<div class="hub-banner"><span>${esc(C.gateSub)}</span><button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="${esc(nextStageId)}">${esc(formatMessage(C.continueCta, { id: nextStageId }))}</button></div>`;
+  // Banner priority: first run → GATE-0 (once six lamps are dark) → the next stage on the map.
+  const remainingLamps = PROTOTYPE_SLOTS_TOTAL - prototypeCount(save);
+  const gateBanner = !isGateReady(save)
+    ? `<div class="hub-banner is-gate"><span>${esc(formatMessage(C.gateLockedSub, { n: remainingLamps }))}</span>` +
+      `<button class="pb-btn hub-banner__cta" type="button" disabled>${esc(C.gateOpenCta)}</button></div>`
+    : `<div class="hub-banner is-gate"><span>${esc(save.gateBroken ? C.gateResultDesc : C.gateOpenSub)}</span>` +
+      `<button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="gate-0">${esc(C.gateOpenCta)}</button></div>`;
+  // An open gate always wins the banner: nothing outranks the finale, and a run that lit all six
+  // lamps (including a seeded test save) has long since outgrown the first-run hint.
+  const banner = isGateReady(save)
+    ? gateBanner +
+      `<div class="hub-banner"><span>${esc(C.gateSub)}</span><button class="pb-btn hub-banner__cta" type="button" data-act="play" data-arg="${esc(nextStageId)}">${esc(formatMessage(C.continueCta, { id: nextStageId }))}</button></div>`
+    : !firstClear
+      ? `<div class="hub-banner"><span>${esc(C.firstHint)}</span><button class="pb-btn pb-btn--primary hub-banner__cta" type="button" data-act="play" data-arg="1-1">${esc(C.firstCta)}</button></div>`
+      : gateBanner +
+        `<div class="hub-banner"><span>${esc(C.gateSub)}</span><button class="pb-btn hub-banner__cta" type="button" data-act="play" data-arg="${esc(nextStageId)}">${esc(formatMessage(C.continueCta, { id: nextStageId }))}</button></div>`;
 
   const zoneHtml = activeZones
     .map((z: CampaignZoneSpec) => {

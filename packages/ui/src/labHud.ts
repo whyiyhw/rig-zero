@@ -1488,6 +1488,8 @@ export type CampaignStageHudState =
         readonly phase1CertifiedNow: boolean;
         readonly phase2CertifiedNow: boolean;
         readonly unlockableAdded: PartId | null;
+        /** GATE-0 finale: this clear broke the seal and issued the official factory certificate. */
+        readonly gateBrokenNow?: boolean;
       } | null;
     };
 
@@ -1527,6 +1529,10 @@ const CMP_CSS = `
 [data-role="campaign-stage-hud"] .lab-board__rival { flex: 0 1 auto; }
 .cmp-tags { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .cmp-tag { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 900; border: 1.5px solid #141416; background: #fff7cf; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmp-tag.is-gatephase {
+  background: #fff1e2;
+  border-color: #ff5a1f;
+}
 .cmp-tag.is-mod { background: #ffe0b2; }
 .cmp-tag.is-conv { background: #dcedc8; }
 .cmp-tag.is-new { background: #ffd000; }
@@ -1620,6 +1626,9 @@ export function renderCampaignStageResult(locale: Locale, s: Extract<CampaignSta
     }
     if (s.settlement.unlockableAdded) {
       rewParts.push(`<span class="cmp-rew">${esc(formatMessage(C.unlockableRewardBanner, { name: M.parts[s.settlement.unlockableAdded].name }))}</span>`);
+    }
+    if (s.settlement.gateBrokenNow) {
+      rewParts.push(`<div class="cmp-rew is-cert"><b>${esc(C.gateResultTitle)}</b> · ${esc(C.gateResultDesc)}</div>`);
     }
   }
   const rewHtml = rewParts.length > 0 ? `<div class="cmp-rewards">${rewParts.join('')}</div>` : '';
@@ -1847,6 +1856,16 @@ export function createCampaignStageHud(
       if (build.enemyNewParts.length > 0) {
         const names = build.enemyNewParts.map((p) => M.parts[p].name).join(' / ');
         chips.push(`<span class="cmp-tag is-new">${esc(formatMessage(C.enemyNewHint, { parts: names }))}</span>`);
+      }
+      // GATE-0 finale: one compact chip for the whole two-phase flow (the row is nowrap + ellipsis,
+      // so a per-phase chip would truncate the red-zone requirement at phone widths).
+      if (build.stage.gatePhases) {
+        const door = build.stage.gatePhases[1];
+        const req = door.minOverclock === undefined ? '' : ` ≥ ×${door.minOverclock.toFixed(2)}`;
+        chips.push(
+          `<span class="cmp-tag is-gatephase" title="${esc(formatMessage(C.gatePhaseLocked, { oc: (door.minOverclock ?? 1).toFixed(2) }))}">` +
+            `${esc(C.gatePhaseNames[build.stage.gatePhases[0].label])} › ${esc(C.gatePhaseNames[door.label])}${esc(req)}</span>`,
+        );
       }
       put(board, renderBriefBoard(locale, build.brief, build.best, starsOpen, chips.join('')));
       put(goal, renderBriefGoalStrip(locale, build.brief.win, 'a'));

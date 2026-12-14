@@ -43,7 +43,7 @@ const check = (name, ok, extra = '') => {
   if (!ok) failures++;
 };
 
-async function run(label, viewport, touch, fullWalkthrough) {
+async function run(label, viewport, touch, fullWalkthrough, lamps = null) {
   const browser = await chromium.launch({
     executablePath: findChromium(),
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
@@ -139,9 +139,14 @@ async function run(label, viewport, touch, fullWalkthrough) {
             if ((await st()).loadout[slotId] === partId) return;
           }
         }
-        if (s.pages > 1) {
+        // The pager hides itself when the tray fits one page, so a stale `pages` reading must not
+        // make the helper wait on a hidden button (timeout, not a real failure).
+        const pager = page.locator('[data-role="campaign-stage-hud"] [data-act="nextPage"]').first();
+        if (s.pages > 1 && (await pager.isVisible().catch(() => false)) && !(await pager.isDisabled().catch(() => true))) {
           await tap('[data-role="campaign-stage-hud"] [data-act="nextPage"]');
           await sleep(450);
+        } else {
+          break;
         }
       }
     }
@@ -214,12 +219,14 @@ async function run(label, viewport, touch, fullWalkthrough) {
   }
 
   // ---- Load Zero Bay Hub ----
-  await page.goto(`${BASE}/?test=1&seed=7&lang=zh`);
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh${lamps === null ? '' : `&lamps=${lamps}`}`);
   await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
   await sleep(750);
   let s = await st();
   check(`${label}: initial landing is campaign hub`, s.mode === 'campaign' && s.view === 'hub');
-  check(`${label}: initial lamps 0/6 and rogue locked`, s.save.prototypes.length === 0 && (await page.locator('[data-act="rogue"]').count()) === 0);
+  if (lamps === null) {
+    check(`${label}: initial lamps 0/6 and rogue locked`, s.save.prototypes.length === 0 && (await page.locator('[data-act="rogue"]').count()) === 0);
+  }
   check(`${label}: single WebGL canvas mounted`, (await page.locator('canvas').count()) === 1);
   await shot('01-hub-first');
 
@@ -280,7 +287,7 @@ async function run(label, viewport, touch, fullWalkthrough) {
   // Back to Hub & check lamps + Garage ★1->★2 upgrade
   await tap('[data-role="campaign-stage-hud"] [data-act="hub"]');
   await waitFor(async () => (await st()).view === 'hub');
-  check(`${label}: Hub shows 1 lamp off`, (await page.locator('.hub-lamp.is-off').count()) === 1);
+  if (lamps === null) check(`${label}: Hub shows 1 lamp off`, (await page.locator('.hub-lamp.is-off').count()) === 1);
   await tap('[data-act="garage"]');
   await waitFor(async () => (await page.locator('[data-panel="garage"]').count()) === 1);
   await tap('[data-act="upgrade"][data-arg="rocket"]');
@@ -422,6 +429,41 @@ async function run(label, viewport, touch, fullWalkthrough) {
     await waitFor(async () => (await st()).view === 'hub');
   }
 
+  // ---- GATE-0 finale walkthrough (`?lamps=6` seeded six lamps; same real-pointer helpers) ----
+  if (lamps !== null) {
+    s = await st();
+    check(`${label}: six lamps are pre-lit`, s.save.prototypes.length === 6 && (await page.locator('.hub-lamp.is-off').count()) === 6);
+    check(
+      `${label}: hub opens the GATE-0 finale once all lamps are dark`,
+      (await page.locator('[data-act="play"][data-arg="gate-0"]:not([disabled])').count()) === 1,
+    );
+    await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: 0 }));
+    await sleep(200);
+    await shot('09-gate-open');
+
+    await tap('[data-act="play"][data-arg="gate-0"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === 'gate-0');
+    await sleep(900);
+    check(`${label}: entering the finale opens the gate-0 build page`, (await st()).stageId === 'gate-0');
+    await setLoadout({ back: 'rocket', front: 'anvil', top: 'spring' });
+    s = await st();
+    check(`${label}: finale build page accepts a machine`, Object.keys(s.loadout).length >= 2, JSON.stringify(s.loadout));
+    await shot('10-gate-build');
+
+    await tap('[data-role="campaign-stage-hud"] [data-act="launch"]');
+    await waitFor(async () => (await st()).view === 'clash');
+    check(`${label}: finale phase 1 started the gatekeeper clash`, (await st()).audioPhase === 'clash');
+    const after = await waitFor(async () => {
+      const cur = await st();
+      return cur.view === 'result' || (cur.view === 'clash' && cur.lastResult !== null);
+    }, 30000);
+    s = await st();
+    check(`${label}: finale reaches a verdict without a hardlock`, after === true && (s.view === 'result' || s.view === 'clash'), s.view);
+    await shot('11-gate-verdict');
+    await tap('[data-role="campaign-stage-hud"] [data-act="hub"]');
+    await waitFor(async () => (await st()).view === 'hub');
+  }
+
   // ---- Language switch zh -> en: zero CJK characters anywhere ----
   await tap('[data-role="hub-hud"] [data-act="langmenu"]');
   await tap('[data-role="hub-hud"] [data-act="lang"][data-arg="en"]');
@@ -452,6 +494,7 @@ async function run(label, viewport, touch, fullWalkthrough) {
 await run('desktop', { width: 1280, height: 800 }, false, true);
 await run('desktop-wide', { width: 1366, height: 768 }, false, false);
 await run('phone', { width: 390, height: 844 }, true, false);
+await run('gate', { width: 1280, height: 800 }, false, false, 6);
 
 stop();
 console.log(`\nTotal failures: ${failures}`);

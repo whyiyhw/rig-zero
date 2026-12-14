@@ -626,6 +626,64 @@ export const CAMPAIGN_STAGES: readonly CampaignStage[] = [
   },
 ];
 
+/**
+ * GATE-0 finale (Phase 3): one entry, two clashes with the same machine — knock the gatekeeper
+ * clean off the rail, then ride the red zone into the 18-block iron door. Neither number is tuned
+ * by a salvage roll: the gate opens on the six lamps only, and the door itself demands a true
+ * red-zone launch so "拉满红区撞穿闸门" is something the player performs, not a cutscene.
+ */
+export const GATE_STAGE_ID = 'gate-0';
+
+/**
+ * Recorded as cleared once BOTH phases clear; it is not part of the 30-stage map, so it never
+ * shows up as a zone tile — the hub opens it on six dark lamps.
+ */
+export const GATE_STAGE: CampaignStage = {
+  id: GATE_STAGE_ID,
+  zone: 6,
+  order: 5,
+  mode: 'garage',
+  enemyName: '@GATE_0',
+  target: makeBuild(
+    { front: 'bumper_pad', ext_front: 'anvil', core: 'crown_beacon', top: 'party_horn', back: 'gas_canister', ext_rear: 'jet_skates' },
+    { chassis: 'crawler', overclock: 1.15, stars: { front: 3, ext_front: 3, core: 3, top: 3, back: 3, ext_rear: 3 } },
+  ),
+  win: 'out',
+  seed: 901,
+  trackMod: 'redHeat',
+  stars: [
+    { kind: 'maxTick', tick: 520 },
+    { kind: 'maxMass', kg: 150 },
+  ],
+  firstClearScrap: 0,
+  gatePhases: [
+    {
+      // Stock rail on purpose: the finale asks for ONE red-zone launch, so phase 1 must not get
+      // *harder* just because the player cranked the knob up for the door.
+      label: 'gatekeeper',
+      enemyName: '@GATEKEEPER',
+      win: 'out',
+      seed: 901,
+      target: makeBuild(
+        { front: 'bumper_pad', ext_front: 'anvil', core: 'crown_beacon', top: 'party_horn', back: 'gas_canister', ext_rear: 'jet_skates' },
+        { chassis: 'crawler', overclock: 1.15, stars: { front: 3, ext_front: 3, core: 3, top: 3, back: 3, ext_rear: 3 } },
+      ),
+    },
+    {
+      label: 'door',
+      enemyName: '@IRON_DOOR',
+      win: 'wall',
+      seed: 902,
+      minOverclock: 2.05,
+    },
+  ],
+};
+
+const ALL_STAGES: readonly CampaignStage[] = [...CAMPAIGN_STAGES, GATE_STAGE];
+
+/** Every stage in the game, including the GATE-0 finale entry (it is not part of the 30-stage map). */
+export const CAMPAIGN_STAGES_ALL: readonly CampaignStage[] = ALL_STAGES;
+
 export function campaignStageById(id: string): CampaignStage | undefined {
-  return CAMPAIGN_STAGES.find((s) => s.id === id);
+  return CAMPAIGN_STAGES_ALL.find((s) => s.id === id);
 }

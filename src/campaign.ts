@@ -20,15 +20,20 @@ import {
   campaignBeatOf,
   campaignChassisSlots,
   campaignFailOf,
+  campaignGatePhases,
   campaignRulePreview,
   campaignTimeline,
   claimSalvage,
   enemyNewParts,
+  gatePhaseTarget,
   hubPreviewLoadout,
+  isGateReady,
   isStageUnlocked,
+  judgeGateFinale,
   nextCampaignStageId,
   playCampaignStage,
   prototypeSlotsView,
+  runGateFinale,
   settleStageClear,
   syncUnlockablesToMeta,
   upgradePart,
@@ -37,7 +42,7 @@ import {
   type CampaignStage,
   type PrototypeSourceId,
 } from '@core/campaign';
-import { CAMPAIGN_STAGES, campaignStageById } from '@core/campaignLevels';
+import { CAMPAIGN_STAGES, campaignStageById, GATE_STAGE_ID } from '@core/campaignLevels';
 import type { BuildView, SceneCallbacks, ScreenBox, ScreenPoint, SlotDropKind } from '@core/contracts';
 import { MESSAGES, formatMessage } from '@core/i18n';
 import type { LabAdvice, LabBeat, LabFail, LabJudgement } from '@core/lab';
@@ -114,6 +119,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       readonly phase1CertifiedNow: boolean;
       readonly phase2CertifiedNow: boolean;
       readonly unlockableAdded: PartId | null;
+      readonly gateBrokenNow: boolean;
     } | null;
   } | null = null;
 
@@ -128,6 +134,9 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
 
   let salvageStage: CampaignStage | null = null;
   let resultFromSalvage = false;
+  /** GATE-0 finale phase currently on screen (0 = gatekeeper, 1 = iron door) and its verdicts so far. */
+  let gatePhase = 0;
+  let gateJudgements: LabJudgement[] = [];
   let clashFrameState = {
     playerX: 0,
     enemyX: null as number | null,
@@ -434,7 +443,10 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
         fail: shotData.fail,
         timeline: shotData.timeline,
         overclock,
-        hasNext: Boolean(CAMPAIGN_STAGES[CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id) + 1]),
+        // The GATE-0 finale is the last thing in the game: no "next stage" after it.
+        hasNext:
+          stage.gatePhases === undefined &&
+          Boolean(CAMPAIGN_STAGES[CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id) + 1]),
         advice: shotData.advice,
         settlement: shotData.settlement,
       };
@@ -610,7 +622,15 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
   const enterStage = (stageId: string): void => {
     const save = currentSave();
     const target = campaignStageById(stageId);
-    if (!target || !isStageUnlocked(save, stageId, CAMPAIGN_STAGES)) return;
+    if (!target) return;
+    // The GATE-0 finale is not on the map: it opens on six dark lamps instead of a predecessor stage.
+    if (target.gatePhases !== undefined) {
+      if (!isGateReady(save) || save.gateBroken) return;
+    } else if (!isStageUnlocked(save, stageId, CAMPAIGN_STAGES)) {
+      return;
+    }
+    gatePhase = 0;
+    gateJudgements = [];
     stage = target;
     returnToBuild({
       clearShots: true,
@@ -618,6 +638,50 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       focusOc: false,
       resetPage: true,
     });
+  };
+
+  /**
+   * GATE-0 finale: the same machine plays the gatekeeper and then the iron door.
+   * Both phase verdicts are simulated up front (deterministic), the clashes are replayed one after
+   * the other, and the run only settles when the last phase has been watched.
+   */
+  const startGateRun = (machine: NonNullable<ReturnType<typeof currentMachine>>, finale: ReturnType<typeof runGateFinale>): void => {
+    const phase = campaignGatePhases(stage)[gatePhase]!;
+    const liveClash = createClash({
+      player: machine,
+      target: gatePhaseTarget(phase),
+      seed: phase.seed,
+      ...(phase.trackMod ? { trackMod: phase.trackMod } : {}),
+    });
+    const phaseJudgement = finale.phases[gatePhase]!;
+    const timeline = campaignTimeline(finale.runs[gatePhase]!, phaseJudgement.tick ?? 12_000);
+    const token = ++clashToken;
+    launched = true;
+    replayMatches = null;
+    focusOc = false;
+    resultFromSalvage = false;
+    synth.setDrive(driveOf(overclock));
+    pendingRun = {
+      token,
+      stage,
+      judgement: phaseJudgement,
+      closest: 0,
+      fail: null,
+      timeline,
+    };
+    clashFrameState = {
+      playerX: 0,
+      enemyX: 0,
+      coreHp: null,
+      time: 0,
+      intro: { you: null, rival: null },
+      beat: null,
+      railHalf: liveClash.getSnapshot().rail.half,
+    };
+    view = 'clash';
+    setAudio('clash');
+    renderHuds();
+    scene.playClash(liveClash);
   };
 
   const adviceFor = (judgement: LabJudgement, closest: number): LabAdvice | null => {
@@ -649,6 +713,13 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     }
 
     if (lastShot) prevShot = { judgement: lastShot.judgement, closest: lastShot.closest };
+    // GATE-0 finale: simulate both phases once, then replay the phase that is on screen.
+    if (stage.gatePhases !== undefined) {
+      if (gatePhase !== 0) return;
+      gateJudgements = [];
+      startGateRun(machine, runGateFinale(stage, machine));
+      return;
+    }
     const outcome = playCampaignStage(stage, machine, true);
     const closest = outcome.run.closest ?? 0;
     const timeline = campaignTimeline(outcome.run, outcome.judgement.tick ?? 12_000);
@@ -799,6 +870,11 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       },
       onAgain() {
         if (view !== 'result') return;
+        // Changing the machine means replaying the finale from the gatekeeper.
+        if (stage.gatePhases !== undefined) {
+          gatePhase = 0;
+          gateJudgements = [];
+        }
         returnToBuild({
           clearShots: false,
           resetConveyor: stage.mode === 'conveyor',
@@ -817,6 +893,12 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
       },
       onNext() {
         const idx = CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id);
+        // After 6-5 the next thing worth doing is the GATE-0 finale, but only once six lamps are dark.
+        if (idx === CAMPAIGN_STAGES.length - 1) {
+          if (isGateReady(currentSave()) && !currentSave().gateBroken) enterStage(GATE_STAGE_ID);
+          else enterHub();
+          return;
+        }
         const next = idx >= 0 ? CAMPAIGN_STAGES[idx + 1] : undefined;
         if (next && isStageUnlocked(currentSave(), next.id, CAMPAIGN_STAGES)) enterStage(next.id);
         else enterHub();
@@ -956,6 +1038,17 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
     },
     onClashDone(result) {
       if (unmounted || view !== 'clash' || !pendingRun || pendingRun.token !== clashToken) return;
+      // GATE-0 finale: after the gatekeeper, roll straight into the iron door with the same machine.
+      if (stage.gatePhases !== undefined && pendingRun.judgement.cleared && gatePhase === 0) {
+        const machine = currentMachine(currentSave());
+        const finale = machine ? runGateFinale(stage, machine) : null;
+        pendingRun = null;
+        if (!machine || !finale) return;
+        gateJudgements = [finale.phases[0]];
+        gatePhase = 1;
+        startGateRun(machine, finale);
+        return;
+      }
       const runInfo = pendingRun;
       pendingRun = null;
       launched = false;
@@ -963,8 +1056,16 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
 
       let settlement: NonNullable<typeof lastShot>['settlement'] = null;
       let needsSalvage = false;
-      if (runInfo.judgement.cleared) {
-        const sRes = settleStageClear(currentSave(), runInfo.stage, runInfo.judgement);
+      // The finale only settles on the door verdict, and it must have both phases cleared.
+      const finalJudgement =
+        runInfo.stage.gatePhases !== undefined
+          ? judgeGateFinale(runInfo.stage, currentMachine(currentSave())!, [
+              gateJudgements[0] ?? runInfo.judgement,
+              { ...runInfo.judgement, cleared: runInfo.judgement.cleared },
+            ])
+          : runInfo.judgement;
+      if (finalJudgement.cleared) {
+        const sRes = settleStageClear(currentSave(), runInfo.stage, finalJudgement);
         campaignStore.save(sRes.save);
         metaStore.save(syncUnlockablesToMeta(sRes.save, metaStore.load()));
         needsSalvage = sRes.needsSalvage;
@@ -975,6 +1076,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
           phase1CertifiedNow: sRes.phase1CertifiedNow,
           phase2CertifiedNow: sRes.phase2CertifiedNow,
           unlockableAdded: sRes.unlockableAdded,
+          gateBrokenNow: sRes.gateBrokenNow,
         };
       }
 

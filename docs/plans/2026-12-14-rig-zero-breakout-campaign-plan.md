@@ -1,7 +1,7 @@
 # RIG-0 零号冲闸战役（Breakout Campaign：收集养成 + 30 关推图 + 拼回 0 号原型车撞穿 GATE-0）
 
-主题：为 RIG-0 建立统一大目标，把持久车库收集/升级/搭配、6 区 30 关推图、现有 6 轮轻肉鸽/日赛与 GATE-0 终极冲闸合流为一个闭环 | 创建：2026-12-14 | 状态：done（Phase 1 + Phase 2；Phase 3 待批）
-批准记录：2026-12-14 用户明确指令「实施吧」，批准 Phase 1（步骤 1–4）及 §9 全部 3 项推荐决策；2026-12-14 Phase 1 全部代码与验证收口，用户随后指令「同步 and 继续推进 Phase 2」→ 区 3–6 与 3 条环境词条同日收口
+主题：为 RIG-0 建立统一大目标，把持久车库收集/升级/搭配、6 区 30 关推图、现有 6 轮轻肉鸽/日赛与 GATE-0 终极冲闸合流为一个闭环 | 创建：2026-12-14 | 状态：done（Phase 1 + Phase 2 + Phase 3）
+批准记录：2026-12-14 用户明确指令「实施吧」，批准 Phase 1（步骤 1–4）及 §9 全部 3 项推荐决策；2026-12-14 Phase 1 全部代码与验证收口，用户随后指令「同步 and 继续推进 Phase 2」→ 区 3–6 与 3 条环境词条同日收口；同日「开工 Phase 3」→ GATE-0 终极冲闸战收口
 需求基线：2026-12-13 两轮 `grilling` 拍板共识（Q1–Q8 全部按推荐确认）+ Web Gemini（Neon）调研结论；无独立 PRD 文档，本方案经批准即作为唯一实施基线。
 
 ## 八关进度
@@ -11,7 +11,7 @@
 | 1 定档 | major feature（跨 `core`/`scene`/`audio`/`ui`/`src`/`scripts`/`package.json`；新增持久车库存档、统一首页工位、战役关卡与残骸拆件/升星循环；分 Phase 1 / 2 / 3 三批实施，本方案含全案架构与 Phase 1 文件级可执行清单） |
 | 2 方案 | 本文件（`docs/plans/2026-12-14-rig-zero-breakout-campaign-plan.md`） |
 | 3 方案评审 | 收敛通过（2026-12-14 `triage-review` 第 1 轮设计工程师 + 红队共 13 条发现已全部合入；修复验证员核验零新增打得穿/坏功能并收敛） |
-| 4 实施 | 已完成（Phase 1 步骤 1–4 落地于 `feat/breakout-campaign-p1`；Phase 2 区 3–6 共 20 关与 3 条环境词条于 2026-12-14 同一分支续接完成，含三端联动与 `README.md`/`AGENTS.md` 同步） |
+| 4 实施 | 已完成（Phase 1 步骤 1–4 落地于 `feat/breakout-campaign-p1`；Phase 2 区 3–6 共 20 关与 3 条环境词条 2026-12-14 续接完成；Phase 3 GATE-0 两段式终极冲闸战同日完成） |
 | 5 代码评审+简化 | 已收敛（Gate 5 只读 Code Reviewer 0 High / 5 Medium / 4 Low 全部修复；`consoleDeck.resize` 缓存、`renderBriefTrack` 复用、`result` 冻帧与 `suggestSlot()` 简化均已合入；Phase 2 复用 `railSpanOf`/`maxTicksOf` 单一真源，求解器不再散落常量） |
 | 6 本机真实路径 | 全绿收口（Phase 2 最终改动后：`typecheck` 0 错；`test` 34 文件 / 675 用例全过；`build-budget` JS gzip `339.0KB <= 500KB`；`balance.balance` + `campaign.balance` 21/22 全过（`campaign.balance` 9/9 含新增区 3–6 四护栏），全量 `run-gate.sh balance` 仅余 `main` 既有 `lab-06`/`lab-08` G10b；`e2e-campaign.mjs` 80/80、`e2e-two-page.mjs` 929/929、`e2e-lab.mjs` 198/198 全过并完成三视口截图人工复核；另用一次性 harness 实测 `shortTrack` 场景轨与阴影同步缩短） |
 | 7 测试环境 | 已合并并部署（`main` = `ddc468b`，已推 `origin/main`；Cloudflare Pages 生产部署成功，生产站 200、`?lab=1` 200、资产 `main-xYx9mhYz.js` 200；线上 `?test=1` 实测 6 区 / 30 关 / 4 个环境词条徽标 / 6 盏灯 / 单 canvas、零页面错误） |
@@ -136,7 +136,8 @@ export interface CampaignSave {
 | **Phase 3** | **终局·GATE-0** | 终极冲闸战 | 6 盏灯全灭即开放 | 红区超频冲闸战（撞飞守门车+碎铁门） | 颁发正式**《0 号出厂证》**（原 6 轮通关证书改称《轨道突围合格证》） | 开启无尽过载与全图鉴 |
 
 - **Phase 1 终局收口（杜绝「亮灯撞空墙」）**：Phase 1 最多可点亮 `5/6` 盏灯（`stage_1_1` + `zone_1_boss` + `zone_2_boss` + 2 个肉鸽溢出源），打通 2-5 Boss 即颁发 Phase 1 阶段认证并解锁 6 轮耐力赛与每日质检，绝不出现凑满 `6/6` 却无法点击 GATE-0 的坏状态。
-- **Phase 2 终局收口**：区 3–5 Boss（`zone_3_boss` / `zone_4_boss` / `zone_5_boss`）补齐剩下 3 盏灯，`6/6` 全灭由**区 5 Boss** 达成（杜绝「打穿区 6 却无灯可灭」的空转）；区 6 是闸前封锁线，负责集齐 27 件图鉴与高额废件冲 ★3，其守关 `6-5` 颁发《终局试车通行证》，GATE-0 冲闸按钮留给 Phase 3。
+- **Phase 2 终局收口**：区 3–5 Boss（`zone_3_boss` / `zone_4_boss` / `zone_5_boss`）补齐剩下 3 盏灯，`6/6` 全灭由**区 5 Boss** 达成（杜绝「打穿区 6 却无灯可灭」的空转）；区 6 是闸前封锁线，负责集齐 27 件图鉴与高额废件冲 ★3，其守关 `6-5` 颁发《终局试车通行证》。
+- **Phase 3 终局形态**：6 盏灯全灭即开放 GATE-0（不要求 6-5，保留「早开门」的自由度；`6-5` 之后「下一关」按钮也会直接把玩家送进终局）。两段连战用**同一台已装配的车**：① 撞飞守门车 `@GATEKEEPER`（推下轨即可，`redHeat` 轨）；② 铁门段是 18 块闸砖的 `wall` 目标，**额外要求超频 ≥ ×2.05（红区）**，把「拉满红区撞穿闸门」做成玩家真做出来的动作而不是过场动画。撞穿后车会顺势滑出轨尾，这一段不算「自己掉下去」。
 - **`1-4` / `2-4` 传送带试玩关精确规格**：
   - 模式为 `mode: 'conveyor'`：单场对撞，发车前给玩家 **2 轮固定种子的 3 选 1 传送带装车**（仅用本关专属固定试玩池，预先塞入本区或下一区高稀有件如 `buzzsaw` / `reflect_mirror` 让玩家提前试爽，使用 `standard` 底盘、不可用个人车库）；
   - 首通奖励：`+2 通用废件` + 将本关主打试玩件记入 `seenBlueprints`（不弹 3 选 1 拆件台），单独纳入 `campaign.balance.test.ts` 验证至少 2 条选件路径可过关。
@@ -184,6 +185,13 @@ export interface CampaignSave {
 - [x] **③ 下游消费与端到端真实路径全绿**：新建 `scripts/e2e-campaign.mjs` 在三视口（1280×800 / 1366×768 / 390×844）与中英文下跑通 65/65 项：首访工位 → 1-1 真实拖拽过关（灭第 1 灯 + 残骸 3 选 1 拆件）→ 车库升星至 ★2 → 自由搭配/移槽闯 1-2 → 区 2 `oilFloor` 过关与 `crawler` 解锁 → 2-5 通关发证 → 进入肉鸽/日赛并通过 `☰` 返回工位（连续切 3 次无 WebGL 报错/无重复发车/BGM 正常）。
 - [x] **④ 门禁与既有套件全量回归**：`typecheck`、`build-budget`（0 博彩词、0 外链、`packages/core` 零 `three`/DOM/Worker 引用）、`scripts/e2e-two-page.mjs`（`?mode=rogue`，929/929）与 `scripts/e2e-lab.mjs`（`?lab=1`，198/198）全部通过。
 - [x] **⑤ 文档同步与边界收口**：更新 `README.md` 反映统一工位与战役入口，`AGENTS.md` 方案索引与目录所有权经用户确认后同步，验证 `?vs=CODE`、`?mode=rogue`、`?lab=1` 全部正常。
+
+**Phase 3（GATE-0 终局）**
+
+- [x] **⑪ 终局结构与开门口径**：`campaign.test.ts` 新增用例验证 `GATE_STAGE` 不在 30 关地图内、`CAMPAIGN_STAGES_ALL` 多一条、两段分别为 `gatekeeper`（推下轨）与 `door`（18 块铁门，需 ≥ ×2.05）、六灯才 `isGateReady`、只过守门车不发证、两段全过才 `gateBroken` 且重打不重发、存档往返保留。
+- [x] **⑫ 端到端两段连战**：`e2e-campaign.mjs` 新增 gate 视口（`?test=1&lamps=6`）：六灯预亮 → 工位横幅开门 → 进 `gate-0` 装配页 → 真实指针装车 → 发车进守门车段 → 有判定不卡死，且零 WebGL 丢失 / 零控制台错误（114/114 全过）。
+- [x] **⑬ 终局双段护栏接入求解器闸**：`campaign.balance.test.ts` 11/11——新增两条终局护栏：满星满件（全部 ★3、`crawler`）在 ×2.05 / ×2.15 两档红区必须打穿两段；初始 ★2 白件在同样档位必须打不穿，且蓝区（×1.40）即使满级也被铁门拒绝。
+- [x] **⑭ 门禁与既有套件零破坏**：`typecheck` 0 错、`test` 35 文件 / 679 用例、`build-budget` JS gzip `341.2KB <= 500KB`、`balance` 23/24（唯一失败仍是 `main` 既有 `lab-06`/`lab-08`）、`e2e-two-page` 929/929、`e2e-lab` 198/198。
 
 **Phase 2（区 3–6）**
 
@@ -263,6 +271,33 @@ export interface CampaignSave {
 - 完成标志：`e2e-campaign.mjs`（65/65）、`e2e-two-page.mjs`（929/929）、`e2e-lab.mjs`（198/198）及门禁全绿，经 `Code Reviewer` 与 `check-agents` 收尾后归档本 plan 为 `done`
 - 依赖：步骤 3
 
+### Phase 3 任务拆解（GATE-0 终极冲闸战，2026-12-14 完成）
+
+- `packages/core/src/lab.ts`
+  - [x] `LabWin` 增加 `'wall'` 目标（撞穿铁门），`goal` / `goalShort` 中英各一条
+- `packages/core/src/campaign.ts`
+  - [x] `CampaignStage.gatePhases` + `CampaignGatePhase`（`label` / `win` / `seed` / `target?` / `minOverclock?`）
+  - [x] `campaignGatePhases` / `gatePhaseTarget` / `runGateFinale` / `judgeGatePhase` / `judgeGateFinale`：同机两段连战，铁门段要求红区（`minOverclock = 2.05`）
+  - [x] `settleStageClear` 增加 `gateBrokenNow` 并写入 `save.gateBroken`（幂等，重打不再发证）
+  - [x] `judgeCampaignStage` / `decisiveTick` / `campaignFailOf` 支持 `wall` 目标；撞墙后顺势滑出轨道不再算「自己掉下去」
+- `packages/core/src/campaignLevels.ts`
+  - [x] `GATE_STAGE`（`zone 6` / `order 5` / `redHeat` / seed 901+902）；`campaignStageById` 改查 `CAMPAIGN_STAGES_ALL`（30 关 + 终局）
+- `packages/core/src/i18n.ts`
+  - [x] `gateOpenSub` / `gateOpenCta` / `gateLockedSub` / `gateResultTitle` / `gateResultDesc` / `gatePhaseLocked` / `gatePhaseNames` / `gateCrackTitle` / `gateCrackDesc` + `gate-0` 关卡文案（中英）
+- `packages/ui/src/hubHud.ts`
+  - [x] 工位横幅：六灯未全灭显示「还差 N 盏」禁用态；全灭后显示终局入口；`gateBroken` 后显示终局已破文案与《0 号出厂证》药丸
+- `packages/ui/src/labHud.ts`
+  - [x] 结算页 `gateBrokenNow` 奖励块；`goal` 系列接受 `wall`
+- `src/campaign.ts`
+  - [x] `launch` 分流：终局走 `runGateFinale` 预演两段，再逐段回放；`onClashDone` 过守门车后自动进铁门段，最后一段才结算
+  - [x] `enterStage` 用 `isGateReady` 判门、`onNext` 在 6-5 之后跳终局、终局无 `hasNext`、`onAgain` 重置段游标
+- `src/main.ts`
+  - [x] `?test=1&lamps=<0..6>`：内存存档预点亮 N 盏灯，供 e2e 直达终局（真实存档不受影响）
+- `scripts/e2e-campaign.mjs`
+  - [x] `run()` 支持 `lamps` 参数，新增 gate 视口：六灯预亮 → 工位开门 → 进终局装配页 → 发车过守门车段 → 有判定无卡死
+- 完成标志：`typecheck` / `test`（35 文件 / 679 用例）/ `build-budget`（341.2KB）/ `balance`（`campaign.balance` 11/11 含终局双段护栏，全量仅余 `main` 既有 `lab-06`/`lab-08`）/ `e2e-campaign` 114/114 / `e2e-two-page` 929/929 / `e2e-lab` 198/198
+- 依赖：Phase 2
+
 ### Phase 2 任务拆解（区 3–6 共 20 关 + 3 条环境词条，2026-12-14 完成）
 
 - `packages/core/src/clashTypes.ts`
@@ -301,7 +336,7 @@ export interface CampaignSave {
 
 - **Phase 1（已完成）**：步骤 1（Core 规则、物理词条与 10 关双向求解器）→ 步骤 2（音频复位、场景与工位/车库 UI）→ 步骤 3（单一 App Shell 合流）→ 步骤 4（三视口 E2E 与全量回归），约 4 个开发切片。
 - **Phase 2（已完成 2026-12-14）**：区 3–6 共 20 关 + 4 条环境词条中的 3 条（`redHeat` / `shortTrack` / `fastClock`，`oilFloor` 已在 Phase 1 落地）+ 求解器双护栏验证；`src/lab.ts` 与 `?lab=1` 选择**保留归档**（不退役：`e2e-lab.mjs` 198 项继续零破坏，独立于战役痛点）。约 1 个切片（含数值重调）。
-- **Phase 3（后续批次）**：GATE-0 终极红区冲闸战演出 + 正式版《0 号出厂证》+ 全图鉴满星收口，约 1–2 个切片。
+- **Phase 3（已完成 2026-12-14）**：GATE-0 两段式终极冲闸战（先撞飞守门车、再红区撞穿 18 块铁门）+ 正式《0 号出厂证》+ 六灯开门口径；约 1 个切片。全图鉴满星收口（无尽过载与图鉴成就）留作后续可选打磨。
 
 ---
 

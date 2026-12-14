@@ -16,6 +16,7 @@ import {
   type ChassisId,
   type ClashEvent,
   type ClashResult,
+  type ClashTarget,
   type Loadout,
   type MachineBuild,
   type PartId,
@@ -24,6 +25,7 @@ import {
   type StarLevel,
   type StarMap,
   type TrackMod,
+  type WinReason,
 } from './clashTypes';
 import { labBeatOf, labEdgeDistance, labTimeline, type LabBeat, type LabFail, type LabJudgement, type LabRun, type LabTimedEvent, type LabWin, type StarRule } from './lab';
 import {
@@ -135,6 +137,27 @@ export interface CampaignStage {
   readonly certifiesPhase2?: boolean;
   /** Unlockable part (`bumper_pad` / `jet_skates` / `party_horn`) handed out on first clear. */
   readonly unlockableReward?: 'bumper_pad' | 'jet_skates' | 'party_horn';
+  /**
+   * GATE-0 finale (Phase 3): two clashes played back to back with the same machine — knock the
+   * gatekeeper off the rail, then smash the iron door. Both phases must clear.
+   */
+  readonly gatePhases?: readonly [CampaignGatePhase, CampaignGatePhase];
+}
+
+/**
+ * One clash of the GATE-0 finale. `door` has no machine: it is the 18-block iron gate, and it only
+ * gives way under a red-zone overclock (that is the "slams red-zone through GATE-0" promise).
+ */
+export interface CampaignGatePhase {
+  readonly label: 'gatekeeper' | 'door';
+  readonly enemyName: string;
+  readonly win: LabWin;
+  readonly seed: number;
+  readonly trackMod?: TrackMod;
+  /** Opponent build; absent on the iron door (wall target). */
+  readonly target?: MachineBuild;
+  /** Phone the phase only honours an overclock at or above this (the door wants red-zone). */
+  readonly minOverclock?: number;
 }
 
 export interface PrototypeSlotView {
@@ -333,6 +356,10 @@ export function buildCampaignMachine(
 }
 
 function decisiveTick(stage: CampaignStage, run: LabRun): number | null {
+  if (stage.win === 'wall') {
+    const end = run.events.find((e) => e.event.type === 'end' && e.event.winner === 'player' && e.event.reason === 'wall_cleared');
+    return end ? end.tick : null;
+  }
   const want = stage.win === 'out' ? 'out_of_bounds' : 'core_destroyed';
   const hit = run.events.find((e) => e.event.type === want && e.event.car === 'enemy');
   return hit ? hit.tick : null;
@@ -340,9 +367,10 @@ function decisiveTick(stage: CampaignStage, run: LabRun): number | null {
 
 /** Executes a campaign stage deterministically (with optional `trackMod` and edge-distance tracking). */
 export function runCampaignStage(stage: CampaignStage, build: MachineBuild, track = false): LabRun {
+  const target: ClashTarget = stage.win === 'wall' ? { kind: 'wall' } : { kind: 'ghost', name: stage.enemyName, build: stage.target };
   const clash = createClash({
     player: build,
-    target: { kind: 'ghost', name: stage.enemyName, build: stage.target },
+    target,
     seed: stage.seed,
     ...(stage.trackMod ? { trackMod: stage.trackMod } : {}),
   });
@@ -362,6 +390,119 @@ export function runCampaignStage(stage: CampaignStage, build: MachineBuild, trac
   return track ? { result, events, closest: Number.isFinite(closest) ? closest : 0 } : { result, events };
 }
 
+/**
+ * Builds the campaign record for the GATE-0 finale: the same machine plays the gatekeeper and the
+ * iron door back to back. Judging is phase-by-phase; a clear only needs both phases to clear the
+ * one goal each carries, and the reward stars are the finale's own.
+ */
+export function campaignGatePhases(stage: CampaignStage): readonly [CampaignGatePhase, CampaignGatePhase] {
+  if (stage.gatePhases) return stage.gatePhases;
+  throw new Error(`stage ${stage.id} has no gate phases`);
+}
+
+/** The clash target of one gate phase (`wall` for the iron door). */
+export function gatePhaseTarget(phase: CampaignGatePhase): ClashTarget {
+  return phase.target ? { kind: 'ghost', name: phase.enemyName, build: phase.target } : { kind: 'wall' };
+}
+
+/** Runs both finale phases with the same machine and reports each phase's judgement. */
+export function runGateFinale(
+  stage: CampaignStage,
+  build: MachineBuild,
+): { readonly phases: readonly [LabJudgement, LabJudgement]; readonly runs: readonly [LabRun, LabRun] } {
+  const [gate, door] = campaignGatePhases(stage);
+  const runs = [
+    runOneClash(gate, build),
+    runOneClash(door, build),
+  ] as const;
+  return {
+    phases: [judgeGatePhase(gate, build, runs[0]), judgeGatePhase(door, build, runs[1])],
+    runs,
+  };
+}
+
+function runOneClash(phase: CampaignGatePhase, build: MachineBuild): LabRun {
+  const clash = createClash({
+    player: build,
+    target: gatePhaseTarget(phase),
+    seed: phase.seed,
+    ...(phase.trackMod ? { trackMod: phase.trackMod } : {}),
+  });
+  const events: LabTimedEvent[] = [];
+  let tick = 0;
+  while (!clash.isDone()) {
+    tick++;
+    for (const event of clash.step()) events.push({ tick, event });
+  }
+  return { result: clash.getResult()!, events };
+}
+
+/**
+ * Puts the two phase judgements together into the single verdict the hub settles on: both phases
+ * must clear, the decisive tick is the door's, and the finale's own star rules judge the run.
+ */
+export function judgeGateFinale(
+  stage: CampaignStage,
+  build: MachineBuild,
+  phases: readonly [LabJudgement, LabJudgement],
+): LabJudgement {
+  const [gate, door] = phases;
+  const cleared = gate.cleared && door.cleared;
+  const mass = computeBuildStats(build).mass;
+  const parts = SLOT_IDS.map((s) => build.loadout[s]).filter((p): p is PartId => !!p).length;
+  const tick = door.tick ?? gate.tick;
+  const meets = (rule: StarRule | undefined): boolean => {
+    if (!cleared || !rule) return false;
+    switch (rule.kind) {
+      case 'maxMass':
+        return mass <= rule.kg + 1e-9;
+      case 'maxTick':
+        return tick !== null && tick <= rule.tick;
+      case 'maxParts':
+        return parts <= rule.n;
+      case 'noPart':
+        return !SLOT_IDS.some((s) => build.loadout[s] === rule.part);
+      case 'noFamily':
+        return !SLOT_IDS.some((s) => {
+          const id = build.loadout[s];
+          return id !== undefined && PART_SPECS[id].family === rule.family;
+        });
+    }
+  };
+  return {
+    cleared,
+    tick: cleared ? tick : null,
+    mass,
+    parts,
+    stars: [cleared, meets(stage.stars[0]), meets(stage.stars[1])],
+  };
+}
+
+/**
+ * One gate phase is cleared when the win reason matches the phase goal and the player stayed alive.
+ * Breaking the wall is exempt from the ring-out guard: the machine is supposed to plough through
+ * the 18 blocks, and enough momentum carries it past the end of the rail right after.
+ */
+export function judgeGatePhase(phase: CampaignGatePhase, build: MachineBuild, run: LabRun): LabJudgement {
+  const winReason: WinReason = phase.win === 'wall' ? 'wall_cleared' : phase.win === 'out' ? 'out_of_bounds' : 'core_destroyed';
+  const { result } = run;
+  const selfLost = run.events.some((e) => {
+    if (e.event.type === 'core_destroyed') return e.event.car === 'player';
+    return phase.win !== 'wall' && e.event.type === 'out_of_bounds' && e.event.car === 'player';
+  });
+  const powerEnough = phase.minOverclock === undefined || build.overclock >= phase.minOverclock - 1e-9;
+  const cleared = powerEnough && result.winner === 'player' && !selfLost && result.reason === winReason;
+  const decided = run.events.find((e) => e.event.type === 'end' && e.event.winner === 'player' && e.event.reason === winReason);
+  const mass = computeBuildStats(build).mass;
+  const picked = SLOT_IDS.map((s) => build.loadout[s]).filter((p): p is PartId => !!p);
+  return {
+    cleared,
+    tick: cleared && decided ? decided.tick : null,
+    mass,
+    parts: picked.length,
+    stars: [cleared, false, false],
+  };
+}
 /** Judges a campaign run against `stage.win` and `stage.stars` (uses real mounted parts, never drops un-listed parts). */
 export function judgeCampaignStage(stage: CampaignStage, build: MachineBuild, run: LabRun): LabJudgement {
   const picked = SLOT_IDS.map((s) => build.loadout[s]).filter((p): p is PartId => !!p);
@@ -370,10 +511,12 @@ export function judgeCampaignStage(stage: CampaignStage, build: MachineBuild, ru
   const tick = decisiveTick(stage, run);
   let cleared = false;
   if (result.winner === 'player' && tick !== null) {
-    const selfLost = run.events.some(
-      (e) => (e.event.type === 'out_of_bounds' || e.event.type === 'core_destroyed') && e.event.car === 'player',
-    );
-    cleared = !selfLost && result.reason === (stage.win === 'out' ? 'out_of_bounds' : 'core_destroyed');
+    const selfLost = run.events.some((e) => {
+      if (e.event.type === 'core_destroyed') return e.event.car === 'player';
+      return stage.win !== 'wall' && e.event.type === 'out_of_bounds' && e.event.car === 'player';
+    });
+    const goal: WinReason = stage.win === 'wall' ? 'wall_cleared' : stage.win === 'out' ? 'out_of_bounds' : 'core_destroyed';
+    cleared = !selfLost && result.reason === goal;
   }
   const meets = (rule: StarRule | undefined): boolean => {
     if (!cleared || !rule) return false;
@@ -415,7 +558,7 @@ export function campaignFailOf(stage: CampaignStage, run: LabRun, judgement: Lab
   if (run.events.some((e) => e.event.type === 'out_of_bounds' && e.event.car === 'player')) return 'selfOut';
   if (result.reason === 'timeout') return 'timeout';
   if (result.winner !== 'player') return 'lost';
-  return stage.win === 'core' && result.reason === 'out_of_bounds' ? 'wrongGoal' : 'lost';
+  return stage.win !== 'out' && result.reason === 'out_of_bounds' ? 'wrongGoal' : 'lost';
 }
 
 export function campaignTimeline(run: LabRun, until: number): LabBeat[] {
@@ -436,6 +579,8 @@ export interface SettleClearResult {
   readonly phase1CertifiedNow: boolean;
   readonly phase2CertifiedNow: boolean;
   readonly unlockableAdded: PartId | null;
+  /** GATE-0 finale only: the seal is off and the official 《0 号出厂证》 was issued just now. */
+  readonly gateBrokenNow: boolean;
 }
 
 /**
@@ -459,6 +604,7 @@ export function settleStageClear(
       phase1CertifiedNow: false,
       phase2CertifiedNow: false,
       unlockableAdded: null,
+      gateBrokenNow: false,
     };
   }
   const prev: StageProgress = save.stages[stage.id] ?? {
@@ -505,6 +651,8 @@ export function settleStageClear(
 
   const phase1CertifiedNow = stage.certifiesPhase1 === true && !save.phase1Certified;
   const phase2CertifiedNow = stage.certifiesPhase2 === true && !save.phase2Certified;
+  // The GATE-0 finale is the only stage that carries phases; clearing it seals the run's story.
+  const gateBrokenNow = stage.gatePhases !== undefined && !save.gateBroken;
 
   // Zone 3-6 parts arrive as first-clear rewards so the zone never depends on a 3-pick-1 roll.
   let inventory = save.inventory;
@@ -523,6 +671,7 @@ export function settleStageClear(
     prototypes,
     phase1Certified: save.phase1Certified || phase1CertifiedNow,
     phase2Certified: save.phase2Certified || phase2CertifiedNow,
+    gateBroken: save.gateBroken || gateBrokenNow,
     stages: {
       ...save.stages,
       [stage.id]: { cleared: true, stars, salvageClaimed },
@@ -538,6 +687,7 @@ export function settleStageClear(
     phase1CertifiedNow,
     phase2CertifiedNow,
     unlockableAdded,
+    gateBrokenNow,
   };
 }
 

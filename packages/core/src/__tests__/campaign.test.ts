@@ -3,6 +3,8 @@ import {
   buildCampaignMachine,
   claimSalvage,
   createInitialCampaignSave,
+  gatePhaseTarget,
+  judgeGateFinale,
   DAILY_CHALLENGE_SCRAP,
   DAILY_ROGUE_SCRAP_CAP,
   isGateReady,
@@ -24,7 +26,7 @@ import {
   WELD_COST,
   weldBlueprint,
 } from '../campaign';
-import { CAMPAIGN_STAGES, campaignStageById } from '../campaignLevels';
+import { CAMPAIGN_STAGES, CAMPAIGN_STAGES_ALL, campaignStageById, GATE_STAGE, GATE_STAGE_ID } from '../campaignLevels';
 import {
   CAR_HALF,
   CLASH_MAX_TICKS,
@@ -48,6 +50,12 @@ import { LAB_OVERCLOCKS } from '../lab';
 import { UNLOCKABLE_PART_IDS } from '../clashTypes';
 import { EMPTY_META } from '../postgame';
 import { makeBuild, PART_SPECS, partMaxHp, partPower, partThrust, STAR_EFFECT_MULT, starEffectMult, UNLOCKABLE_STAR3_MULT } from '../parts';
+
+/** A maximal GATE-0 build used by the finale checks (all slots, ★3). */
+const FULL_GATE_BUILD = makeBuild(
+  { front: 'buzzsaw', ext_front: 'bumper_pad', core: 'crown_beacon', top: 'mini_welder', back: 'gas_canister', ext_rear: 'jet_skates' },
+  { chassis: 'crawler', overclock: 2.05, stars: { front: 3, ext_front: 3, core: 3, top: 3, back: 3, ext_rear: 3 } },
+);
 
 describe('campaign save, salvage, blueprint weld & deterministic upgrades', () => {
   it('starts with 4 ★1 starter parts and standard chassis, safely parses bad storage', () => {
@@ -378,5 +386,50 @@ describe('campaign save, salvage, blueprint weld & deterministic upgrades', () =
     // last lamp (zone 5 boss) rounds out the six; zone 6 hands over the endgame pass instead.
     const bosses = CAMPAIGN_STAGES.filter((s) => s.order === 5).map((s) => s.prototypeReward ?? null);
     expect(bosses).toEqual(['zone_1_boss', 'zone_2_boss', 'zone_3_boss', 'zone_4_boss', 'zone_5_boss', null]);
+  });
+
+  it('ships the GATE-0 finale as a two-phase entry that only opens on six lamps and only settles on both', () => {
+    expect(GATE_STAGE.id).toBe(GATE_STAGE_ID);
+    expect(CAMPAIGN_STAGES_ALL).toHaveLength(CAMPAIGN_STAGES.length + 1);
+    expect(CAMPAIGN_STAGES.map((s) => s.id)).not.toContain(GATE_STAGE_ID);
+    // Phase 1 is the gatekeeper (a ghost ring-out), phase 2 is the 18-block iron door that needs red zone.
+    const [gate, door] = GATE_STAGE.gatePhases!;
+    expect(gate.label).toBe('gatekeeper');
+    expect(gate.win).toBe('out');
+    expect(gate.target).toBeDefined();
+    expect(door.label).toBe('door');
+    expect(door.win).toBe('wall');
+    expect(door.target).toBeUndefined();
+    expect(door.minOverclock).toBeGreaterThanOrEqual(2.05);
+    expect(gatePhaseTarget(gate)).toEqual({ kind: 'ghost', name: '@GATEKEEPER', build: gate.target });
+
+    // Six lamps gate the door; a half-lit save is refused.
+    expect(isGateReady(createInitialCampaignSave())).toBe(false);
+    const fiveLamps = { ...createInitialCampaignSave(), prototypes: [...PROTOTYPE_SOURCES.slice(0, 5)] };
+    expect(isGateReady(fiveLamps)).toBe(false);
+    const sixLamps = { ...fiveLamps, prototypes: [...PROTOTYPE_SOURCES.slice(0, 6)] };
+    expect(isGateReady(sixLamps)).toBe(true);
+
+    // Clearing only the gatekeeper keeps the gate sealed; clearing both breaks it exactly once.
+    const gateOnly = judgeGateFinale(GATE_STAGE, FULL_GATE_BUILD, [
+      { cleared: true, tick: 300, mass: 60, parts: 6, stars: [true, false, false] },
+      { cleared: false, tick: null, mass: 60, parts: 6, stars: [false, false, false] },
+    ]);
+    expect(gateOnly.cleared).toBe(false);
+    expect(settleStageClear(sixLamps, GATE_STAGE, gateOnly).gateBrokenNow).toBe(false);
+
+    const both = judgeGateFinale(GATE_STAGE, FULL_GATE_BUILD, [
+      { cleared: true, tick: 300, mass: 60, parts: 6, stars: [true, false, false] },
+      { cleared: true, tick: 250, mass: 60, parts: 6, stars: [true, false, false] },
+    ]);
+    expect(both.cleared).toBe(true);
+    expect(both.tick).toBe(250);
+    const broken = settleStageClear(sixLamps, GATE_STAGE, both);
+    expect(broken.gateBrokenNow).toBe(true);
+    expect(broken.save.gateBroken).toBe(true);
+    expect(broken.save.stages[GATE_STAGE_ID]?.cleared).toBe(true);
+    const replay = settleStageClear(broken.save, GATE_STAGE, both);
+    expect(replay.gateBrokenNow).toBe(false);
+    expect(parseCampaignSave(JSON.parse(JSON.stringify(broken.save))).gateBroken).toBe(true);
   });
 });
