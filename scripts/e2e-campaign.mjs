@@ -1,0 +1,401 @@
+/**
+ * Breakout Campaign e2e (`?test=1&seed=7`) with REAL pointer gestures (desktop mouse + phone touch).
+ * Only reads `window.__RIG0_TEST__` and interacts through DOM clicks and real Pointer drags.
+ * Viewports: desktop 1280x800, desktop-wide 1366x768, phone 390x844 (touch).
+ * Usage: node scripts/e2e-campaign.mjs [outDir]
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { chromium } from 'playwright';
+
+function findChromium() {
+  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const root = `${homedir()}/Library/Caches/ms-playwright`;
+  if (!existsSync(root)) return undefined;
+  const dirs = readdirSync(root).filter((d) => d.startsWith('chromium-')).sort().reverse();
+  for (const d of dirs) {
+    const app = `${root}/${d}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+    if (existsSync(app)) return app;
+  }
+  return undefined;
+}
+
+const OUT = process.argv[2] || '/tmp/rig0-campaign';
+mkdirSync(OUT, { recursive: true });
+const PORT = Number(process.env.E2E_PORT || 5201);
+const BASE = `http://127.0.0.1:${PORT}`;
+const server = spawn('npx', ['vite', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' });
+const stop = () => server.kill('SIGTERM');
+process.on('exit', stop);
+
+for (let i = 0; i < 60; i++) {
+  try {
+    if ((await fetch(BASE)).ok) break;
+  } catch {}
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (name, ok, extra = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
+  if (!ok) failures++;
+};
+
+async function run(label, viewport, touch, fullWalkthrough) {
+  const browser = await chromium.launch({
+    executablePath: findChromium(),
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  });
+  const ctx = await browser.newContext({
+    viewport,
+    hasTouch: touch,
+    isMobile: touch,
+    deviceScaleFactor: touch ? 2 : 1,
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.addInitScript(() => {
+    window.addEventListener('webglcontextlost', () => {
+      window.__RIG0_WGL_LOST__ = (window.__RIG0_WGL_LOST__ || 0) + 1;
+    }, true);
+  });
+
+  const cdp = touch ? await ctx.newCDPSession(page) : null;
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+  const waitFor = async (fn, ms = 25000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await sleep(100);
+    }
+    return false;
+  };
+  const shot = (name) => page.screenshot({ path: `${OUT}/${label}-${name}.png` });
+
+  async function drag(from, to) {
+    if (!touch) {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 12; i++) {
+        await page.mouse.move(from.x + ((to.x - from.x) * i) / 12, from.y + ((to.y - from.y) * i) / 12);
+      }
+      await sleep(50);
+      await page.mouse.up();
+    } else {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
+      for (let i = 1; i <= 12; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: from.x + ((to.x - from.x) * i) / 12, y: from.y + ((to.y - from.y) * i) / 12 }],
+        });
+      }
+      await sleep(50);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    await sleep(450);
+  }
+
+  async function tap(sel) {
+    const loc = page.locator(sel).first();
+    await loc.scrollIntoViewIfNeeded();
+    const box = await loc.boundingBox();
+    if (!box) throw new Error(`Missing element ${sel}`);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (!touch) {
+      await page.mouse.click(x, y);
+    } else {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    await sleep(220);
+  }
+
+  async function dragPartToSlot(partId, slotId) {
+    for (let retry = 0; retry < 2; retry++) {
+      let s = await st();
+      if (s.loadout[slotId] === partId) return;
+      for (const existingSlot of Object.keys(s.loadout)) {
+        if (s.loadout[existingSlot] === partId) {
+          const p = await pts();
+          await drag(p.slots[existingSlot], p.slots[slotId]);
+          if ((await st()).loadout[slotId] === partId) return;
+        }
+      }
+      for (let attempt = 0; attempt <= s.pages; attempt++) {
+        s = await st();
+        const hit = s.conveyor.find((c) => c.part === partId);
+        if (hit) {
+          await sleep(450);
+          const p = await pts();
+          if (p.parts[hit.uid] && p.slots[slotId]) {
+            const to = p.slots[slotId];
+            await drag(p.parts[hit.uid], { x: to.x, y: to.y + (p.dragLift ?? 0) });
+            if ((await st()).loadout[slotId] === partId) return;
+          }
+        }
+        if (s.pages > 1) {
+          await tap('[data-role="campaign-stage-hud"] [data-act="nextPage"]');
+          await sleep(450);
+        }
+      }
+    }
+    throw new Error(`Could not mount ${partId} into ${slotId}`);
+  }
+
+  async function setLoadout(want) {
+    let s = await st();
+    const keepParts = new Set(Object.values(want));
+    // First clear any slot whose part does not belong in `want`, or whose slot holds a different wanted part
+    for (const slot of ['ext_front', 'front', 'top', 'core', 'back', 'ext_rear']) {
+      const cur = s.loadout[slot];
+      if (!cur) continue;
+      if (!keepParts.has(cur)) {
+        const p = await pts();
+        const offX = 24;
+        const offY = Math.max(240, Math.min(viewport.height - 260, p.slots[slot].y));
+        await drag(p.slots[slot], { x: offX, y: offY });
+        s = await st();
+      }
+    }
+    for (const [slot, part] of Object.entries(want)) {
+      await dragPartToSlot(part, slot);
+    }
+  }
+
+  async function verifyBuildGeometry(tag) {
+    const geom = await page.evaluate(() => {
+      const pts = window.__RIG0_TEST__.getScreenPoints();
+      const overlays = [...document.querySelectorAll('[data-role="campaign-stage-hud"] .lab-boardwrap, [data-role="campaign-stage-hud"] .cmp-controls, [data-role="campaign-stage-hud"] .lab-oc, [data-role="campaign-stage-hud"] .lab-bar')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0);
+      const hits = (pt) => overlays.some((r) => pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom);
+      const badSlots = Object.entries(pts.slots).filter(([, p]) => hits(p)).map(([k]) => k);
+      const badParts = Object.entries(pts.parts).filter(([, p]) => hits(p)).map(([k]) => k);
+      return { badSlots, badParts };
+    });
+    check(`${label} ${tag}: slots & tray parts clear of HUD overlays`, geom.badSlots.length === 0 && geom.badParts.length === 0, JSON.stringify(geom));
+  }
+
+  async function launchAndSettle(salvagePick) {
+    await tap('[data-role="campaign-stage-hud"] [data-act="launch"]');
+    await waitFor(async () => (await st()).view === 'clash');
+    await waitFor(async () => {
+      const v = (await st()).view;
+      return v === 'salvage' || v === 'result';
+    }, 25000);
+    if ((await st()).view === 'salvage' && salvagePick) {
+      await tap(`[data-act="pickSalvage"][data-arg="${salvagePick}"]`);
+      await waitFor(async () => (await st()).view === 'result');
+    }
+    return st();
+  }
+
+  // ---- Load Zero Bay Hub ----
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh`);
+  await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
+  await sleep(750);
+  let s = await st();
+  check(`${label}: initial landing is campaign hub`, s.mode === 'campaign' && s.view === 'hub');
+  check(`${label}: initial lamps 0/6 and rogue locked`, s.save.prototypes.length === 0 && (await page.locator('[data-act="rogue"]').count()) === 0);
+  check(`${label}: single WebGL canvas mounted`, (await page.locator('canvas').count()) === 1);
+  await shot('01-hub-first');
+
+  // ---- Stage 1-1: Real pointer drag install + clear -> Lamp 1 off + Salvage 3-pick-1 ----
+  await tap('[data-act="play"][data-arg="1-1"]');
+  await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-1');
+  await sleep(900);
+  await verifyBuildGeometry('1-1');
+  await setLoadout({ back: 'rocket', front: 'anvil', top: 'spring' });
+  s = await st();
+  check(`${label}: 1-1 real pointer drag mounted rocket, anvil & spring`, s.loadout.back === 'rocket' && s.loadout.front === 'anvil' && s.loadout.top === 'spring');
+  await shot('02-1-1-build');
+
+  await tap('[data-role="campaign-stage-hud"] [data-act="launch"]');
+  await waitFor(async () => (await st()).view === 'clash');
+  check(`${label}: 1-1 clash started with clash audioPhase`, (await st()).audioPhase === 'clash');
+  await waitFor(async () => (await st()).view === 'salvage', 25000);
+  s = await st();
+  check(`${label}: 1-1 cleared with replayMatches & opened salvage`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true && s.salvageOptions.length === 3);
+  check(`${label}: 1-1 turned off Lamp 1`, s.save.prototypes.includes('stage_1_1'));
+  await shot('03-salvage');
+
+  await tap('[data-act="pickSalvage"][data-arg="wedge"]');
+  await waitFor(async () => (await st()).view === 'result');
+  s = await st();
+  check(`${label}: salvage added wedge, recorded blueprints, and +2 scrap`, Boolean(s.save.inventory.wedge) && s.save.scrap >= 2 && s.save.seenBlueprints.length >= 2);
+  await shot('04-1-1-result');
+
+  // Back to Hub & check lamps + Garage ★1->★2 upgrade
+  await tap('[data-role="campaign-stage-hud"] [data-act="hub"]');
+  await waitFor(async () => (await st()).view === 'hub');
+  check(`${label}: Hub shows 1 lamp off`, (await page.locator('.hub-lamp.is-off').count()) === 1);
+  await tap('[data-act="garage"]');
+  await waitFor(async () => (await page.locator('[data-panel="garage"]').count()) === 1);
+  await tap('[data-act="upgrade"][data-arg="rocket"]');
+  s = await st();
+  check(`${label}: Garage upgraded rocket to ★2`, s.save.inventory.rocket?.star === 2);
+  await shot('05-garage');
+  await tap('[data-act="closeGarage"]');
+
+  if (fullWalkthrough) {
+    // ---- Stage 1-2: move mounted slot via real pointer drag + clear ----
+    await tap('[data-act="play"][data-arg="1-2"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-2');
+    await sleep(900);
+    // Test real pointer drag slot move: anvil front -> core (before clearing spring)
+    if ((await st()).loadout.front === 'anvil') {
+      const p = await pts();
+      await drag(p.slots.front, p.slots.core);
+      s = await st();
+      check(`${label}: 1-2 real pointer drag moved anvil to core slot`, s.loadout.core === 'anvil');
+    }
+    await setLoadout({ back: 'rocket', front: 'anvil' });
+    s = await launchAndSettle('firework');
+    check(`${label}: 1-2 cleared`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true);
+
+    // ---- Stage 1-3 ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-3');
+    await sleep(900);
+    await setLoadout({ back: 'rocket', front: 'spring' });
+    s = await launchAndSettle('gas_canister');
+    check(`${label}: 1-3 cleared`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true);
+
+    // ---- Stage 1-4: Conveyor trial 2-step ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-4');
+    await sleep(900);
+    check(`${label}: 1-4 launch disabled before 2 conveyor picks`, await page.locator('[data-role="campaign-stage-hud"] [data-act="launch"]').isDisabled());
+    await dragPartToSlot('wedge', 'front');
+    check(`${label}: 1-4 launch still disabled after step 1`, (await st()).conveyorStep === 1 && await page.locator('[data-role="campaign-stage-hud"] [data-act="launch"]').isDisabled());
+    await dragPartToSlot('gas_canister', 'back');
+    s = await st();
+    check(`${label}: 1-4 step 2 unlocks launch`, s.conveyorStep === 2 && !(await page.locator('[data-role="campaign-stage-hud"] [data-act="launch"]').isDisabled()));
+    s = await launchAndSettle(null);
+    check(`${label}: 1-4 conveyor trial cleared`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true);
+
+    // ---- Stage 1-5 Boss -> Lamp 2 off ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-5');
+    await sleep(900);
+    await setLoadout({ back: 'rocket', front: 'anvil' });
+    s = await launchAndSettle('wedge');
+    check(`${label}: 1-5 Boss cleared & Lamp 2 off`, s.lastResult?.cleared === true && s.save.prototypes.includes('zone_1_boss'));
+
+    // ---- Stage 2-1 (oilFloor + unlocks crawler) ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '2-1');
+    await sleep(900);
+    check(`${label}: 2-1 shows oilFloor trackMod badge`, (await page.locator('.cmp-tag.is-mod').count()) === 1);
+    await setLoadout({ back: 'rocket', front: 'spring' });
+    s = await launchAndSettle('twin_turbo');
+    check(`${label}: 2-1 cleared & unlocked crawler`, s.lastResult?.cleared === true && s.save.chassis.includes('crawler'));
+
+    // ---- Stage 2-2 (switch to crawler) ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '2-2');
+    await tap('[data-act="chassis"][data-arg="crawler"]');
+    await sleep(900);
+    await setLoadout({ back: 'rocket', front: 'wedge', ext_front: 'firework' });
+    s = await launchAndSettle('oil_sprayer');
+    check(`${label}: 2-2 cleared`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true);
+
+    // ---- Stage 2-3 ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '2-3');
+    await sleep(900);
+    await setLoadout({ back: 'rocket', front: 'wedge', ext_front: 'firework' });
+    s = await launchAndSettle('buzzsaw');
+    check(`${label}: 2-3 cleared`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true);
+
+    // ---- Stage 2-4 (Conveyor Trial II — resets cleanly to standard chassis) ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '2-4');
+    await sleep(900);
+    check(`${label}: 2-4 resets to standard chassis`, (await st()).chassisId === 'standard');
+    await dragPartToSlot('wedge', 'front');
+    await dragPartToSlot('rocket', 'back');
+    s = await launchAndSettle(null);
+    check(`${label}: 2-4 conveyor trial cleared`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true);
+
+    // ---- Stage 2-5 Boss (oilFloor Crawler Boss -> Lamp 3 + phase1Certified + Rogue unlocked) ----
+    await tap('[data-role="campaign-stage-hud"] [data-act="next"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '2-5');
+    await tap('[data-act="chassis"][data-arg="crawler"]');
+    await sleep(900);
+    await setLoadout({ back: 'rocket', front: 'wedge' });
+    s = await launchAndSettle('mini_welder');
+    check(`${label}: 2-5 Boss cleared, Lamp 3 off, phase1Certified`, s.lastResult?.cleared === true && s.save.prototypes.includes('zone_2_boss') && s.save.phase1Certified);
+
+    await tap('[data-role="campaign-stage-hud"] [data-act="hub"]');
+    await waitFor(async () => (await st()).view === 'hub');
+    check(`${label}: Hub shows 3 lamps off and unlocks Rogue & Daily`, (await page.locator('.hub-lamp.is-off').count()) === 3 && (await page.locator('[data-act="rogue"]').count()) === 1 && (await page.locator('[data-act="daily"]').count()) === 1);
+    await shot('06-hub-certified');
+
+    // ---- 3x Hub <-> Rogue round-trips + Space launch check ----
+    for (let rt = 1; rt <= 3; rt++) {
+      const btn = rt === 3 ? '[data-act="daily"]' : '[data-act="rogue"]';
+      await tap(btn);
+      await waitFor(async () => {
+        const cur = await st();
+        return cur.mode !== 'campaign' && typeof cur.round === 'number';
+      });
+      await sleep(300);
+      const canvasCount = await page.locator('canvas').count();
+      const rs = await st();
+      check(`${label}: round-trip ${rt} entered ${rt === 3 ? 'daily' : 'rogue'} on single canvas`, canvasCount === 1 && (rt === 3 ? rs.mode === 'daily' : rs.mode === 'free'));
+      await tap('[data-act="menu"]');
+      await waitFor(async () => (await page.locator('[data-act="hub"]:visible').count()) === 1);
+      await tap('[data-act="hub"]');
+      await waitFor(async () => (await st()).mode === 'campaign' && (await st()).view === 'hub');
+    }
+    check(`${label}: zero rogue DOM leftovers after round-trips`, (await page.locator('[data-role="hub-hud"]').count()) === 1 && (await page.locator('.pb-top').count()) === 0);
+
+    // Space key guard: Space launches once cleanly on build page
+    await tap('[data-act="play"][data-arg="1-1"]');
+    await waitFor(async () => (await st()).view === 'build' && (await st()).stageId === '1-1');
+    await sleep(900);
+    await setLoadout({ back: 'rocket', front: 'anvil', top: 'spring' });
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Space');
+    await waitFor(async () => (await st()).view === 'clash');
+    await waitFor(async () => (await st()).view === 'result', 25000);
+    await tap('[data-role="campaign-stage-hud"] [data-act="hub"]');
+    await waitFor(async () => (await st()).view === 'hub');
+  }
+
+  // ---- Language switch zh -> en: zero CJK characters anywhere ----
+  await tap('[data-role="hub-hud"] [data-act="langmenu"]');
+  await tap('[data-role="hub-hud"] [data-act="lang"][data-arg="en"]');
+  await sleep(250);
+  const bodyEn = await page.locator('body').innerText();
+  check(`${label}: en hub has zero CJK characters`, !/[\u4e00-\u9fff]/.test(bodyEn));
+  await shot('07-hub-en');
+
+  // Check build page in en as well
+  await tap('[data-act="play"][data-arg="1-2"]');
+  await waitFor(async () => (await st()).view === 'build');
+  await sleep(900);
+  const buildEn = await page.locator('body').innerText();
+  check(`${label}: en build has zero CJK characters`, !/[\u4e00-\u9fff]/.test(buildEn));
+  await shot('08-build-en');
+
+  const wgl = await page.evaluate(() => window.__RIG0_WGL_LOST__ || 0);
+  check(`${label}: zero WebGL context loss`, wgl === 0, `lost=${wgl}`);
+  check(`${label}: zero console/page errors`, errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+await run('desktop', { width: 1280, height: 800 }, false, true);
+await run('desktop-wide', { width: 1366, height: 768 }, false, false);
+await run('phone', { width: 390, height: 844 }, true, false);
+
+stop();
+console.log(`\nTotal failures: ${failures}`);
+process.exit(failures === 0 ? 0 : 1);

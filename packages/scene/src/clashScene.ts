@@ -237,7 +237,7 @@ export function createClashScene(
 
   const deck: ConsoleDeck = createConsoleDeck(W, Math.max(1, H - PREP_BAR_PX), {
     locale,
-    makePart: (part) => loader.createPart(part, 1),
+    makePart: (part, star = 1) => loader.createPart(part, star),
   });
   deck.scene.environment = env.texture;
 
@@ -683,13 +683,14 @@ export function createClashScene(
   let winnerSide: Side | null = null;
   let shakeT = 0;
 
-  /** Canvas height the prep page works with: everything above the DOM start-battle bar. */
-  const prepHeight = (): number => Math.max(1, H - PREP_BAR_PX);
+  /** Canvas height the prep page works with: everything above the DOM start-battle bar (hub hides bar). */
+  const prepHeight = (): number => Math.max(1, H - (build?.hubMode ? 0 : PREP_BAR_PX));
+  const deckHeight = (): number => (build?.hubMode ? 0 : consoleHeightFor(W, prepHeight()));
   /** Stage height on the prep page (above the deck). */
   /** DOM rows (info strip, overclock, chips) stacked between the deck and the stage. */
   const prepReserve = (): number => (build ? (build.prepReservePx ?? prepReserveAbove(build.round, build.knobVisible)) : prepReserveAbove(1, false));
-  const prepStageHeight = (): number => Math.max(1, prepHeight() - consoleHeightFor(W, prepHeight()) - prepReserve());
-  const buildFraming = (): Framing => computeFraming(W, prepHeight(), 'build', 0, 0, 0, prepReserve());
+  const prepStageHeight = (): number => Math.max(1, prepHeight() - deckHeight() - prepReserve());
+  const buildFraming = (): Framing => computeFraming(W, prepHeight(), 'build', 0, 0, 0, prepReserve(), 0, NO_INSETS, null, Boolean(build?.hubMode));
   /** Battle page: the stage fills the canvas; no deck, no bar. */
   function stageHeight(): number {
     return mode === 'clash' ? H : prepStageHeight();
@@ -700,7 +701,7 @@ export function createClashScene(
     overlayCam.right = W;
     overlayCam.top = H;
     overlayCam.updateProjectionMatrix();
-    deck.resize(W, prepHeight());
+    if (!build?.hubMode) deck.resize(W, prepHeight());
     const f = buildFraming();
     applyFraming(buildCam, f, W / prepStageHeight());
     // A mid-clash resize (mobile URL bar) must not touch the run, mode or battlefield.
@@ -774,7 +775,14 @@ export function createClashScene(
     }
     gantry.visible = true;
     dimTarget = b.spotlight ? 0.62 : 0;
-    applyFraming(buildCam, buildFraming(), W / prepStageHeight());
+    if (!b.hubMode) deck.resize(W, prepHeight());
+    const f = buildFraming();
+    applyFraming(buildCam, f, W / prepStageHeight());
+    camNow.x = f.x;
+    camNow.y = f.y;
+    camNow.z = f.z;
+    camNow.lookX = f.lookX;
+    camNow.lookY = f.lookY;
     namePlate.mesh.visible = false; // the top bar already says round and opponent
     deck.setBuild(b);
     deck.setLocale(locale);
@@ -1457,7 +1465,7 @@ export function createClashScene(
   const onDown = (e: PointerEvent): void => {
     gestured = true;
     callbacks.onUserGesture();
-    if (disposed || drag || mode !== 'build' || !build) return;
+    if (disposed || drag || mode !== 'build' || !build || build.hubMode) return;
     const p = localPoint(e);
     const hit = deck.hitTest(p.x, p.y);
     if (!hit) {
@@ -1914,8 +1922,8 @@ export function createClashScene(
     const stageH = stageHeight();
     const battle = mode === 'clash';
     // Prep page, bottom-up: DOM bar strip, then the deck, then the stage. Battle page: stage only.
-    const barH = battle ? 0 : PREP_BAR_PX;
-    const consoleH = battle ? 0 : consoleHeightFor(W, prepHeight());
+    const barH = battle || build?.hubMode ? 0 : PREP_BAR_PX;
+    const consoleH = battle ? 0 : deckHeight();
     const reserve = battle ? 0 : prepReserve();
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, W, H);
@@ -1927,7 +1935,7 @@ export function createClashScene(
     updateOutlineResolution(W, stageH);
     renderer.render(stage, stageCam);
 
-    if (!battle) {
+    if (!battle && !build?.hubMode) {
       renderer.clearDepth();
       renderer.setViewport(0, barH, W, consoleH);
       renderer.setScissor(0, barH, W, consoleH);
@@ -2158,7 +2166,7 @@ export function createClashScene(
     },
     kick,
     getScreenPoints,
-    getConsoleHeight: () => (mode === 'clash' ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
+    getConsoleHeight: () => (mode === 'clash' || build?.hubMode ? 0 : consoleHeightFor(W, prepHeight()) + PREP_BAR_PX),
     isPortrait: () => isPortraitViewport(W, H),
     getSettleFocus() {
       if (mode !== 'clash' || !settleSide) return null;

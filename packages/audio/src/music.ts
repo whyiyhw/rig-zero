@@ -9,7 +9,7 @@ import { LOOP_STEPS, themeNotesAt, themeStepSeconds, type MusicLevel, type Music
 const LOOKAHEAD_S = 0.15;
 const TICK_MS = 30;
 /** Music sits well below the effects (their peaks are 0.1 - 0.45 behind the same master). */
-const BUS_GAIN = 0.24;
+export const BUS_GAIN = 0.24;
 
 /** Section fades: a phase change fades the old section out fast and the new one in. */
 const SECTION_OUT_S = 0.035;

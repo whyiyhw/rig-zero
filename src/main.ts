@@ -104,11 +104,15 @@ import {
   sortCounterScores,
   type CounterScore,
   type Difficulty,
+  settleRogueReward,
+  syncUnlockablesToMeta,
 } from '@core/index';
+import type { SceneCallbacks } from '@core/contracts';
 import { createAssetLoader } from '@assets/loader';
 import { BrawlerSynth } from '@audio/brawlerSynth';
 import { createClashScene } from '@scene/clashScene';
 import { createBrawlerHud, type HudViewExtras, type MountedInfo } from '@ui/brawlerHud';
+import { createCampaignStore } from '@ui/campaignStorage';
 import { fetchGhostFeed, seedGhostsForRound, submitGhost } from '@ui/ghostClient';
 import { requestCounter, settledLaunches } from '@ui/counterClient';
 import { readDifficulty, writeDifficulty } from '@ui/difficultyPref';
@@ -119,8 +123,9 @@ import { readMuted, writeMuted } from '@ui/soundPref';
 import { createMetaStore } from '@ui/metaStorage';
 import { fetchLeaderboard, getClientId, newUuid, nextRunIndex, reportRun } from '@ui/statsClient';
 import { dailyStatusOf } from '@ui/postgamePanel';
+import { mountCampaign } from './campaign';
 import { bootLab } from './lab';
-import './testBridge';
+import type { AppShell, ModeHandle } from './testBridge';
 
 /** Link printed on every shared daily result. */
 const SHARE_URL = 'https://rig-zero.pages.dev';
@@ -191,6 +196,8 @@ interface Query {
   readonly testMeta: MetaProgress | null;
   /** `?lab=1`: the crash lab (puzzle work orders) instead of the run. */
   readonly lab: boolean;
+  /** `?mode=rogue`: jump directly into 6-round rogue mode without hub wrapper. */
+  readonly rogue: boolean;
 }
 
 function parseQuery(): Query {
@@ -218,6 +225,7 @@ function parseQuery(): Query {
     testDay: testMode && day && isDateKey(day) ? day : null,
     testMeta,
     lab: params.get('lab') === '1',
+    rogue: params.get('mode') === 'rogue',
   };
 }
 
@@ -249,22 +257,15 @@ const timeout = (ms: number): Promise<void> => new Promise((resolve) => setTimeo
 /** Jev answers in ~1s in the background; one follow-up read picks it up before the player launches. */
 const JEV_REFETCH_MS = 2500;
 
-function bootstrap(): void {
-  const canvas = document.getElementById('rig-canvas') as HTMLCanvasElement | null;
-  const hudRoot = document.getElementById('hud-root');
-  if (!canvas || !hudRoot) throw new Error('Missing #rig-canvas or #hud-root');
-
-  const q = parseQuery();
-  if (q.lab) {
-    bootLab(canvas, hudRoot, { testMode: q.testMode });
-    return;
-  }
+function mountRogue(
+  shell: AppShell,
+  q: Query,
+  opts: { readonly initialMode: PlayMode; readonly onReturnToHub?: () => void },
+): ModeHandle {
+  const { canvas, hudRoot, scene, loader, synth, localeStore, metaStore, campaignStore } = shell;
   const baseSeed = (): number => (q.testMode ? q.seed : randomSeed());
-
-  const localeStore = createLocaleStore();
-  const synth = new BrawlerSynth();
-  const loader = createAssetLoader();
-  void loader.preloadReady();
+  let unmounted = false;
+  synth.resetToCueMusic();
 
   // ---- cross-run collections (v0.1.5): in-memory under ?test=1, never real storage there ----
   const store = createGarageStore({ memoryOnly: q.testMode });
@@ -282,15 +283,14 @@ function bootstrap(): void {
   let settled = false;
 
   // ---- after-the-run loop (v0.3): overload ladder, unlocks, daily challenge, run reports ----------
-  const metaStore = createMetaStore({ memoryOnly: q.testMode, seed: q.testMeta ?? undefined });
   let meta: MetaProgress = metaStore.load();
-  let mode: PlayMode = 'free';
+  let mode: PlayMode = opts.initialMode;
   /** Overload level of the current (or next) free run. */
   let level = 0;
   /** Opponent difficulty of free play (v0.4); the daily ignores it. Survives a reload. */
   let difficulty: Difficulty = readDifficulty();
   /** Day of the current daily challenge (UTC+8 date key). */
-  let dailyDay = '';
+  let dailyDay = mode === 'daily' ? (q.testDay ?? dateKeyUtc8(Date.now())) : '';
   let postgame: PostgameView | null = null;
   const clientId = getClientId({ search: q.search });
   // `?test=1` keeps the stats client silent; `?test=1&stats=1` lets a local e2e see (and stub) the
@@ -339,19 +339,22 @@ function bootstrap(): void {
     void reportRun(reportOf(t, 'leave'), { ...statsOpts, beacon });
   };
   let run: RunTrack = newRun();
+  if (mode === 'daily') ensureStarted(run);
   // Leaving mid-run (tab hidden, page closed or frozen into the back/forward cache): one beacon so the
   // funnel knows how far it got. Coming back from the cache does not send it again.
-  window.addEventListener('pagehide', () => reportLeave(run, true));
-  document.addEventListener('visibilitychange', () => {
+  const onPageHide = (): void => reportLeave(run, true);
+  const onVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') reportLeave(run, true);
-  });
+  };
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   let draft: DraftState = draftFor();
   let uiPhase: Phase = 'build';
   /** The assembly page is up: a normal build or the repair bench. */
   const prepPhase = (): boolean => uiPhase === 'build' || uiPhase === 'repair';
   let banner: HudState['banner'] = null;
-  let muted = readMuted();
+  let muted = shell.readMuted();
   synth.setMuted(muted);
   /** Conveyor card in its first-tap preview (a second tap, or the card's Install button, confirms). */
   let previewUid: string | null = null;
@@ -362,15 +365,16 @@ function bootstrap(): void {
   /** One short prep-page notice (strip), cleared after a moment. */
   let notice: string | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let clearTimer: ReturnType<typeof setTimeout> | null = null;
   const showNotice = (text: string): void => {
     notice = text;
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       notice = null;
       noticeTimer = null;
-      render();
+      if (!unmounted) render();
     }, 2200);
-    render();
+    if (!unmounted) render();
   };
   let slotTag: HudViewExtras['slotTag'] = null;
   /** Who the verdict camera shows (null = the player's machine, '' = the wall) and why. */
@@ -719,6 +723,7 @@ function bootstrap(): void {
 
   let insetTick = 0;
   function render(): void {
+    if (unmounted) return;
     const s = hudState();
     const battle = s.phase === 'clash' || s.phase === 'roundEnd';
     hud.render(s);
@@ -827,6 +832,16 @@ function bootstrap(): void {
     const played = mode === 'daily' ? 0 : clampOverload(final.overload ?? 0);
     const settledMeta = settleMeta(meta, { mode, overload: played, cleared: factory });
     meta = settledMeta.progress;
+    const roundsWon = final.roundStatus.filter((st) => st === 'won' || st === 'avenged').length;
+    const settledCampaign = settleRogueReward(campaignStore.get(), {
+      mode,
+      roundsWon,
+      cleared: factory,
+      overload: played,
+      dayKey: mode === 'daily' ? dailyDay : dateKeyUtc8(Date.now()),
+    });
+    campaignStore.save(settledCampaign.save);
+    meta = syncUnlockablesToMeta(settledCampaign.save, meta);
     metaStore.save(meta);
     const outcomes = run.clashes.map((c) => ({ round: c.round, won: c.won }));
     postgame = {
@@ -969,11 +984,13 @@ function bootstrap(): void {
     const next = resolved;
     if (next.phase === 'done') {
       // The final verdict opens the certificate by itself after a short beat.
-      void timeout(q.testMode ? 0 : ROUND_CLEAR_MS).then(() => {
-        if (token !== clashToken) return;
+      if (clearTimer) clearTimeout(clearTimer);
+      clearTimer = setTimeout(() => {
+        clearTimer = null;
+        if (unmounted || token !== clashToken) return;
         banner = null;
         void showCertificate();
-      });
+      }, q.testMode ? 0 : ROUND_CLEAR_MS);
       return;
     }
     // Otherwise the battle page waits on the result panel until the player taps "back to prep".
@@ -1120,14 +1137,12 @@ function bootstrap(): void {
   // ---- viewport frame: the game is played upright; a phone on its side only changes the HUD layout ----
   const appEl = (canvas.parentElement as HTMLElement | null) ?? document.body;
   let frameReady = false;
-  watchFrame(appEl, window, () => {
-    if (frameReady) render();
+  const disposeFrame = watchFrame(appEl, window, () => {
+    if (frameReady && !unmounted) render();
   });
 
   // ---- scene -------------------------------------------------------------------
-  const scene: ClashSceneHandle = createClashScene(
-    canvas,
-    {
+  shell.setSceneCallbacks({
       getBuild: buildView,
       onInstall(uid, slot) {
         installWithFeedback(uid, slot, slot === null);
@@ -1247,15 +1262,17 @@ function bootstrap(): void {
       onClashDone(result, snapshot) {
         finishClash(result, snapshot.time, liveToken);
       },
-    },
-    { locale: localeStore.get(), loader },
-  );
+  });
 
   // ---- hud ---------------------------------------------------------------------
   /** New run: same mode and level unless told otherwise. An unfinished run is reported as left. */
   const restart = (next: { mode?: PlayMode; level?: number } = {}): void => {
     reportLeave(run, false);
     run.ended = true;
+    if (clearTimer) {
+      clearTimeout(clearTimer);
+      clearTimer = null;
+    }
     if (next.mode) mode = next.mode;
     if (next.level !== undefined) level = Math.min(clampOverload(next.level), meta.overload);
     if (mode === 'daily') dailyDay = q.testDay ?? dateKeyUtc8(Date.now());
@@ -1395,13 +1412,14 @@ function bootstrap(): void {
         // The tap itself is the user gesture, so unlocking here never breaks the first-gesture rule.
         muted = !muted;
         synth.setMuted(muted);
-        writeMuted(muted);
+        shell.writeMuted(muted);
         if (!muted) {
           synth.unlock();
           synth.play('snap', 0.35);
         }
         render();
       },
+      ...(opts.onReturnToHub ? { onReturnToHub: opts.onReturnToHub } : {}),
       onRestart: () => restart(),
       onDaily() {
         restart({ mode: 'daily' });
@@ -1449,7 +1467,8 @@ function bootstrap(): void {
   });
 
   // Live language sync, also while the codex / certificate modals are open.
-  localeStore.subscribe((l) => {
+  const unsubLocale = localeStore.subscribe((l) => {
+    if (unmounted) return;
     scene.setLocale(l);
     hud.setLocale(l);
     scene.refreshBuild();
@@ -1457,9 +1476,9 @@ function bootstrap(): void {
   });
 
   // Keyboard: any key counts as a gesture; Space launches only when nothing else owns the keyboard.
-  window.addEventListener('keydown', (ev) => {
+  const onKeyDown = (ev: KeyboardEvent): void => {
     unlockAudio();
-    if (ev.code !== 'Space' || ev.repeat) return;
+    if (unmounted || ev.code !== 'Space' || ev.repeat) return;
     if (hud.isModalOpen()) return;
     const el = ev.target as HTMLElement | null;
     const tag = el?.tagName;
@@ -1467,9 +1486,13 @@ function bootstrap(): void {
     if (uiPhase !== 'build' || locked()) return;
     ev.preventDefault();
     requestLaunch();
-  });
+  };
+  window.addEventListener('keydown', onKeyDown);
 
-  window.addEventListener('resize', () => render());
+  const onResize = (): void => {
+    if (!unmounted) render();
+  };
+  window.addEventListener('resize', onResize);
 
   // ---- test bridge ----------------------------------------------------------------
   const stateOf = (): Rig0TestState => ({
@@ -1529,6 +1552,145 @@ function bootstrap(): void {
   frameReady = true;
   void ensureGhost(draft.round);
   refresh();
+
+  return {
+    unmount() {
+      unmounted = true;
+      reportLeave(run, false);
+      run.ended = true;
+      runId++;
+      liveToken = 0;
+      clashToken++;
+      certToken++;
+      if (noticeTimer) clearTimeout(noticeTimer);
+      if (clearTimer) clearTimeout(clearTimer);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+      unsubLocale();
+      disposeFrame();
+      hud.dispose();
+      synth.roar(0, 0);
+    },
+  };
+}
+
+function bootstrap(): void {
+  const canvas = document.getElementById('rig-canvas') as HTMLCanvasElement | null;
+  const hudRoot = document.getElementById('hud-root');
+  if (!canvas || !hudRoot) throw new Error('Missing #rig-canvas or #hud-root');
+
+  const q = parseQuery();
+  if (q.lab) {
+    bootLab(canvas, hudRoot, { testMode: q.testMode });
+    return;
+  }
+
+  const localeStore = createLocaleStore();
+  const synth = new BrawlerSynth();
+  const loader = createAssetLoader();
+  void loader.preloadReady();
+  const campaignStore = createCampaignStore({ memoryOnly: q.testMode });
+  const metaStore = createMetaStore({ memoryOnly: q.testMode, seed: q.testMeta ?? undefined });
+
+  const noop = (): void => undefined;
+  const IDLE_CALLBACKS: SceneCallbacks = {
+    getBuild: () => ({
+      round: 1,
+      chassis: 'standard',
+      loadout: {},
+      stars: {},
+      unlockedSlots: SLOT_IDS,
+      target: { kind: 'wall' },
+      conveyor: [],
+      guidedUid: null,
+      overclock: 1,
+      knobVisible: false,
+      leverLocked: true,
+      leverWiggle: false,
+      labelsVisible: false,
+      spotlight: false,
+      repair: false,
+      locale: localeStore.get(),
+      hubMode: true,
+    }),
+    onInstall: noop,
+    onMovePart: noop,
+    onHoverPart: noop,
+    onInspect: noop,
+    onDragState: noop,
+    onUninstall: noop,
+    onRemoveDenied: noop,
+    onDragHover: noop,
+    onLeverPull: noop,
+    onOverclockChange: noop,
+    onUserGesture: () => synth.unlock(),
+    onAudio: noop,
+    onRoar: noop,
+    onClashEvent: noop,
+    onClashFrame: noop,
+    onClashDone: noop,
+  };
+  let activeCallbacks: SceneCallbacks = IDLE_CALLBACKS;
+  const proxyCallbacks: SceneCallbacks = {
+    getBuild: () => activeCallbacks.getBuild(),
+    onInstall: (uid, slot) => activeCallbacks.onInstall(uid, slot),
+    onMovePart: (from, to) => activeCallbacks.onMovePart?.(from, to),
+    onHoverPart: (t) => activeCallbacks.onHoverPart?.(t),
+    onInspect: (t) => activeCallbacks.onInspect?.(t),
+    onDragState: (d) => activeCallbacks.onDragState?.(d),
+    onUninstall: (slot) => activeCallbacks.onUninstall?.(slot),
+    onRemoveDenied: (slot) => activeCallbacks.onRemoveDenied?.(slot),
+    onDragHover: (h) => activeCallbacks.onDragHover?.(h),
+    onLeverPull: () => activeCallbacks.onLeverPull(),
+    onOverclockChange: (v) => activeCallbacks.onOverclockChange(v),
+    onUserGesture: () => activeCallbacks.onUserGesture(),
+    onAudio: (c, i, s) => activeCallbacks.onAudio(c, i, s),
+    onRoar: (l, p) => activeCallbacks.onRoar(l, p),
+    onClashEvent: (e, side, pt) => activeCallbacks.onClashEvent(e, side, pt),
+    onClashFrame: (snap) => activeCallbacks.onClashFrame(snap),
+    onClashDone: (res, snap) => activeCallbacks.onClashDone(res, snap),
+  };
+
+  const scene = createClashScene(canvas, proxyCallbacks, { locale: localeStore.get(), loader });
+  const shell: AppShell = {
+    canvas,
+    hudRoot,
+    scene,
+    setSceneCallbacks(next) {
+      activeCallbacks = next;
+    },
+    loader,
+    synth,
+    localeStore,
+    campaignStore,
+    metaStore,
+    testMode: q.testMode,
+    seed: q.seed,
+    search: q.search,
+    testDay: q.testDay,
+    readMuted,
+    writeMuted,
+  };
+
+  let active: ModeHandle | null = null;
+  const openCampaign = (): void => {
+    active?.unmount();
+    activeCallbacks = IDLE_CALLBACKS;
+    active = mountCampaign(shell, { onEnterRogue: (initialMode) => openRogue(initialMode, true) });
+  };
+  const openRogue = (initialMode: PlayMode, fromHub: boolean): void => {
+    active?.unmount();
+    activeCallbacks = IDLE_CALLBACKS;
+    active = mountRogue(shell, q, {
+      initialMode,
+      ...(fromHub ? { onReturnToHub: openCampaign } : {}),
+    });
+  };
+
+  if (q.vs || q.rogue) openRogue('free', false);
+  else openCampaign();
 }
 
 bootstrap();

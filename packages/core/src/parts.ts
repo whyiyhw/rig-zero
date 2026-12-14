@@ -11,6 +11,7 @@ import {
   EXT_SLOT_IDS,
   PART_IDS,
   SLOT_IDS,
+  UNLOCKABLE_PART_IDS,
   type ChassisId,
   type Loadout,
   type MachineBuild,
@@ -83,11 +84,19 @@ export const PART_COUNT = PART_IDS.length;
 
 /** Lv.2 / Lv.3 durability and active-effect multiplier. */
 export const STAR_EFFECT_MULT = 1.35;
+/** Lv.3 multiplier for unlockable plain-stat parts (`bumper_pad`, `jet_skates`, `party_horn`), which carry no active perk. */
+export const UNLOCKABLE_STAR3_MULT = 1.55;
 /** Lv.2 / Lv.3 mass multiplier for every family except trickster. */
 export const STAR_MASS_MULT = 1.15;
 
 export function starEffectMult(star: StarLevel): number {
   return star >= 2 ? STAR_EFFECT_MULT : 1;
+}
+
+/** Part-aware effect multiplier: keeps `starEffectMult` unchanged while giving the 3 plain unlockables real ★3 scaling. */
+export function partStarMult(part: PartId, star: StarLevel): number {
+  if (star === 3 && (UNLOCKABLE_PART_IDS as readonly string[]).includes(part)) return UNLOCKABLE_STAR3_MULT;
+  return starEffectMult(star);
 }
 
 /** Trickster parts never gain mass when starred: the weight gap is their weapon. */
@@ -98,7 +107,7 @@ export function starMassMult(part: PartId, star: StarLevel): number {
 export function partMaxHp(part: PartId, star: StarLevel): number {
   // Cast anvil's Lv.3 perk raises durability to a flat 190.
   if (part === 'anvil' && star === 3) return 190;
-  return PART_SPECS[part].hp * starEffectMult(star);
+  return PART_SPECS[part].hp * partStarMult(part, star);
 }
 
 export function partMass(part: PartId, star: StarLevel): number {
@@ -106,11 +115,11 @@ export function partMass(part: PartId, star: StarLevel): number {
 }
 
 export function partThrust(part: PartId, star: StarLevel): number {
-  return PART_SPECS[part].thrust * starEffectMult(star);
+  return PART_SPECS[part].thrust * partStarMult(part, star);
 }
 
 export function partPower(part: PartId, star: StarLevel): number {
-  return PART_SPECS[part].power * starEffectMult(star);
+  return PART_SPECS[part].power * partStarMult(part, star);
 }
 
 /** Read-only numbers the info card shows for one part at one star level. */

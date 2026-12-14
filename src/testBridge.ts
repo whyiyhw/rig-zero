@@ -1,13 +1,42 @@
 /**
- * The read-only `window.__RIG0_TEST__` bridge, mounted only under `?test=1` (AGENTS.md hard line 3).
- * The run (`src/main.ts`) and the crash lab (`src/lab.ts`, `?lab=1`) each mount their own shape.
+ * Shared AppShell types and read-only `window.__RIG0_TEST__` bridges mounted under `?test=1`
+ * (AGENTS.md hard line 3). Rogue (`src/main.ts`), Crash Lab (`src/lab.ts`), and Campaign
+ * (`src/campaign.ts`) each publish their own typed read-only shape on mode mount/switch.
  */
-import type { ClashScreenPoints } from '@core/contracts';
-import type { Loadout, PartId, SlotId } from '@core/clashTypes';
+import type { BrawlerSynth, MusicPhase } from '@audio/brawlerSynth';
+import type { AssetLoader } from '@assets/loader';
+import type { CampaignSave } from '@core/campaign';
+import type { ClashSceneHandle, ClashScreenPoints, SceneCallbacks } from '@core/contracts';
+import type { ChassisId, Loadout, PartId, SlotId, StarLevel, StarMap } from '@core/clashTypes';
 import type { Locale } from '@core/i18n';
 import type { LabFail } from '@core/lab';
+import type { CampaignStore } from '@ui/campaignStorage';
 import type { LabStars } from '@ui/labStorage';
+import type { LocaleStore } from '@ui/locale';
+import type { MetaStore } from '@ui/metaStorage';
 import type { Rig0TestBridge } from './main';
+
+export interface ModeHandle {
+  unmount(): void;
+}
+
+export interface AppShell {
+  readonly canvas: HTMLCanvasElement;
+  readonly hudRoot: HTMLElement;
+  readonly scene: ClashSceneHandle;
+  setSceneCallbacks(callbacks: SceneCallbacks): void;
+  readonly loader: AssetLoader;
+  readonly synth: BrawlerSynth;
+  readonly localeStore: LocaleStore;
+  readonly campaignStore: CampaignStore;
+  readonly metaStore: MetaStore;
+  readonly testMode: boolean;
+  readonly seed: number;
+  readonly search: string;
+  readonly testDay: string | null;
+  readMuted(): boolean;
+  writeMuted(muted: boolean): void;
+}
 
 export type LabView = 'orders' | 'build' | 'clash' | 'result';
 
@@ -55,8 +84,45 @@ export interface LabTestBridge {
   getExport(): string;
 }
 
+export type CampaignView = 'hub' | 'build' | 'clash' | 'salvage' | 'result';
+
+export interface CampaignTestStatus {
+  readonly mode: 'campaign';
+  readonly locale: Locale;
+  readonly view: CampaignView;
+  readonly stageId: string | null;
+  readonly save: CampaignSave;
+  readonly filter: string;
+  readonly chassisId: ChassisId;
+  readonly loadout: Loadout;
+  readonly stars: StarMap;
+  readonly unlockedSlots: readonly SlotId[];
+  readonly conveyor: readonly { readonly uid: string; readonly part: PartId; readonly star: StarLevel }[];
+  readonly page: number;
+  readonly pages: number;
+  readonly overclock: number;
+  readonly conveyorStep: number;
+  readonly salvageOptions: readonly PartId[];
+  readonly lastResult: {
+    readonly stageId: string;
+    readonly cleared: boolean;
+    readonly stars: readonly [boolean, boolean, boolean];
+    readonly fail: LabFail | null;
+    readonly replayMatches: boolean | null;
+  } | null;
+  readonly audioPhase: MusicPhase | null;
+}
+
+export interface CampaignTestBridge {
+  getStatus(): CampaignTestStatus;
+  getScreenPoints(): ClashScreenPoints;
+  getConsoleHeight(): number;
+  isModalOpen(): boolean;
+  getView(): CampaignView;
+}
+
 declare global {
   interface Window {
-    __RIG0_TEST__?: Rig0TestBridge | LabTestBridge;
+    __RIG0_TEST__?: Rig0TestBridge | LabTestBridge | CampaignTestBridge;
   }
 }

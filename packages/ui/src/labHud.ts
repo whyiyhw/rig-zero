@@ -4,7 +4,22 @@
  * label comes from `MESSAGES[locale].lab`. Plan §3.4-§3.6.
  */
 import { CLASH_TICK_HZ, HAMMER_KNOCK_MULT, TRACK_HALF } from '@core/clash';
-import { formatMessage, LOCALES, MESSAGES, type Locale } from '@core/i18n';
+import {
+  SLOT_IDS,
+  type ChassisId,
+  type Loadout,
+  type PartFamily,
+  type PartId,
+  type SlotId,
+  type StarMap,
+  type TrackMod,
+} from '@core/clashTypes';
+import {
+  type CampaignRuleCheck,
+  type CampaignSave,
+  type CampaignStage,
+  type PrototypeSourceId,
+} from '@core/campaign';
 import {
   labCapacity,
   type LabAdvice,
@@ -16,8 +31,10 @@ import {
   type LabLevel,
   type LabOcNudge,
   type LabRuleCheck,
+  type LabWin,
   type StarRule,
 } from '@core/lab';
+import { formatMessage, LOCALES, MESSAGES, type Locale } from '@core/i18n';
 import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf } from '@core/parts';
 import {
   LAB_BOARD_H,
@@ -47,6 +64,47 @@ export interface LabOrderCard {
   readonly best: LabStars | undefined;
   /** The first order not cleared yet: gets the "resume" mark. */
   readonly resume?: boolean;
+}
+
+/** Mode-neutral stage brief (shared between Crash Lab and Campaign stages). */
+export interface StageBriefView {
+  readonly id: string;
+  readonly title: string;
+  readonly rivalTag: string;
+  readonly line: string;
+  readonly win: LabWin;
+  readonly stars: readonly StarRule[];
+  readonly capacity: number;
+  readonly trackMod?: TrackMod;
+  readonly isConveyor?: boolean;
+}
+
+export function stageBriefFromLab(locale: Locale, level: LabLevel): StageBriefView {
+  const c = MESSAGES[locale].lab.clients[level.client];
+  return {
+    id: level.id,
+    title: c.name,
+    rivalTag: c.car,
+    line: c.line,
+    win: level.win,
+    stars: level.stars,
+    capacity: labCapacity(level),
+  };
+}
+
+export function stageBriefFromCampaign(locale: Locale, stage: CampaignStage, capacity = 4): StageBriefView {
+  const info = MESSAGES[locale].campaign.stages[stage.id];
+  return {
+    id: stage.id,
+    title: info?.name ?? stage.enemyName,
+    rivalTag: stage.enemyName,
+    line: info?.line ?? '',
+    win: stage.win,
+    stars: stage.stars,
+    capacity,
+    trackMod: stage.trackMod,
+    isConveyor: stage.mode === 'conveyor',
+  };
 }
 
 export interface LabPoint {
@@ -203,41 +261,54 @@ export function renderOrders(locale: Locale, s: Extract<LabHudState, { view: 'or
  * on the result panel).
  */
 export function renderStarRows(locale: Locale, level: LabLevel, got: readonly boolean[] | undefined, tail: readonly string[] = []): string {
+  return renderBriefStarRows(locale, stageBriefFromLab(locale, level), got, tail);
+}
+
+export function renderBriefStarRows(locale: Locale, brief: StageBriefView, got: readonly boolean[] | undefined, tail: readonly string[] = []): string {
   const L = MESSAGES[locale].lab;
   const row = (on: boolean, tag: string, text: string, extra = ''): string =>
     `<div class="lab-star${on ? ' is-got' : ''}">${starSvg(on, 18)}<span class="lab-star__tag">${esc(tag)}</span><span class="lab-star__text">${esc(text)}${extra}</span></div>`;
-  const cap = `<span class="lab-star__cap"> · ${esc(formatMessage(L.slotCap, { n: labCapacity(level) }))}</span>`;
+  const cap = `<span class="lab-star__cap"> · ${esc(formatMessage(L.slotCap, { n: brief.capacity }))}</span>`;
   return (
-    `<div class="lab-stars">${row(!!got?.[0], L.mainGoal, L.goal[level.win], cap)}` +
-    level.stars.map((rule, i) => row(!!got?.[i + 1], L.bonus, labExtraText(locale, rule), tail[i] ?? '')).join('') +
+    `<div class="lab-stars">${row(!!got?.[0], L.mainGoal, L.goal[brief.win], cap)}` +
+    brief.stars.map((rule, i) => row(!!got?.[i + 1], L.bonus, labExtraText(locale, rule), tail[i] ?? '')).join('') +
     `</div>`
   );
 }
 
 /** Order-board head: who the rival is and what the client says, with the star badge on the right. */
 export function renderBoard(locale: Locale, level: LabLevel, best: LabStars | undefined, open: boolean): string {
+  return renderBriefBoard(locale, stageBriefFromLab(locale, level), best, open);
+}
+
+export function renderBriefBoard(locale: Locale, brief: StageBriefView, best: LabStars | undefined, open: boolean, extraChipsHtml = ''): string {
   const L = MESSAGES[locale].lab;
-  const c = L.clients[level.client];
   const got = best ?? NO_STARS;
-  const slots = labStarSlots(level.stars.length);
-  const label = bestLabel(locale, level.stars.length, got);
+  const slots = labStarSlots(brief.stars.length);
+  const label = bestLabel(locale, brief.stars.length, got);
+  const tags = extraChipsHtml ? `<span class="cmp-tags">${extraChipsHtml}</span>` : '';
   return (
-    `<div class="lab-board__row"><span class="lab-board__rival">${iconSvg(RIVAL_ICON)}<b>${esc(L.rival)} ${esc(c.car)}</b></span>` +
+    `<div class="lab-board__row"><span class="lab-board__rival">${iconSvg(RIVAL_ICON)}<b>${esc(L.rival)} ${esc(brief.rivalTag)}</b></span>` +
+    tags +
     `<button class="lab-badge" type="button" data-act="stars" aria-expanded="${open}" aria-label="${esc(`${L.starsTitle} ${label}`)}">` +
     `<span class="lab-badge__stars">${got.slice(0, slots).map((on) => starSvg(on, 20)).join('')}</span><em>${esc(label)}</em><i aria-hidden="true">${open ? '▴' : '▾'}</i></button></div>` +
-    `<div class="lab-board__quote">${esc(c.line)}</div>`
+    `<div class="lab-board__quote">${esc(brief.line)}</div>`
   );
 }
 
 /** The star badge's drop-down: every star with its rule, extra requests checked against the current build. */
 export function renderStarPop(locale: Locale, level: LabLevel, best: LabStars | undefined, checks: readonly LabRuleCheck[]): string {
+  return renderBriefStarPop(locale, stageBriefFromLab(locale, level), best, checks);
+}
+
+export function renderBriefStarPop(locale: Locale, brief: StageBriefView, best: LabStars | undefined, checks: readonly LabRuleCheck[]): string {
   const L = MESSAGES[locale].lab;
   const note = (c: LabRuleCheck | undefined): string =>
     c ? `<span class="lab-check is-${c}">${esc(c === 'ok' ? L.checkOk : c === 'over' ? L.checkOver : L.checkPending)}</span>` : '';
   return (
     `<div class="lab-pop__title">${esc(L.starsTitle)}</div>` +
-    renderStarRows(locale, level, best, level.stars.map((_, i) => note(checks[i]))) +
-    `<div class="lab-pop__foot">${esc(level.stars.length === 0 ? L.teachOnlyStar : L.bonusLocked)}</div>`
+    renderBriefStarRows(locale, brief, best, brief.stars.map((_, i) => note(checks[i]))) +
+    `<div class="lab-pop__foot">${esc(brief.stars.length === 0 ? L.teachOnlyStar : L.bonusLocked)}</div>`
   );
 }
 
@@ -252,10 +323,14 @@ export function renderBeat(locale: Locale, beat: LabBeat): string {
 
 /** Post-clash timeline; the deciding event closes it when the order was cleared. */
 export function renderTimeline(locale: Locale, level: LabLevel, beats: readonly LabBeat[], judgement: LabJudgement): string {
+  return renderBriefTimeline(locale, stageBriefFromLab(locale, level), beats, judgement);
+}
+
+export function renderBriefTimeline(locale: Locale, brief: StageBriefView, beats: readonly LabBeat[], judgement: LabJudgement): string {
   const L = MESSAGES[locale].lab;
   const lines = beats.map((b) => `<li>${esc(renderBeat(locale, b))}</li>`);
   if (judgement.cleared && judgement.tick !== null) {
-    lines.push(`<li class="is-end">${esc(formatMessage(L.beatAt, { t: secs(judgement.tick), beat: level.win === 'out' ? L.endOut : L.endCore }))}</li>`);
+    lines.push(`<li class="is-end">${esc(formatMessage(L.beatAt, { t: secs(judgement.tick), beat: brief.win === 'out' ? L.endOut : L.endCore }))}</li>`);
   }
   if (lines.length === 0) lines.push(`<li>${esc(L.timelineEmpty)}</li>`);
   return `<ol class="lab-timeline">${lines.join('')}</ol>`;
@@ -410,6 +485,21 @@ export function renderResult(locale: Locale, s: Extract<LabHudState, { view: 're
 
 /** Rail readout during the clash: both cars on the rail with an identity legend, distance to the edge or the core bar. */
 export function renderTrack(locale: Locale, s: Extract<LabHudState, { view: 'clash' }>, swap = false): string {
+  return renderBriefTrack(locale, s.level.win, s, swap);
+}
+
+export function renderBriefTrack(
+  locale: Locale,
+  win: LabWin,
+  s: {
+    readonly playerX: number;
+    readonly enemyX: number | null;
+    readonly coreHp: number | null;
+    readonly intro?: unknown;
+    readonly overclock?: number;
+  },
+  swap = false,
+): string {
   const L = MESSAGES[locale].lab;
   const pos = (x: number): string => `${(((x + TRACK_HALF) / (2 * TRACK_HALF)) * 100).toFixed(1)}%`;
   const playerCls = swap ? 'is-enemy' : 'is-player';
@@ -429,7 +519,7 @@ export function renderTrack(locale: Locale, s: Extract<LabHudState, { view: 'cla
     (!s.intro ? `<span class="lab-key is-watch">${EYE_SVG}<em>${esc(L.watchingShort)}</em></span>` : '') +
     `</div>`;
   const ocLabel = s.overclock !== undefined ? formatMessage(L.ocUsed, { v: s.overclock.toFixed(2) }) : '';
-  if (s.level.win === 'core') {
+  if (win === 'core') {
     const hp = Math.max(0, Math.min(1, s.coreHp ?? 1));
     const ocTag = ocLabel ? `<span class="lab-track__oc">${esc(ocLabel)}</span>` : '';
     return `${rail}<div class="lab-track__row">${legend}<div class="lab-track__core"><span>${esc(L.coreBar)}</span><span class="lab-track__hp"><i style="width:${(hp * 100).toFixed(0)}%"></i></span>${ocTag}</div></div>`;
@@ -655,9 +745,13 @@ export function goalAnimCss(): string {
  * draws nothing (retest baseline).
  */
 export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 'frame1' | 'frame2' | 'frame3' | 'none' = 'a'): string {
+  return renderBriefGoalStrip(locale, level.win, variant);
+}
+
+export function renderBriefGoalStrip(locale: Locale, winGoal: LabWin, variant: 'a' | 'frame1' | 'frame2' | 'frame3' | 'none' = 'a'): string {
   if (variant === 'none') return '';
   const L = MESSAGES[locale].lab;
-  const core = level.win === 'core';
+  const core = winGoal === 'core';
   const scene = (g: GoalGeom, cls: string): string => {
     const coreBits = core
       ? { ok: hexCore.ok(g.carW / 2, g.carH / 2), crack: hexCore.crack(g.carW / 2, g.carH / 2), pulse: hexCore.pulse(g.carW / 2, g.carH / 2), nocount: `<g class="lg-nocount" transform="translate(${g.railX1 + 26},${g.railY - 10})"><path d="M-8 -8L8 8M8 -8L-8 8" stroke="#c0261b" stroke-width="4" stroke-linecap="round"/></g>` }
@@ -668,7 +762,7 @@ export function renderGoalStrip(locale: Locale, level: LabLevel, variant: 'a' | 
       : victorySignal(g.carW / 2, -30);
     const duck = `<g transform="translate(${g.carW - 6},-10)"><circle r="5.5" fill="#ffd000" stroke="#141416" stroke-width="1.5"/><path d="M4.5 -1.5l6 1.5l-6 1.5Z" fill="#ff9a2a" stroke="#141416" stroke-width="1"/><circle cx="1.6" cy="-1.8" r="1" fill="#141416"/></g>`;
     return (
-      `<svg class="lg-svg ${cls}" viewBox="0 0 ${g.w} ${g.h}" role="img" aria-label="${esc(L.goal[level.win])}">` +
+      `<svg class="lg-svg ${cls}" viewBox="0 0 ${g.w} ${g.h}" role="img" aria-label="${esc(L.goal[winGoal])}">` +
       `<g transform="translate(10,10)"><path d="M0 0V14" stroke="#55575c" stroke-width="2"/><path d="M0 0h11l-3.5 4.5L11 9H0Z" fill="#55575c"/></g>` +
       `<rect x="${g.railX0}" y="${g.railY}" width="${g.railX1 - g.railX0}" height="6" rx="2" fill="#77797e"/>` +
       `<rect class="lab-goal__pit" x="${g.railX1}" y="${g.railY + 4}" width="${g.w - g.railX1 - 6}" height="${g.h - g.railY - 12}" fill="#050607" stroke="#6a6e76" stroke-width="2"/>` +
@@ -1320,6 +1414,651 @@ export function createLabHud(
     isModalOpen: () => langOpen,
     resultHeight: () => height(result),
     topHeight: () => height(top) + (track.style.display === 'none' ? 0 : height(track) + 4),
+    dispose() {
+      if (bubbleTimer) clearTimeout(bubbleTimer);
+      if (pipTimer) clearTimeout(pipTimer);
+      doc.removeEventListener('pointerdown', onDocPointerDown);
+      doc.removeEventListener('keydown', onDocKeyDown);
+      root.remove();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Campaign stage HUD (reuses LAB_CSS + StageBriefView with filter/chassis/star-step/rewards)
+// ---------------------------------------------------------------------------
+
+export type CampaignPartFilter = 'all' | PartFamily;
+
+export type CampaignStageHudState =
+  | {
+      readonly view: 'build';
+      readonly stage: CampaignStage;
+      readonly brief: StageBriefView;
+      readonly best: LabStars | undefined;
+      readonly save: CampaignSave;
+      readonly chassisId: ChassisId;
+      readonly loadout: Loadout;
+      readonly slotStars: StarMap;
+      readonly checks: readonly CampaignRuleCheck[];
+      readonly filter: CampaignPartFilter;
+      readonly page: number;
+      readonly pages: number;
+      readonly mounted: number;
+      readonly overclock: number;
+      readonly consoleHeight: number;
+      readonly enemyNewParts: readonly PartId[];
+      readonly canLaunch: boolean;
+      readonly focus?: boolean;
+      readonly conveyorStep?: number;
+      readonly conveyorPicks?: readonly PartId[];
+    }
+  | {
+      readonly view: 'clash';
+      readonly stage: CampaignStage;
+      readonly brief: StageBriefView;
+      readonly playerX: number;
+      readonly enemyX: number | null;
+      readonly coreHp: number | null;
+      readonly intro?: { readonly you: LabPoint | null; readonly rival: LabPoint | null } | null;
+      readonly overclock?: number;
+      readonly beat?: string | null;
+    }
+  | {
+      readonly view: 'result';
+      readonly stage: CampaignStage;
+      readonly brief: StageBriefView;
+      readonly best: LabStars;
+      readonly shot: LabShotView;
+      readonly prev: LabShotView | null;
+      readonly fail: LabFail | null;
+      readonly timeline: readonly LabBeat[];
+      readonly overclock: number;
+      readonly hasNext: boolean;
+      readonly advice: LabAdvice | null;
+      readonly settlement?: {
+        readonly scrapGained: number;
+        readonly prototypeAdded: PrototypeSourceId | null;
+        readonly chassisAdded: ChassisId | null;
+        readonly phase1CertifiedNow: boolean;
+      } | null;
+    };
+
+export interface CampaignStageHudActions {
+  onBackToHub?(): void;
+  onSetFilter?(filter: CampaignPartFilter): void;
+  onSelectChassis?(chassis: ChassisId): void;
+  onStepSlotStar?(slot: SlotId): void;
+  onPage?(delta: number): void;
+  onOverclock?(value: number): void;
+  onLaunch?(): void;
+  onAgain?(): void;
+  onTune?(): void;
+  onNext?(): void;
+  onToggleMute?(): void;
+  onLocaleChange?(locale: Locale): void;
+}
+
+export interface CampaignStageHud {
+  readonly element: HTMLElement;
+  render(state: CampaignStageHudState, muted: boolean): void;
+  notice(text: string | null): void;
+  flashPips(): void;
+  bubble(text: string, x: number, y: number): void;
+  setLocale(locale: Locale): void;
+  isModalOpen(): boolean;
+  reserveHeight(): number;
+  topHeight(): number;
+  resultHeight(): number;
+  dispose(): void;
+}
+
+const CMP_STYLE_ID = 'cmp-stage-styles';
+const CMP_CSS = `
+.cmp-stitle { margin-left: 8px; font-weight: 900; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-role="campaign-stage-hud"] .lab-board__rival { flex: 0 1 auto; }
+.cmp-tags { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.cmp-tag { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 900; border: 1.5px solid #141416; background: #fff7cf; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmp-tag.is-mod { background: #ffe0b2; }
+.cmp-tag.is-conv { background: #dcedc8; }
+.cmp-tag.is-new { background: #ffd000; }
+.cmp-controls {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 3px 6px;
+  background: rgba(244, 244, 239, 0.95);
+  border: 2px solid #141416;
+  border-radius: 9px;
+  pointer-events: auto;
+  z-index: 15;
+}
+.cmp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cmp-pillbtn {
+  min-height: 24px;
+  padding: 1px 7px;
+  border-radius: 7px;
+  border: 1.5px solid #141416;
+  background: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  color: #141416;
+  cursor: pointer;
+}
+.cmp-pillbtn.is-on { background: #141416; color: #ffd000; }
+.cmp-pillbtn.is-star { background: #fff2b2; }
+.cmp-convline { font-size: 12px; font-weight: 800; color: #141416; }
+.cmp-rewards { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmp-rew { padding: 4px 10px; border-radius: 8px; border: 2px solid #141416; background: #fff2b2; font-size: 12px; font-weight: 900; }
+.cmp-rew.is-cert { width: 100%; background: #dcedc8; }
+@media (max-width: 520px) {
+  [data-role="campaign-stage-hud"] .lab-board { height: auto; padding-top: 4px; padding-bottom: 4px; }
+  [data-role="campaign-stage-hud"] .lab-board__row { flex-wrap: wrap; row-gap: 2px; }
+  [data-role="campaign-stage-hud"] .lab-board__quote { white-space: nowrap; display: block; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; }
+  .cmp-tags { order: 3; flex: 1 1 100%; }
+}
+@media (max-width: 440px) {
+  .cmp-controls { left: 6px; right: 6px; padding: 4px 6px; gap: 4px; }
+  .cmp-pillbtn { min-height: 26px; padding: 1px 6px; font-size: 10px; }
+  .lab-board__rival { min-width: 0; font-size: 13px; overflow: hidden; }
+  .lab-board__rival b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lab-bar .pb-btn--primary { padding: 0 12px; white-space: nowrap; flex: none; }
+}
+`;
+
+export function renderCampaignStageResult(locale: Locale, s: Extract<CampaignStageHudState, { view: 'result' }>): string {
+  const M = MESSAGES[locale];
+  const L = M.lab;
+  const C = M.campaign;
+  const U = M.units;
+  const j = s.shot.judgement;
+  const slots = labStarSlots(s.brief.stars.length);
+  const thisCount = countStars(j.stars, slots);
+  const verdict = j.cleared ? L.cleared : s.fail ? L.fail[s.fail] : L.notCleared;
+  const stepMs = (i: number): number => LAB_STAR_FILL_MS.first + i * LAB_STAR_FILL_MS.gap;
+  const starRow = j.cleared
+    ? Array.from({ length: slots }, (_, i) => {
+        const delay = j.stars[i] ? ` style="animation-delay:${stepMs(i)}ms"` : '';
+        return starSvg(!!j.stars[i], 26, delay);
+      }).join('')
+    : `${LOCK_SVG}${starSvg(false, 26)}`;
+  const bestLabelText = s.brief.stars.length === 0 ? '' : formatMessage(L.bestOf, { n: countStars(s.best ?? NO_STARS, slots), max: slots });
+  const head =
+    `<div class="lab-result__head"><div class="lab-result__verdict${j.cleared ? ' is-ok' : ''}">${esc(verdict)}</div>` +
+    `<div class="lab-result__stars"><span class="lab-result__this">${starRow}</span>` +
+    `<span class="lab-result__n">${esc(formatMessage(L.thisOf, { n: thisCount, max: slots }))}</span>` +
+    (bestLabelText ? `<span class="lab-result__best">${esc(bestLabelText)}</span>` : '') +
+    `</div></div>`;
+
+  const rewParts: string[] = [];
+  if (s.settlement) {
+    if (s.settlement.scrapGained > 0) rewParts.push(`<span class="cmp-rew">${esc(formatMessage(C.scrapRewardChip, { n: s.settlement.scrapGained }))}</span>`);
+    if (s.settlement.prototypeAdded) {
+      rewParts.push(`<span class="cmp-rew">${esc(formatMessage(C.protoRewardBanner, { name: C.protoNames[s.settlement.prototypeAdded] }))}</span>`);
+    }
+    if (s.settlement.chassisAdded) {
+      rewParts.push(`<span class="cmp-rew">${esc(formatMessage(C.chassisRewardBanner, { name: M.chassis[s.settlement.chassisAdded].name }))}</span>`);
+    }
+    if (s.settlement.phase1CertifiedNow) {
+      rewParts.push(`<div class="cmp-rew is-cert"><b>${esc(C.phase1CertTitle)}</b> · ${esc(C.phase1CertDesc)}</div>`);
+    }
+  }
+  const rewHtml = rewParts.length > 0 ? `<div class="cmp-rewards">${rewParts.join('')}</div>` : '';
+
+  const reads =
+    `<div class="lab-result__reads"><span class="lab-read">${esc(formatMessage(L.readOc, { v: s.overclock.toFixed(2) }))}</span>` +
+    (!j.cleared ? `<span class="lab-read">${esc(s.shot.closest <= 0.15 ? L.atEdge : formatMessage(L.readEdge, { d: s.shot.closest.toFixed(1) }))}</span>` : '') +
+    `</div>`;
+  const adv = !j.cleared && s.advice ? s.advice : null;
+  const advSketch = adv && adv.kind === 'nudge' ? nudgeSketch(adv.nudge) : adv && adv.kind === 'almost' ? nudgeSketch({ steps: 1, target: 0 }) : '';
+  const advice = adv ? `<div class="lab-advice${adv.kind === 'red' ? ' is-red' : ''}">${advSketch}<span class="lab-advice__text">${esc(adviceText(locale, adv))}</span></div>` : '';
+  const rows = renderBriefStarRows(locale, s.brief, j.cleared ? j.stars : undefined);
+  const tune = adviceIsTune(s.advice ?? null);
+  const buttons = j.cleared
+    ? `<div class="lab-result__btns">` +
+      (s.hasNext ? `<button class="pb-btn pb-btn--primary" type="button" data-act="next">${esc(L.next)}</button>` : '') +
+      `<button class="pb-btn${s.hasNext ? '' : ' pb-btn--primary'}" type="button" data-act="again">${esc(L.retry)}</button>` +
+      `<button class="pb-btn" type="button" data-act="hub">${esc(C.backToHub)}</button></div>`
+    : `<div class="lab-result__btns">` +
+      (tune
+        ? `<button class="pb-btn pb-btn--primary" type="button" data-act="tune">${esc(L.tune)}</button><button class="pb-btn" type="button" data-act="again">${esc(L.again)}</button>`
+        : `<button class="pb-btn pb-btn--primary" type="button" data-act="again">${esc(L.again)}</button>`) +
+      `<button class="pb-btn" type="button" data-act="hub">${esc(C.backToHub)}</button></div>`;
+  const more =
+    `<details class="lab-result__more"><summary>${esc(L.timeline)}</summary>` +
+    `<div class="lab-result__reads"><span class="lab-read">${esc(formatMessage(L.actualMass, { kg: j.mass }))}</span><span class="lab-read">${esc(formatMessage(L.actualParts, { n: j.parts }))}</span><span class="lab-read">${esc(j.tick !== null ? `${secs(j.tick)}${U.seconds}` : '—')}</span></div>` +
+    `<div class="lab-result__cols">${renderBriefTimeline(locale, s.brief, s.timeline, j)}${renderCompare(locale, s.shot, s.prev)}</div></details>`;
+  return `${head}${rewHtml}${reads}${advice}${rows}${buttons}${more}`;
+}
+
+export function createCampaignStageHud(
+  parent: HostElement,
+  options: {
+    readonly locale?: Locale;
+    readonly actions?: CampaignStageHudActions;
+    readonly persistLocale?: (l: Locale) => void;
+  } = {},
+): CampaignStageHud {
+  ensureStyles(parent);
+  const doc = parent.ownerDocument;
+  if (!doc.getElementById?.(LAB_STYLE_ID)) {
+    const s1 = doc.createElement('style');
+    s1.id = LAB_STYLE_ID;
+    s1.textContent = LAB_CSS;
+    doc.head?.appendChild(s1);
+  }
+  if (!doc.getElementById?.(CMP_STYLE_ID)) {
+    const s2 = doc.createElement('style');
+    s2.id = CMP_STYLE_ID;
+    s2.textContent = CMP_CSS;
+    doc.head?.appendChild(s2);
+  }
+  const actions = options.actions ?? {};
+  const persist = options.persistLocale ?? setSharedLocale;
+  let locale: Locale = options.locale ?? getLocale();
+  let state: CampaignStageHudState | null = null;
+  let muted = false;
+  let langOpen = false;
+  let starsOpen = false;
+  let starsFor: string | null = null;
+  let noticeText: string | null = null;
+
+  const root = doc.createElement('div');
+  root.className = 'lab-hud';
+  root.setAttribute('data-role', 'campaign-stage-hud');
+  const make = (cls: string): HTMLElement => {
+    const el = doc.createElement('div');
+    el.className = cls;
+    root.appendChild(el);
+    return el;
+  };
+  const sub = (host: HTMLElement, tag: string, cls: string): HTMLElement => {
+    const el = doc.createElement(tag);
+    el.className = cls;
+    host.appendChild(el);
+    return el;
+  };
+  const top = make('lab-top');
+  const boardWrap = make('lab-boardwrap');
+  const board = sub(boardWrap, 'div', 'lab-board');
+  const goal = sub(boardWrap, 'div', 'lab-goal');
+  const goalCap = sub(boardWrap, 'div', 'lab-goalcap');
+  const starPop = sub(boardWrap, 'div', 'lab-pop');
+  const controls = make('cmp-controls');
+  const ocRow = make('pb-oc');
+  ocRow.classList.add('lab-oc');
+  const ocHead = sub(ocRow, 'div', 'lab-oc__head');
+  const ocRail = sub(ocRow, 'div', 'lab-oc__rail');
+  const ocRange = doc.createElement('input') as HTMLInputElement;
+  ocRange.type = 'range';
+  ocRange.className = 'pb-oc__range';
+  ocRange.min = '0';
+  ocRange.max = String(OVERCLOCK_DETENTS - 1);
+  ocRange.step = '1';
+  ocRange.value = '0';
+  ocRail.appendChild(ocRange);
+  sub(ocRail, 'span', 'lab-oc__mark');
+  const ocTip = sub(ocRow, 'div', 'lab-oc__tip');
+  const bar = make('lab-bar');
+  const track = make('lab-track');
+  const ticker = make('lab-ticker');
+  const result = make('lab-result');
+  const noticeEl = make('lab-notice');
+  const tagYou = make('lab-tag is-player');
+  const tagRival = make('lab-tag is-enemy');
+  const watch = make('lab-watch');
+  const bubbleEl = make('lab-bubble');
+  const upright = make('pb-upright');
+  const langEl = make('pb-lang__sheet');
+
+  let bubbleTimer: ReturnType<typeof setTimeout> | null = null;
+  let pipTimer: ReturnType<typeof setTimeout> | null = null;
+  let ocDragging = false;
+
+  const cache = new WeakMap<HTMLElement, string>();
+  const put = (el: HTMLElement, html: string): void => {
+    if (cache.get(el) === html) return;
+    cache.set(el, html);
+    el.innerHTML = html;
+  };
+  const show = (el: HTMLElement, on: boolean, display = 'flex'): void => {
+    el.style.display = on ? display : 'none';
+  };
+
+  const renderControlsHtml = (s: Extract<CampaignStageHudState, { view: 'build' }>): string => {
+    const M = MESSAGES[locale];
+    const C = M.campaign;
+    if (s.stage.mode === 'conveyor') {
+      const done = (s.conveyorStep ?? 0) >= 2;
+      const line = done
+        ? C.conveyorReady
+        : formatMessage(C.conveyorPrompt, { parts: (s.conveyorPicks ?? []).map((p) => M.parts[p].name).join(' / ') });
+      return `<div class="cmp-convline">${esc(line)}</div>`;
+    }
+    const families: readonly CampaignPartFilter[] = ['all', 'propulsion', 'front', 'core', 'toy'];
+    const filterBtns = families
+      .map((f) => {
+        const lbl = f === 'all' ? C.filterAll : C.filterLabels[f];
+        return `<button class="cmp-pillbtn${s.filter === f ? ' is-on' : ''}" type="button" data-act="filter" data-arg="${f}">${esc(lbl)}</button>`;
+      })
+      .join('');
+    const chassisBtns = s.save.chassis
+      .map((cid) => `<button class="cmp-pillbtn${s.chassisId === cid ? ' is-on' : ''}" type="button" data-act="chassis" data-arg="${cid}">${esc(M.chassis[cid].name)}</button>`)
+      .join('');
+    const starBtns = SLOT_IDS.flatMap((slot) => {
+      const part = s.loadout[slot];
+      const maxStar = part ? (s.save.inventory[part]?.star ?? 1) : 1;
+      if (!part || maxStar <= 1) return [];
+      const curStar = Math.min(maxStar, s.slotStars[slot] ?? maxStar);
+      return [
+        `<button class="cmp-pillbtn is-star" type="button" data-act="stepStar" data-arg="${slot}" title="${esc(formatMessage(C.starOverrideHint, { max: maxStar }))}">` +
+          `${esc(formatMessage(C.slotStarBtn, { slot: M.slot[slot], star: curStar }))}</button>`,
+      ];
+    }).join('');
+    return `<div class="cmp-row">${filterBtns}</div><div class="cmp-row">${chassisBtns}${starBtns}</div>`;
+  };
+
+  const paintIntro = (clash: CampaignStageHudState | null): void => {
+    const M = MESSAGES[locale];
+    const intro = clash?.view === 'clash' ? (clash.intro ?? null) : null;
+    put(watch, esc(M.lab.watching));
+    put(tagYou, esc(M.lab.you));
+    put(tagRival, esc(M.lab.rival));
+    for (const el of [watch, tagYou, tagRival]) el.classList.toggle('is-on', !!intro);
+    if (!clash || clash.view !== 'clash') {
+      for (const el of [watch, tagYou, tagRival]) el.style.display = 'none';
+      return;
+    }
+    watch.style.display = 'block';
+    if (intro) watch.style.top = `${Math.round(track.getBoundingClientRect().bottom + 6)}px`;
+    const floor = intro ? watch.getBoundingClientRect().bottom + 4 : 0;
+    const place = (el: HTMLElement, at: LabPoint | null): DOMRect | null => {
+      el.style.display = at ? 'block' : 'none';
+      if (!at) return null;
+      el.style.left = `${Math.round(at.x)}px`;
+      el.style.top = `${Math.round(Math.max(at.y - tagLiftPx(), floor))}px`;
+      return el.getBoundingClientRect();
+    };
+    if (!intro) return;
+    const a = place(tagYou, intro.you);
+    const b = place(tagRival, intro.rival);
+    if (a && b && a.right > b.left && b.right > a.left && a.bottom > b.top && b.bottom > a.top) {
+      const [l, r, le, re] = a.left <= b.left ? [a, b, tagYou, tagRival] : [b, a, tagRival, tagYou];
+      const shift = Math.ceil((l.right - r.left) / 2) + 3;
+      le.style.left = `${Math.round(parseFloat(le.style.left) - shift)}px`;
+      re.style.left = `${Math.round(parseFloat(re.style.left) + shift)}px`;
+    }
+  };
+
+  const paint = (): void => {
+    const s = state;
+    const M = MESSAGES[locale];
+    const L = M.lab;
+    const C = M.campaign;
+    const title = s
+      ? `<button class="pb-btn" type="button" data-act="hub" aria-label="${esc(C.backToHub)}">◀</button><span class="cmp-stitle">${esc(s.brief.id)} · ${esc(s.brief.title)}</span>`
+      : '';
+    put(top, `<div class="lab-top__title">${title}</div><div class="lab-top__util">${renderLangButton(locale, langOpen)}${renderMuteButton(locale, muted)}</div>`);
+    put(langEl, langOpen ? renderLangSheet(locale) : '');
+    langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
+    put(noticeEl, noticeText ? esc(noticeText) : '');
+    show(noticeEl, !!noticeText, 'block');
+
+    const build = s?.view === 'build' ? s : null;
+    root.className = `lab-hud${build ? ' pb-hud--prep' : ''}`;
+    goal.className = build?.brief.win === 'core' ? 'lab-goal is-core' : 'lab-goal';
+    put(upright, `<span class="pb-upright__icon" aria-hidden="true"></span><span>${esc(M.info.holdUpright)}</span>`);
+    if (!build || starsFor !== build.stage.id) starsOpen = false;
+    starsFor = build ? build.stage.id : null;
+
+    show(boardWrap, !!build);
+    show(controls, !!build);
+    show(ocRow, !!build);
+    show(bar, !!build);
+
+    if (build) {
+      const deck = Math.round(build.consoleHeight);
+      const chips: string[] = [];
+      if (build.brief.trackMod) {
+        chips.push(`<span class="cmp-tag is-mod" title="${esc(C.trackMods[build.brief.trackMod].desc)}">${esc(C.trackMods[build.brief.trackMod].name)}</span>`);
+      }
+      if (build.stage.mode === 'conveyor') {
+        chips.push(`<span class="cmp-tag is-conv">${esc(formatMessage(C.conveyorPickStep, { step: Math.min(2, (build.conveyorStep ?? 0) + 1) }))}</span>`);
+      }
+      if (build.enemyNewParts.length > 0) {
+        const names = build.enemyNewParts.map((p) => M.parts[p].name).join(' / ');
+        chips.push(`<span class="cmp-tag is-new">${esc(formatMessage(C.enemyNewHint, { parts: names }))}</span>`);
+      }
+      put(board, renderBriefBoard(locale, build.brief, build.best, starsOpen, chips.join('')));
+      put(goal, renderBriefGoalStrip(locale, build.brief.win, 'a'));
+      put(goalCap, esc(L.goalShort[build.brief.win]));
+      put(starPop, starsOpen ? renderBriefStarPop(locale, build.brief, build.best, build.checks as unknown as readonly LabRuleCheck[]) : '');
+      starPop.classList.toggle('is-open', starsOpen);
+
+      const ocH = labPowerPx(doc.defaultView?.innerHeight ?? 1000);
+      ocRow.style.bottom = `${deck + LAB_POWER_GAP_PX}px`;
+      ocRow.style.height = `${ocH}px`;
+      ocRow.classList.toggle('is-focus', !!build.focus);
+      const z = zoneOf(locale, build.overclock);
+      put(
+        ocHead,
+        `<span class="lab-oc__title">${esc(L.overclock)}<b>×${build.overclock.toFixed(2)}</b><span class="pb-oc__zone pb-oc__zone--${z.zone}">${esc(z.text)}</span></span>` +
+          `<span class="lab-oc__warn">⚠ ${esc(L.ocWarn)}</span>`,
+      );
+      const ocIdx = String(overclockIndexOf(build.overclock));
+      if (!ocDragging && ocRange.value !== ocIdx) ocRange.value = ocIdx;
+      ocRange.setAttribute('aria-label', L.overclock);
+      ocRange.setAttribute('aria-valuetext', `×${build.overclock.toFixed(2)}`);
+      put(ocTip, esc(build.overclock >= OVERCLOCK_RED_MIN ? L.ocRedTip : L.ocTip));
+
+      put(controls, renderControlsHtml(build));
+      controls.style.bottom = `${deck + LAB_POWER_GAP_PX + ocH + 4}px`;
+
+      const pips = Array.from({ length: build.brief.capacity }, (_, i) => `<i class="lab-pip${i < build.mounted ? ' is-full' : ''}"></i>`).join('');
+      const hidePager = build.stage.mode === 'conveyor' || build.pages <= 1;
+      const pageLabel = formatMessage(L.binPage, { page: build.page + 1, pages: build.pages });
+      put(
+        bar,
+        `<div class="lab-pips" aria-label="${esc(formatMessage(L.slotPips, { n: build.mounted, cap: build.brief.capacity }))}">${pips}<span class="lab-pips__n">${build.mounted}/${build.brief.capacity}</span></div>` +
+          `<div class="lab-bar__page"${hidePager ? ' style="visibility:hidden"' : ''}>` +
+          `<button class="pb-btn pb-btn--icon" type="button" data-act="prev" aria-label="◀"${hidePager ? ' disabled' : ''}>◀</button>` +
+          `<span class="lab-bar__pagetext">${esc(pageLabel)}</span>` +
+          `<button class="pb-btn pb-btn--icon" type="button" data-act="nextPage" aria-label="▶"${hidePager ? ' disabled' : ''}>▶</button>` +
+          `</div>` +
+          `<button class="pb-btn pb-btn--primary" type="button" data-act="launch"${build.canLaunch ? '' : ' disabled'}>${esc(L.launch)}</button>`,
+      );
+    }
+
+    const clash = s?.view === 'clash' ? s : null;
+    show(track, !!clash);
+    show(ticker, !!clash && !!clash.beat, 'block');
+    if (clash) {
+      put(track, renderBriefTrack(locale, clash.brief.win, clash));
+      if (clash.beat) put(ticker, esc(clash.beat));
+    }
+    paintIntro(s);
+
+    const res = s?.view === 'result' ? s : null;
+    show(result, !!res);
+    if (res) put(result, renderCampaignStageResult(locale, res));
+  };
+
+  root.addEventListener('click', (ev) => {
+    const a = actionOf(ev);
+    if (!a) return;
+    switch (a.act) {
+      case 'langmenu':
+        langOpen = !langOpen;
+        paint();
+        break;
+      case 'closeLang':
+        langOpen = false;
+        paint();
+        break;
+      case 'lang': {
+        const next = LOCALES.find((l) => l === a.arg);
+        langOpen = false;
+        if (!next) {
+          paint();
+          return;
+        }
+        locale = next;
+        persist(next);
+        paint();
+        actions.onLocaleChange?.(next);
+        break;
+      }
+      case 'mute':
+        actions.onToggleMute?.();
+        break;
+      case 'stars':
+        starsOpen = !starsOpen;
+        paint();
+        break;
+      case 'hub':
+        actions.onBackToHub?.();
+        break;
+      case 'filter':
+        if (a.arg) actions.onSetFilter?.(a.arg as CampaignPartFilter);
+        break;
+      case 'chassis':
+        if (a.arg) actions.onSelectChassis?.(a.arg as ChassisId);
+        break;
+      case 'stepStar':
+        if (a.arg) actions.onStepSlotStar?.(a.arg as SlotId);
+        break;
+      case 'prev':
+        actions.onPage?.(-1);
+        break;
+      case 'nextPage':
+        actions.onPage?.(1);
+        break;
+      case 'launch':
+        actions.onLaunch?.();
+        break;
+      case 'again':
+        actions.onAgain?.();
+        break;
+      case 'tune':
+        actions.onTune?.();
+        break;
+      case 'next':
+        actions.onNext?.();
+        break;
+    }
+  });
+
+  const onDocPointerDown = (e: PointerEvent): void => {
+    if (!starsOpen) return;
+    const t = e.target as Element | null;
+    if (t?.closest('[data-act="stars"], .lab-pop')) return;
+    starsOpen = false;
+    paint();
+  };
+  const onDocKeyDown = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape') return;
+    if (langOpen) {
+      langOpen = false;
+      paint();
+    } else if (starsOpen) {
+      starsOpen = false;
+      paint();
+    }
+  };
+  doc.addEventListener('pointerdown', onDocPointerDown);
+  doc.addEventListener('keydown', onDocKeyDown);
+
+  let ocPointer: number | null = null;
+  const ocFromPointer = (e: PointerEvent): void => {
+    const box = ocRange.getBoundingClientRect();
+    const thumb = OC_THUMB_PX / 2;
+    const k = Math.max(0, Math.min(1, (e.clientX - box.left - thumb) / Math.max(1, box.width - thumb * 2)));
+    const idx = String(Math.round(k * (OVERCLOCK_DETENTS - 1)));
+    if (ocRange.value === idx) return;
+    ocRange.value = idx;
+    actions.onOverclock?.(overclockFromIndex(Number(idx)));
+  };
+  ocRange.style.touchAction = 'none';
+  ocRange.addEventListener('pointerdown', (e: PointerEvent) => {
+    e.preventDefault();
+    ocDragging = true;
+    ocPointer = e.pointerId;
+    try {
+      ocRange.setPointerCapture(e.pointerId);
+    } catch {
+      // synthetic pointers may not be capturable
+    }
+    ocFromPointer(e);
+  });
+  ocRange.addEventListener('pointermove', (e: PointerEvent) => {
+    if (ocPointer === e.pointerId) ocFromPointer(e);
+  });
+  const ocDone = (): void => {
+    ocDragging = false;
+    ocPointer = null;
+  };
+  ocRange.addEventListener('pointerup', ocDone);
+  ocRange.addEventListener('pointercancel', ocDone);
+  ocRange.addEventListener('input', () => actions.onOverclock?.(overclockFromIndex(Number(ocRange.value))));
+
+  parent.appendChild(root);
+  paint();
+
+  const height = (el: HTMLElement): number => (el.style.display === 'none' ? 0 : Math.round(el.getBoundingClientRect?.().height ?? 0));
+  return {
+    element: root,
+    render(next, m) {
+      state = next;
+      muted = m;
+      paint();
+    },
+    notice(text) {
+      noticeText = text;
+      paint();
+    },
+    flashPips() {
+      const pips = bar.querySelector('.lab-pips');
+      if (!pips) return;
+      pips.classList.remove('lab-pips--flash');
+      void (pips as HTMLElement).offsetWidth;
+      pips.classList.add('lab-pips--flash');
+      if (pipTimer) clearTimeout(pipTimer);
+      pipTimer = setTimeout(() => {
+        pips.classList.remove('lab-pips--flash');
+        pipTimer = null;
+      }, 750);
+    },
+    bubble(text, x, y) {
+      put(bubbleEl, esc(text));
+      bubbleEl.style.display = 'block';
+      const w = bubbleEl.getBoundingClientRect().width;
+      const vw = doc.defaultView?.innerWidth ?? 0;
+      bubbleEl.style.left = `${Math.round(Math.max(8 + w / 2, Math.min(vw - 8 - w / 2, x)))}px`;
+      bubbleEl.style.top = `${Math.round(y)}px`;
+      if (bubbleTimer) clearTimeout(bubbleTimer);
+      bubbleTimer = setTimeout(() => {
+        bubbleEl.style.display = 'none';
+        bubbleTimer = null;
+      }, BUBBLE_MS);
+    },
+    setLocale(l) {
+      locale = l;
+      paint();
+    },
+    isModalOpen: () => langOpen,
+    reserveHeight: () => {
+      if (state?.view !== 'build') return 0;
+      const ocH = height(ocRow) || labPowerPx(doc.defaultView?.innerHeight ?? 1000);
+      const ctrlH = height(controls) || 64;
+      return LAB_POWER_GAP_PX + ocH + 6 + ctrlH;
+    },
+    topHeight: () => height(top) + (track.style.display === 'none' ? 0 : height(track) + 4),
+    resultHeight: () => height(result),
     dispose() {
       if (bubbleTimer) clearTimeout(bubbleTimer);
       if (pipTimer) clearTimeout(pipTimer);

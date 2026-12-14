@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrawlerSynth } from '../brawlerSynth';
-import { MusicPlayer } from '../music';
+import { BUS_GAIN, MusicPlayer } from '../music';
 import { LAB_STEP_SECONDS, LOOP_STEPS, STEPS_PER_BAR, STEP_SECONDS, labNotesAt, levelForCue, maxVoicesPerStep, notesAt } from '../musicPattern';
 
 describe('musicPattern', () => {
@@ -235,5 +235,90 @@ describe('MusicPlayer', () => {
     run(ctx, 1);
     expect(ctx.graph.nodes.length).toBe(n);
     expect(music.running).toBe(false);
+  });
+});
+
+describe('BrawlerSynth resetToCueMusic', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('clears phase/drive state cleanly without an AudioContext', () => {
+    const s = new BrawlerSynth();
+    s.setDrive(0.8);
+    s.musicPhase('clash');
+    expect(() => s.resetToCueMusic()).not.toThrow();
+  });
+
+  it('restores main theme, level 0, and BUS_GAIN after lab/campaign phase music', () => {
+    const param = () => ({
+      value: 0,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      cancelScheduledValues: vi.fn(),
+    });
+    const node = () => ({
+      gain: param(),
+      frequency: param(),
+      Q: param(),
+      detune: param(),
+      threshold: param(),
+      knee: param(),
+      ratio: param(),
+      attack: param(),
+      release: param(),
+      pan: param(),
+      type: 'sine',
+      buffer: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    });
+    class FakeAudioCtx {
+      currentTime = 1;
+      state = 'running';
+      sampleRate = 48000;
+      destination = {};
+      resume = vi.fn(() => Promise.resolve());
+      createGain = vi.fn(node);
+      createOscillator = vi.fn(node);
+      createBiquadFilter = vi.fn(node);
+      createDynamicsCompressor = vi.fn(node);
+      createStereoPanner = vi.fn(node);
+      createBufferSource = vi.fn(node);
+      createBuffer = vi.fn((_c: number, len: number) => ({ getChannelData: () => new Float32Array(len) }));
+    }
+    vi.stubGlobal('AudioContext', FakeAudioCtx);
+    vi.stubGlobal('window', { AudioContext: FakeAudioCtx, setTimeout, clearTimeout });
+
+    const setTheme = vi.spyOn(MusicPlayer.prototype, 'setTheme');
+    const setLevel = vi.spyOn(MusicPlayer.prototype, 'setLevel');
+    const setBusLevel = vi.spyOn(MusicPlayer.prototype, 'setBusLevel');
+    const restart = vi.spyOn(MusicPlayer.prototype, 'restart');
+
+    const s = new BrawlerSynth();
+    s.unlock();
+    s.setDrive(0.9);
+    s.musicPhase('clash');
+    expect(setTheme).toHaveBeenCalledWith('lab');
+
+    setTheme.mockClear();
+    setLevel.mockClear();
+    setBusLevel.mockClear();
+    restart.mockClear();
+
+    s.resetToCueMusic();
+    expect(setTheme).toHaveBeenCalledWith('main');
+    expect(setLevel).toHaveBeenCalledWith(0);
+    expect(setBusLevel).toHaveBeenCalledWith(BUS_GAIN);
+    expect(restart).toHaveBeenCalledWith(0);
+
+    // Also verifies lab phase cleared so main cue routing resumes cleanly
+    setTheme.mockClear();
+    s.play('ignition', 0.8);
+    expect(setTheme).not.toHaveBeenCalledWith('lab');
   });
 });

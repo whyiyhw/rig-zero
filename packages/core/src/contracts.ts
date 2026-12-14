@@ -26,6 +26,7 @@ import type {
   RoundStatus,
   Side,
   SlotId,
+  StarLevel,
   StarMap,
   SynergyId,
   WinReason,
@@ -127,6 +128,8 @@ export interface ConveyorOfferView {
   readonly rarity: Rarity;
   /** Set on the bounty reward conveyor. */
   readonly bonus: boolean;
+  /** Star level shown on the card/pad (defaults to Lv.1). */
+  readonly star?: StarLevel;
 }
 
 /** Everything the stage needs to draw the assembly phase. */
@@ -200,6 +203,11 @@ export interface BuildView {
    * main mode's strip + overclock + chips budget (`prepReserveAbove`).
    */
   readonly prepReservePx?: number;
+  /**
+   * Campaign hub mode: showcases the 6-slot Prototype Zero chassis on the stage without rendering
+   * or handling input on the bottom conveyor deck.
+   */
+  readonly hubMode?: boolean;
 }
 
 export type SlotDropKind = 'new' | 'star' | 'replace';

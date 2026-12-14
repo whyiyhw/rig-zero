@@ -7,7 +7,7 @@
  * index, ...) raises pitch where a cue climbs.
  */
 import type { ClashCue } from '@core/contracts';
-import { MusicPlayer } from './music';
+import { BUS_GAIN, MusicPlayer } from './music';
 import { levelForCue } from './musicPattern';
 
 type Wave = OscillatorType;
@@ -130,6 +130,21 @@ export class BrawlerSynth {
   resetOcZone(): void {
     this.wasRed = false;
     this.redOutSince = -Infinity;
+  }
+
+  /** Restores default main-mode cue-driven music after leaving lab/campaign phase music. */
+  resetToCueMusic(): void {
+    this.phase = null;
+    this.drive = 0;
+    this.lastCueAt.clear();
+    this.resetOcZone();
+    this.roar(0, 0);
+    const m = this.music;
+    if (!m) return;
+    m.setTheme('main');
+    m.setLevel(0);
+    m.setBusLevel(BUS_GAIN);
+    m.restart(0);
   }
 
   // ---- power slider -------------------------------------------------------

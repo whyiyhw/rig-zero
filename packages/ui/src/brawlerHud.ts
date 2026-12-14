@@ -60,6 +60,8 @@ export interface BrawlerHudActions {
   onDaily?(): void;
   /** Menu: flip the opponent difficulty (normal / targeted) of free play. */
   onToggleDifficulty?(): void;
+  /** Menu (when entered from Zero Bay Hub): return to the campaign hub without tearing down the WebGL shell. */
+  onReturnToHub?(): void;
 }
 
 export interface BrawlerHudOptions {
@@ -258,18 +260,19 @@ export function renderUtilRow(
   menuOpen = false,
   langOpen = false,
   difficulty: 'normal' | 'targeted' | null = null,
+  hasHub = false,
 ): string {
   const M = MESSAGES[locale];
   const menu =
     view === 'battle'
       ? ''
       : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
-        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, difficulty)}${renderMenuVersion(locale)}</div></div>`;
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, difficulty, hasHub)}${renderMenuVersion(locale)}</div></div>`;
   return renderLangButton(locale, langOpen) + renderMuteButton(locale, muted) + menu;
 }
 
 /** Menu items; `difficulty` (free play only) adds the opponent toggle, null hides it (daily). */
-export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' | null = null): string {
+export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' | null = null, hasHub = false): string {
   const M = MESSAGES[locale];
   const D = M.difficulty;
   const on = difficulty === 'targeted';
@@ -286,7 +289,8 @@ export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' 
     `<button class="pb-btn pb-btn--daily" type="button" data-act="daily">${esc(M.postgame.daily)}</button>` +
     diff +
     `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>` +
-    `<button class="pb-btn" type="button" data-act="changelog">${esc(M.changelog.menu)}</button>`
+    `<button class="pb-btn" type="button" data-act="changelog">${esc(M.changelog.menu)}</button>` +
+    (hasHub ? `<button class="pb-btn" type="button" data-act="hub">${esc(M.campaign.returnToHub)}</button>` : '')
   );
 }
 
@@ -818,7 +822,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     const s = state;
     if (s) muted = s.muted;
     const M0 = MESSAGES[locale];
-    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen, (s as (HudState & HudViewExtras) | null)?.difficulty ?? null));
+    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen, (s as (HudState & HudViewExtras) | null)?.difficulty ?? null, Boolean(actions.onReturnToHub)));
     put(langEl, langOpen ? renderLangSheet(locale) : '');
     langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
     if (!s) return;
@@ -1094,6 +1098,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         menuOpen = false;
         paint();
         actions.onRestart?.();
+        break;
+      case 'hub':
+        menuOpen = false;
+        paint();
+        actions.onReturnToHub?.();
         break;
       case 'daily':
         menuOpen = false;

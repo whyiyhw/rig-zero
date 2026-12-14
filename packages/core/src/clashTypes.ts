@@ -158,10 +158,13 @@ export type GhostSource = 'kv' | 'empty' | 'unbound' | 'disabled' | 'jev';
 export const AI_INTENT_KEYS = ['anti_heavy', 'anti_trickster', 'anti_thermo', 'anti_overclock', 'anti_toybox', 'balanced_rival'] as const;
 export type AiIntentKey = (typeof AI_INTENT_KEYS)[number];
 
+export type TrackMod = 'oilFloor' | 'redHeat' | 'shortTrack' | 'fastClock';
+
 export type ClashConfig = {
   readonly player: MachineBuild;
   readonly target: ClashTarget;
   readonly seed: number;
+  readonly trackMod?: TrackMod;
 };
 
 // ---------------------------------------------------------------------------

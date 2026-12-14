@@ -21,6 +21,7 @@ import {
   type AudioTag,
   type BreakCause,
   type CarSnapshot,
+  type ChassisId,
   type Clash,
   type ClashConfig,
   type ClashEvent,
@@ -35,6 +36,7 @@ import {
   type Side,
   type SlotId,
   type StarLevel,
+  type TrackMod,
   type WinReason,
 } from './clashTypes';
 import {
@@ -161,6 +163,8 @@ export const OIL_DURATION_SEC = 2.6;
 export const OIL_ZONE_FROM = -0.4;
 export const OIL_ZONE_TO = 1.6;
 export const OIL_THRUST_MULT = 0.18;
+/** Grip loss factor on the `oilFloor` track modifier for non-crawler chassis. */
+export const OIL_FLOOR_SLIP_FACTOR = 0.35;
 /** Resistances can at most halve a terrain slowdown: juggernaut and crawler never stack into immunity. */
 export const TERRAIN_MULT_FLOOR = 0.5;
 const OIL_BURN_DPS = 9;
@@ -427,6 +431,7 @@ export interface ChargeBody {
   thrustUtil: number;
   /** Multiplier on rolling drag and slick slowdown. */
   terrain: number;
+  readonly chassisId: ChassisId;
   /** Thrust multiplier for this tick: 1 = dry treads. */
   grip: number;
   thrustCut: number;
@@ -517,6 +522,7 @@ export function makeChargeBody(build: MachineBuild, stats: BuildStats, dir: numb
     pulseIdx: 0,
     thrustUtil: stats.chassis.thrustUtil,
     terrain: terrainOf(stats.chassis.terrainMult, synergyOf(build).level.juggernaut >= 2),
+    chassisId: stats.chassis.id,
     grip: 1,
     thrustCut: 0,
     thrustNow: 0,
@@ -644,9 +650,12 @@ type ApproachNote =
   | { readonly kind: 'magnet_yank'; readonly car: Side; readonly part: PartId; readonly slot: SlotId }
   | { readonly kind: 'grapple'; readonly car: Side };
 
-function applyGrip(b: ChargeBody, side: Side, zones: readonly OilZoneState[], notes: ApproachNote[] | null): void {
+function applyGrip(b: ChargeBody, side: Side, zones: readonly OilZoneState[], notes: ApproachNote[] | null, trackMod?: TrackMod): void {
   b.grip = 1;
   b.slipping = false;
+  if (trackMod === 'oilFloor' && b.chassisId !== 'crawler') {
+    b.grip *= 1 - OIL_FLOOR_SLIP_FACTOR * b.terrain;
+  }
   for (const zone of zones) {
     if (zone.owner === side || b.tick > zone.until) continue;
     if (b.x < zone.x0 || b.x > zone.x1) continue;
@@ -702,11 +711,11 @@ function applyNitro(b: ChargeBody, gap: number, closing: number): void {
 }
 
 /** Pre-contact rules for a pair, in the exact order the solver runs them. */
-function approachTick(p: ChargeBody, e: ChargeBody, zones: readonly OilZoneState[], notes: ApproachNote[] | null): void {
+function approachTick(p: ChargeBody, e: ChargeBody, zones: readonly OilZoneState[], notes: ApproachNote[] | null, trackMod?: TrackMod): void {
   tickChargeTimers(p);
   tickChargeTimers(e);
-  applyGrip(p, 'player', zones, notes);
-  applyGrip(e, 'enemy', zones, notes);
+  applyGrip(p, 'player', zones, notes, trackMod);
+  applyGrip(e, 'enemy', zones, notes, trackMod);
   const gap = e.x - CAR_HALF - (p.x + CAR_HALF);
   if (gap > 0 && p.engaged && e.engaged) {
     applyMagnet(p, 'player', e, gap, notes);
@@ -763,7 +772,7 @@ export function separateAndCheck(p: ChargeBody, e: ChargeBody): ContactCheck {
  * energy x player power. The live solver runs the same functions on the same
  * numbers, so this is exactly what the first hit event will report.
  */
-export function predictImpactEnergy(player: MachineBuild, target: ClashTarget): number {
+export function predictImpactEnergy(player: MachineBuild, target: ClashTarget, trackMod?: TrackMod): number {
   const stats = computeBuildStats(player);
   const p = makeChargeBody(player, stats, 1, -SPAWN_X);
 
@@ -772,7 +781,7 @@ export function predictImpactEnergy(player: MachineBuild, target: ClashTarget): 
     for (let tick = 1; tick <= CLASH_MAX_TICKS; tick++) {
       p.tick = tick;
       tickChargeTimers(p);
-      applyGrip(p, 'player', [], null);
+      applyGrip(p, 'player', [], null, trackMod);
       applyNitro(p, front - (p.x + CAR_HALF), p.vx);
       stepGroundMotion(p, tick, false);
       if (p.x + CAR_HALF >= front) break;
@@ -785,7 +794,7 @@ export function predictImpactEnergy(player: MachineBuild, target: ClashTarget): 
   for (let tick = 1; tick <= CLASH_MAX_TICKS; tick++) {
     p.tick = tick;
     e.tick = tick;
-    approachTick(p, e, zones, null);
+    approachTick(p, e, zones, null, trackMod);
     stepGroundMotion(p, tick, false);
     stepGroundMotion(e, tick, false);
     const contact = separateAndCheck(p, e);
@@ -907,6 +916,7 @@ function installedFromParts(parts: Partial<Record<SlotId, PartRuntime>>): Instal
 
 class ClashSolver {
   readonly target: ClashTarget;
+  private readonly trackMod?: TrackMod;
   private readonly rng: ClashRng;
   private tickCount = 0;
   private finished = false;
@@ -930,6 +940,7 @@ class ClashSolver {
 
   constructor(cfg: ClashConfig) {
     this.target = cfg.target;
+    this.trackMod = cfg.trackMod;
     this.rng = createClashRng(cfg.seed);
     this.player = this.createCar('player', cfg.player, 'UNIT-0');
     this.enemy = cfg.target.kind === 'ghost' ? this.createCar('enemy', cfg.target.build, cfg.target.name) : null;
@@ -1205,11 +1216,11 @@ class ClashSolver {
     if (e) {
       p.tick = this.tickCount;
       e.tick = this.tickCount;
-      approachTick(p, e, this.oil, notes);
+      approachTick(p, e, this.oil, notes, this.trackMod);
     } else {
       p.tick = this.tickCount;
       tickChargeTimers(p);
-      applyGrip(p, 'player', this.oil, notes);
+      applyGrip(p, 'player', this.oil, notes, this.trackMod);
       applyNitro(p, wallFrontX() - (p.x + CAR_HALF), p.vx);
     }
     for (const note of notes) {
