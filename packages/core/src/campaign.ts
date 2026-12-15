@@ -946,9 +946,10 @@ export function isStageUnlocked(save: CampaignSave, stageId: string, stages: rea
   return save.stages[stages[idx - 1]!.id]?.cleared === true;
 }
 
-export function nextCampaignStageId(save: CampaignSave, stages: readonly CampaignStage[]): string {
+/** The next stage to push, or null once every stage is cleared (the bay is complete). */
+export function nextCampaignStageId(save: CampaignSave, stages: readonly CampaignStage[]): string | null {
   const next = stages.find((s) => isStageUnlocked(save, s.id, stages) && !save.stages[s.id]?.cleared);
-  return next ? next.id : stages[stages.length - 1]?.id ?? '1-1';
+  return next ? next.id : null;
 }
 
 /** Live rule preview on the build page for a campaign build. */

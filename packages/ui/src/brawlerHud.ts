@@ -8,7 +8,7 @@
 
 import { AI_INTENT_KEYS, CHASSIS_IDS, SLOT_IDS, type ChassisId, type Loadout, type PartId, type RoundStatus, type StarLevel, type StarMap, type SynergyId } from '@core/clashTypes';
 import type { CertificateParams, HudController, HudState, PopupKind } from '@core/contracts';
-import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, KNOB_UNLOCK_ROUND, type BountyMode } from '@core/draft';
+import { BOUNTY_LAST_ROUND, BOUNTY_OPEN_ROUND, CHASSIS_ROUND, ENDLESS_MAX_ROUND, KNOB_UNLOCK_ROUND, type BountyMode } from '@core/draft';
 import { formatMessage, MESSAGES, LOCALES, LOCALE_REGISTRY, localeEntry, type Locale } from '@core/i18n';
 import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_MIN, OVERCLOCK_RED_MIN, makeBuild, overclockFromIndex, overclockIndexOf, partInfoOf, ROUND_COUNT } from '@core/parts';
 import { PREP_OC_PX, PREP_STRIP_PX } from '@core/layout';
@@ -174,20 +174,25 @@ export function renderTopCard(state: HudState, locale: Locale): string {
   // The run's kind rides on the round badge ("2/6" + level or daily tag): no extra chip, so the top bar
   // never grows and the opponent button keeps its room on a 360px phone.
   const mode = (state as HudState & HudViewExtras).mode;
+  // An endless run counts past the story six: its badge is "7/999", never clamped.
+  const endless = state.endless === true && state.round > ROUND_COUNT;
   const roundRaw = Math.min(Math.max(state.round, 1), ROUND_COUNT);
   const completedRounds = state.roundStatus.filter((r) => r === 'won' || r === 'avenged').length;
   const isRoundClearEnd = state.phase === 'roundEnd' && state.banner?.kind === 'clear';
-  const displayRound = isRoundClearEnd ? Math.max(1, completedRounds || roundRaw - 1) : roundRaw;
-  const round = `${displayRound}/${ROUND_COUNT}`;
-  const roundText =
-    mode?.kind === 'daily'
+  const displayRound = endless ? state.round : isRoundClearEnd ? Math.max(1, completedRounds || roundRaw - 1) : roundRaw;
+  const round = `${displayRound}/${endless ? ENDLESS_MAX_ROUND : ROUND_COUNT}`;
+  const roundText = endless
+    ? formatMessage(M.postgame.roundEndless, { round })
+    : mode?.kind === 'daily'
       ? formatMessage(M.postgame.roundDaily, { round })
       : mode?.kind === 'overload' && mode.level > 0
         ? formatMessage(M.postgame.roundOverload, { round, n: mode.level })
         : round;
   const roundTitle = isRoundClearEnd
     ? formatMessage(M.info.roundDone, { n: displayRound, total: ROUND_COUNT })
-    : formatMessage(M.hud.roundOf, { n: roundRaw, total: ROUND_COUNT });
+    : endless
+      ? formatMessage(M.hud.roundOf, { n: state.round, total: ENDLESS_MAX_ROUND })
+      : formatMessage(M.hud.roundOf, { n: roundRaw, total: ROUND_COUNT });
   const modeAttr = mode?.kind === 'daily' ? ' data-mode="daily"' : mode?.kind === 'overload' && mode.level > 0 ? ` data-mode="overload" data-level="${mode.level}"` : '';
   const modeClass = mode?.kind === 'daily' ? ' pb-badge--daily' : mode?.kind === 'overload' && mode.level > 0 ? ' pb-badge--mode' : '';
   return (
@@ -627,7 +632,7 @@ export function renderResult(state: HudState, locale: Locale): string {
   const lesson =
     b.kind === 'clear' && v?.reason === 'wall_cleared' && can ? `<div class="pb-result__lesson" data-role="lesson">${esc(M.learn.firstClear)}</div>` : '';
   const nextLabel =
-    can && state.banner?.kind === 'clear' && typeof state.round === 'number' && state.round >= 2 && state.round <= ROUND_COUNT
+    can && state.banner?.kind === 'clear' && typeof state.round === 'number' && state.round >= 2 && (state.round <= ROUND_COUNT || (state.endless === true && state.round < ENDLESS_MAX_ROUND))
       ? formatMessage(M.info.prepNextRound, { n: state.round })
       : M.info.backToPrep;
   return `<div class="pb-result__text">${esc(b.text)}</div>` + why + lesson + (can ? `<button class="pb-bar__go" type="button" data-act="returnPrep">${esc(nextLabel)}</button>` : '');

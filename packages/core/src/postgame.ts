@@ -12,6 +12,7 @@
 import { UNLOCKABLE_PART_IDS, type PartId, type UnlockablePartId } from './clashTypes';
 import type { DraftOptions } from './draft';
 import { OVERLOAD_MAX, clampOverload } from './overload';
+import { ENDLESS_MAX_ROUND } from './draft';
 import { ROUND_COUNT } from './parts';
 
 export const META_STORAGE_KEY = 'rig0.meta.v1';
@@ -28,9 +29,11 @@ export interface MetaProgress {
   readonly clears: number;
   /** Daily challenges finished (any result). */
   readonly dailyRuns: number;
+  /** Deepest endless round ever reached (client-side only; 0 = never ridden). */
+  readonly endlessBest: number;
 }
 
-export const EMPTY_META: MetaProgress = { v: 1, overload: 0, parts: [], clears: 0, dailyRuns: 0 };
+export const EMPTY_META: MetaProgress = { v: 1, overload: 0, parts: [], clears: 0, dailyRuns: 0, endlessBest: 0 };
 
 export type UnlockCondition =
   | { readonly kind: 'firstClear' }
@@ -51,7 +54,7 @@ export function parseMeta(raw: unknown): MetaProgress {
   const r = raw as Partial<Record<keyof MetaProgress, unknown>> | null;
   if (!r || typeof r !== 'object' || r.v !== 1) return EMPTY_META;
   const parts = Array.isArray(r.parts) ? UNLOCKABLE_PART_IDS.filter((id) => (r.parts as unknown[]).includes(id)) : [];
-  return { v: 1, overload: clampOverload(r.overload), parts, clears: count(r.clears), dailyRuns: count(r.dailyRuns) };
+  return { v: 1, overload: clampOverload(r.overload), parts, clears: count(r.clears), dailyRuns: count(r.dailyRuns), endlessBest: count(r.endlessBest) };
 }
 
 export interface RunOutcome {
@@ -94,10 +97,18 @@ export function settleMeta(progress: MetaProgress, run: RunOutcome): MetaSettlem
       parts,
       clears: progress.clears + (run.mode === 'free' && run.cleared ? 1 : 0),
       dailyRuns: progress.dailyRuns + (run.mode === 'daily' ? 1 : 0),
+      endlessBest: progress.endlessBest,
     },
     newParts,
     newOverload,
   };
+}
+
+/** Deepest endless round reached so far (kept in the meta, never reported anywhere). */
+export function settleEndlessBest(progress: MetaProgress, round: number): MetaProgress {
+  const best = Math.min(ENDLESS_MAX_ROUND, Math.max(0, Math.trunc(round) || 0));
+  if (best <= progress.endlessBest) return progress;
+  return { ...progress, endlessBest: best };
 }
 
 /**

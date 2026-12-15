@@ -1,6 +1,6 @@
 {
   "name": "rig-zero",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p functions/tsconfig.json",
     "test": "vitest run --exclude '**/*.balance.test.ts'",
-    "test:balance": "vitest run packages/core/src/__tests__/balance.balance.test.ts packages/core/src/__tests__/lab.balance.test.ts packages/core/src/__tests__/campaign.balance.test.ts",
+    "test:balance": "vitest run packages/core/src/__tests__/balance.balance.test.ts packages/core/src/__tests__/lab.balance.test.ts packages/core/src/__tests__/campaign.balance.test.ts packages/core/src/__tests__/endless.balance.test.ts",
     "optimize:assets": "node packages/assets/scripts/optimize.mjs",
     "check:budget": "node scripts/check-budget.mjs",
     "deploy:cf": "bash scripts/deploy-cf.sh"

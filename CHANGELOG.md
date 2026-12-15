@@ -1,5 +1,13 @@
 # 更新日志（CHANGELOG）
 
+## 已上线 v0.6.0 · 2026-12-14（部署提交待填）
+- **无尽试车（999 轮肉鸽）**：自由局第 6 轮出厂结算的主按钮变为「继续 · 无尽试车」——同一台车、同一过载阶、剩余完整性，从第 7 轮继续，直到报废或冲上 999 轮顶（`endless_top`）。每 6 轮一圈，圈末 Boss 胜利回满完整性。无尽对手按圈缩放：超频 +0.10/圈（snap 上限）、星级逐圈提升、逐圈加固阶梯（2 圈前械铁砧、3 圈履带底盘+顶舱锯盘、4 圈核心磁铁、5 圈后扩展双涡轮、6 圈前扩展铁砧），名字带 `·N{圈}`。传送带每圈都发卡，稀有度权重随圈上移（`ENDLESS_RARITY_WEIGHTS`，封顶最后一行）；拾取预算按终局档（8 点）。解锁门槛=打赢第 6 轮本身；每日质检与故事 6 轮逐 bit 不变（`createDraft` 默认 `endless:false`，故事局测试全部保留）。
+- **零后端改动**：无尽段不上报 `/api/runs`（`run.ended` 已在出厂结算置位）、不投幽灵池（`submitGhost`/`ensureGhost` 既有 `round < ROUND_COUNT` 守卫），本地最佳 `MetaProgress.endlessBest` 随 meta 持久化。
+- **结算与 HUD**：`PostgameView.endlessReady` 让出厂证书主按钮变「继续 · 无尽试车」；无尽终局发《无尽报废证》/《无尽毕业证》（`CertificateParams.endless`，圆点只画故事 6 枚）；无尽徽章「第 N / 999 轮·无尽」（zh/en），「准备第 N 轮」按钮解除 6 轮上限；工位耐力区新增「无尽最佳 · 第 N 轮」chip。
+- **`?test=1` 新种子**：`&round=<7..999>`（`createEndlessDraftForTest` 直达无尽轮，中档履带配装）与 `&weak=1`（裸火箭，确定性打输）；`&best=<n>` 并入 `&meta=` 种子（工位 chip 直达）。
+- **工位打磨 6 项**：banner 收口（同屏单条、锁闸态纯文案去掉永久禁用死按钮、`is-broken`/`is-note` 样式补齐）；30 关全清后 `nextCampaignStageId` 返回 null、工位换全通关表彰横幅（指向无尽过载）；原型件条内嵌红/绿灯点（触屏不再只靠 tooltip）；过载阶 chip 触控目标 28→40px、传送带徽标字号 9→10px；死代码清理（锁区预览网格、`zoneLocked`/`protoCarTitle`/`protoRogueMod` 过期键 zh/en 同删）；hub 字体统一为全局 monospace 栈；garage/salvage 模态加 `aria-modal` 焦点管理与还焦。
+- 工程侧：`overload.finalOc` 收紧为 `round === ROUND_COUNT`（无尽轮不再吃终局 +0.35）；新增 `packages/core/src/__tests__/endless.test.ts`（22 用例）与 `endless.balance.test.ts`（难度递增圈均胜率闸 + 贪心骑手探针，进 `test:balance` 清单）；e2e-two-page 新增无尽套件（m390/ddesk + E2E_LANG=en 变体）；e2e-campaign 补单横幅/全通关/灯点/最佳 chip 断言。版本号 0.5.0 → 0.6.0。
+
 ## 已上线 v0.5.0 · 2026-12-14（部署提交待填）
 - 零号冲闸战役三批全部落地：区 1–6 共 30 关推图、持久车库（残骸 3 选 1 拆件 / 蓝图熔焊 / 星级升星）、统一零号工位与单一 App Shell，以及终局 **GATE-0 两段式终极冲闸战**（先撞飞 `@GATEKEEPER` 守门车，再拉满红区 ≥ ×2.05 撞穿 18 块铁门，两段全过颁发《0 号出厂证》）。
 - **破闸解锁无尽过载 1–5 阶**：`gateBroken` 同步 `MetaProgress.overload`，工位横幅与外场耐力试车 dock 开放「常规 / 1–5」阶直选开局并展示该阶规则；每日质检仍恒定全服同种、服务端重放契约零影响。

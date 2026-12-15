@@ -87,7 +87,7 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
   let muted = shell.readMuted();
   synth.setMuted(muted);
 
-  const firstId = nextCampaignStageId(campaignStore.get(), CAMPAIGN_STAGES);
+  const firstId = nextCampaignStageId(campaignStore.get(), CAMPAIGN_STAGES) ?? '1-1';
   let stage: CampaignStage = campaignStageById(firstId) ?? CAMPAIGN_STAGES[0]!;
   let filter: CampaignPartFilter = 'all';
   let chassisId: ChassisId = 'standard';
@@ -393,10 +393,11 @@ export function mountCampaign(shell: AppShell, opts: MountCampaignOptions): Mode
           view: view === 'salvage' ? 'salvage' : 'hub',
           save,
           stages: CAMPAIGN_STAGES,
-          nextStageId: nextCampaignStageId(save, CAMPAIGN_STAGES),
+          nextStageId: nextCampaignStageId(save, CAMPAIGN_STAGES) ?? '',
           garageOpen,
           overloadUnlocked: overloadUnlockedNow(save),
           overloadPick: resolvedOverloadPick(save),
+          endlessBest: metaStore.load().endlessBest,
           salvage:
             view === 'salvage' && salvageStage?.salvagePool
               ? { stage: salvageStage, options: salvageStage.salvagePool }

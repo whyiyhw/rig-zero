@@ -1704,6 +1704,148 @@ async function waitForFn(fn, ms) {
   return false;
 }
 
+/**
+ * v0.6 endless ladder, by real taps and real clashes: the deterministic `&round=` jump onto the
+ * ladder and its "7/999·无尽" badge, two rounds ridden by pointer on the mid-grade test rig, the
+ * "继续 · 无尽试车" primary button on a story-clear certificate (seed 4 = the belt loop's seed),
+ * and the weak-jump scrap whose endless certificate carries the local best. `E2E_ENDLESS_SEED`
+ * overrides the story seed; `E2E_LANG=en` runs the same checks against the English copy.
+ */
+const ENDLESS_SEED = Number(process.env.E2E_ENDLESS_SEED || 4);
+const ENDLESS_LANG = process.env.E2E_LANG === 'en' ? 'en' : 'zh';
+const ENDLESS_TEXT = {
+  badge7: ENDLESS_LANG === 'en' ? '7/999·Endless' : '7/999·无尽',
+  badge8: ENDLESS_LANG === 'en' ? '8/999·Endless' : '8/999·无尽',
+  continueBtn: ENDLESS_LANG === 'en' ? 'Keep riding · Endless' : '继续 · 无尽试车',
+  lapNoticeRe: ENDLESS_LANG === 'en' ? /Endless run · lap 1/ : /无尽试车 · 第 1 圈/,
+  scrapCert: ENDLESS_LANG === 'en' ? 'ENDLESS SCRAP CERTIFICATE' : '无尽报废证',
+  reachedRe: ENDLESS_LANG === 'en' ? /This ride ended at round 7/ : /这次坚持到第 7 轮/,
+  bestRe: ENDLESS_LANG === 'en' ? /Local best · round 7/ : /本地最佳 · 第 7 轮/,
+  newBest: ENDLESS_LANG === 'en' ? 'New local best!' : '新的本地最佳！',
+};
+async function runEndless(label, viewport) {
+  const tag = `${label}-endless${ENDLESS_LANG === 'en' ? '-en' : ''}`;
+  if (ONLY.length && !ONLY.includes(tag)) return;
+  const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const st = () => page.evaluate(() => window.__RIG0_TEST__.getStatus());
+  const pts = () => page.evaluate(() => window.__RIG0_TEST__.getScreenPoints());
+  const shot = async (n) => {
+    await topbarCheck(page, `${tag} ${n}`);
+    await page.screenshot({ path: `${OUT}/${label}-endless-${ENDLESS_LANG}-${n}.png` });
+  };
+  const visible = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; }), sel);
+  const tapAt = async (x, y) => {
+    await page.touchscreen.tap(x, y);
+    await sleep(280);
+  };
+  const tapSel = async (sel) => {
+    const el = page.locator(sel).filter({ visible: true }).first();
+    await el.scrollIntoViewIfNeeded().catch(() => {});
+    const b = await el.boundingBox();
+    await tapAt(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const text = async (sel) => (await page.locator(sel).first().innerText().catch(() => '')).trim();
+
+  /** Plays rounds (first card of the belt, retry through the bench) until `pred` holds or time runs out. */
+  async function fightUntil(pred, ms, beltParts) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      const s = await st();
+      if (await pred(s)) return true;
+      if (s.phase === 'clash') {
+        await waitForFn(async () => (await st()).phase !== 'clash', 45000);
+        continue;
+      }
+      if (s.phase === 'roundEnd') {
+        if (await visible('[data-act="returnPrep"]')) await tapSel('[data-act="returnPrep"]');
+        else await sleep(300);
+        continue;
+      }
+      if (s.phase === 'repair') {
+        await tapSel('.pb-bar__go');
+        continue;
+      }
+      if (s.phase === 'build') {
+        await sleep(900);
+        const s2 = await st();
+        if (s2.phase !== 'build') continue;
+        if (s2.conveyor.length > 0) {
+          for (const c of s2.conveyor) beltParts?.push(c.part);
+          const p = await pts();
+          const card = p.parts[s2.conveyor[0].uid];
+          if (card) await tapAt(card.x, card.y);
+        }
+        await tapSel('.pb-bar__go');
+        await waitForFn(async () => (await st()).phase !== 'build', 4000);
+        continue;
+      }
+      await sleep(250);
+    }
+    return false;
+  }
+
+  // ---- A) a deterministic jump stands on the ladder ------------------------------------------------
+  await page.goto(`${BASE}/?test=1&seed=7&lang=${ENDLESS_LANG}&mode=rogue&round=8`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1000);
+  let s = await st();
+  check(`${tag}: the jump stands on endless round 8, whole, in build phase`, s.round === 8 && s.endless === true && s.phase === 'build' && s.integrity === 2, `round ${s.round} endless ${s.endless} phase ${s.phase}`);
+  check(`${tag}: the round badge counts to 999`, (await text('.pb-badge--round')) === ENDLESS_TEXT.badge8, await text('.pb-badge--round'));
+  check(`${tag}: an endless round draws its own belt`, s.conveyor.length > 0, `${s.conveyor.length} cards`);
+  await shot('01-jump');
+  const jumped = await fightUntil((x) => x.round >= 9 && x.phase === 'build', 90000);
+  s = await st();
+  check(`${tag}: riding round 8 by pointer reaches round 9 on the same machine`, jumped && s.round === 9 && s.endless === true, `round ${s.round} phase ${s.phase}`);
+  check(`${tag}: the badge rides along`, (await text('.pb-badge--round')) === ENDLESS_TEXT.badge7.replace('7/', '9/'), await text('.pb-badge--round'));
+  check(`${tag}: the round log grew past the story six`, s.roundStatus.length === 9, `${s.roundStatus.length}`);
+  await shot('02-round9');
+
+  // ---- B) the story-clear certificate offers the endless ride --------------------------------------
+  await page.goto(`${BASE}/?test=1&seed=${ENDLESS_SEED}&lang=${ENDLESS_LANG}&day=${LOOP_DAY}&mode=rogue`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(1000);
+  const storyOk = await fightUntil((x) => x.certificate === true, 240000);
+  s = await st();
+  check(`${tag}: the story run clears (seed ${ENDLESS_SEED})`, storyOk && s.outcome === 'factory', `outcome ${s.outcome}`);
+  check(`${tag}: the clear certificate's primary button is the endless ride`, (await text('[data-act="endless"]')) === ENDLESS_TEXT.continueBtn, await text('[data-act="endless"]'));
+  check(`${tag}: the clear certificate keeps "play again" and today's challenge`, (await page.locator('.pb-pg [data-act="endless"].pb-btn--primary').count()) === 1 && (await page.locator('.pb-pg [data-act="again"]').count()) === 1 && (await page.locator('.pb-pg [data-act="daily"]').count()) === 1);
+  await shot('03-clear-cert');
+  await tapSel('[data-act="endless"]');
+  await sleep(700);
+  s = await st();
+  check(`${tag}: continuing stands the same machine on round 7`, s.round === 7 && s.endless === true && s.phase === 'build' && !s.certificate, `round ${s.round} endless ${s.endless}`);
+  check(`${tag}: the badge says 7/999`, (await text('.pb-badge--round')) === ENDLESS_TEXT.badge7, await text('.pb-badge--round'));
+  check(`${tag}: the prep page announces the endless lap`, ENDLESS_TEXT.lapNoticeRe.test(await text('.pb-strip')), await text('.pb-strip'));
+  await shot('04-round7-prep');
+
+  // ---- C) the weak jump scraps on the ladder and the endless certificate keeps the best -----------
+  await page.goto(`${BASE}/?test=1&seed=7&lang=${ENDLESS_LANG}&mode=rogue&round=7&weak=1`);
+  await page.waitForFunction(() => !!window.__RIG0_TEST__, null, { timeout: 30000 });
+  await sleep(900);
+  s = await st();
+  check(`${tag}: the weak jump fields a bare rocket on round 7`, s.round === 7 && s.endless === true && s.build.loadout.back === 'rocket' && Object.keys(s.build.loadout).length === 1, JSON.stringify(s.build.loadout));
+  const scrapOk = await fightUntil((x) => x.certificate === true, 120000);
+  s = await st();
+  check(`${tag}: the weak ride scraps (both cells gone on the ladder)`, scrapOk && s.certificate && s.outcome === 'scrap', `outcome ${s.outcome}`);
+  check(`${tag}: the endless certificate re-titles itself`, (await text('.pb-cert__stamp')).includes(ENDLESS_TEXT.scrapCert), await text('.pb-cert__stamp'));
+  check(
+    `${tag}: the endless block states the round, the best and the record`,
+    ENDLESS_TEXT.reachedRe.test(await text('[data-role="endless-result"]')) && ENDLESS_TEXT.bestRe.test(await text('[data-role="endless-result"]')) && (await text('[data-role="endless-result"]')).includes(ENDLESS_TEXT.newBest),
+    await text('[data-role="endless-result"]'),
+  );
+  check(`${tag}: the local best landed in the progress`, s.meta.endlessBest === 7, `best ${s.meta.endlessBest}`);
+  check(`${tag}: the endless ending offers "play again", not another ride`, (await page.locator('.pb-pg [data-act="again"].pb-btn--primary').count()) === 1 && (await page.locator('[data-act="endless"]').count()) === 0);
+  await shot('05-scrap-cert');
+  check(`${tag}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  check(`${tag}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+}
+
 try {
   await run('desktop', { width: 1280, height: 800 }, false);
   await run('d1440', { width: 1440, height: 900 }, false);
@@ -1719,6 +1861,8 @@ try {
   await runLoop('m360', { width: 360, height: 740 }, false);
   await runDifficulty('d360', { width: 360, height: 740 }, true, true);
   await runDifficulty('ddesk', { width: 1280, height: 800 }, false, false);
+  await runEndless('m390', { width: 390, height: 844 });
+  await runEndless('ddesk', { width: 1280, height: 800 });
 } catch (e) {
   console.log(`FAIL  e2e crashed: ${e && e.stack ? e.stack : e}`);
   failures++;

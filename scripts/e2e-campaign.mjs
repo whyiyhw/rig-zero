@@ -276,6 +276,9 @@ async function run(label, viewport, touch, fullWalkthrough, lamps = null) {
   s = await st();
   check(`${label}: 1-1 cleared with replayMatches & opened salvage`, s.lastResult?.cleared === true && s.lastResult?.replayMatches === true && s.salvageOptions.length === 3);
   check(`${label}: 1-1 turned off Lamp 1`, s.save.prototypes.includes('stage_1_1'));
+  // v0.6: the same lamp state rides inline on the prototype tag strip, readable without a tooltip.
+  await waitFor(async () => (await page.locator('.hub-proto__tag .hub-proto__dot.is-off').count()) === s.save.prototypes.length, 4000);
+  check(`${label}: the prototype strip carries the lamp state inline`, (await page.locator('.hub-proto__tag .hub-proto__dot.is-off').count()) === s.save.prototypes.length);
   await shot('03-salvage');
 
   await tap('[data-act="pickSalvage"][data-arg="wedge"]');
@@ -547,6 +550,11 @@ async function runEndgamePolish(label, viewport, touch, checkGateBuild = false) 
   let s = await st();
   check(`${label}: broken save unlocks Overload 1-5`, s.save.gateBroken === true && s.overloadUnlocked === 5 && s.overloadPick === 1);
   check(`${label}: broken hub switches banner to Endless Overload (no dead gate-0 CTA)`, (await page.locator('[data-act="play"][data-arg="gate-0"]').count()) === 0 && (await page.locator('[data-role="overload-badge"]').count()) === 1);
+  // v0.6 hub polish: one banner at a time, and none of them carries a disabled button any more.
+  check(
+    `${label}: the hub speaks in a single banner with no dead CTA`,
+    (await page.locator('.hub-dock .hub-banner').count()) === 1 && (await page.locator('.hub-dock .hub-banner button[disabled]').count()) === 0 && (await page.locator('.hub-dock .hub-banner [data-act="rogue"]').count()) === 1,
+  );
   const topbarOk = await page.evaluate(() => {
     const top = document.querySelector('.hub-top');
     return top ? top.scrollWidth <= top.clientWidth + 1 : false;
@@ -570,6 +578,20 @@ async function runEndgamePolish(label, viewport, touch, checkGateBuild = false) 
   await waitFor(async () => (await page.locator('[data-act="hub"]:visible').count()) === 1);
   await tap('[data-act="hub"]');
   await waitFor(async () => (await st()).mode === 'campaign' && (await st()).view === 'hub');
+
+  // v0.6: the bay remembers the deepest endless ride and shows it next to the dock title.
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&broken=1&best=45`);
+  await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
+  await sleep(500);
+  check(`${label}: the bay shows the endless best chip (zh)`, (await page.locator('[data-role="endless-best"]').innerText().catch(() => '')) === '无尽最佳 · 第 45 轮');
+  await tap('[data-role="hub-hud"] [data-act="langmenu"]');
+  await tap('[data-role="hub-hud"] [data-act="lang"][data-arg="en"]');
+  await sleep(250);
+  check(`${label}: the endless best chip translates (en)`, (await page.locator('[data-role="endless-best"]').innerText().catch(() => '')) === 'Endless best · round 45');
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&broken=1`);
+  await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
+  await sleep(400);
+  check(`${label}: no endless chip without a ride`, (await page.locator('[data-role="endless-best"]').count()) === 0);
 
   await page.locator('.hub-dock').evaluate((d) => d.scrollTo({ top: d.scrollHeight }));
   await sleep(200);
@@ -600,6 +622,15 @@ async function runEndgamePolish(label, viewport, touch, checkGateBuild = false) 
       s.collection.allStagesFullStars,
   );
   check(`${label}: hub collection lights all 3 mastery badges`, (await page.locator('[data-role="hub-collection"] .hub-ach.is-done').count()) === 3);
+  // v0.6: a fully cleared save is greeted as finished — one celebration banner that hands the
+  // player to the endless ladder, and no "continue" pointer at an already-cleared stage.
+  check(
+    `${label}: the completed bay celebrates and points at the endless ride`,
+    /30 关全部通关/.test(await page.locator('.hub-dock .hub-banner').innerText().catch(() => '')) &&
+      (await page.locator('.hub-dock .hub-banner').count()) === 1 &&
+      (await page.locator('.hub-dock .hub-banner [data-act="rogue"]').count()) === 1 &&
+      (await page.locator('.hub-stagebtn.is-next').count()) === 0,
+  );
 
   await tap('[data-act="garage"]');
   await waitFor(async () => (await page.locator('[data-panel="garage"]').count()) === 1);

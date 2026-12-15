@@ -69,7 +69,7 @@ export function overloadFoeOcBonus(round: number, level: number): number {
   let bonus = 0;
   if (overloadHas(level, 'foeOc')) bonus += OVERLOAD_FOE_OC;
   if (overloadHas(level, 'foeOc2')) bonus += OVERLOAD_FOE_OC;
-  if (overloadHas(level, 'finalOc') && Math.trunc(round) >= ROUND_COUNT) bonus += OVERLOAD_FINAL_OC;
+  if (overloadHas(level, 'finalOc') && Math.trunc(round) === ROUND_COUNT) bonus += OVERLOAD_FINAL_OC;
   return bonus;
 }
 

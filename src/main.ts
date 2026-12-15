@@ -106,6 +106,12 @@ import {
   type Difficulty,
   settleRogueReward,
   syncUnlockablesToMeta,
+  // v0.6 endless ladder
+  continueEndless,
+  createEndlessDraftForTest,
+  ENDLESS_MAX_ROUND,
+  endlessLap,
+  settleEndlessBest,
 } from '@core/index';
 import type { SceneCallbacks } from '@core/contracts';
 import { createAssetLoader } from '@assets/loader';
@@ -168,6 +174,8 @@ export interface Rig0TestState {
   readonly phase: Phase;
   readonly draftPhase: DraftState['phase'];
   readonly round: number;
+  /** The run has ridden past the story finale into the endless ladder. */
+  readonly endless: boolean;
   readonly integrity: number;
   readonly roundStatus: DraftState['roundStatus'];
   readonly build: MachineBuild;
@@ -220,6 +228,10 @@ interface Query {
   readonly testBroken: boolean;
   /** `?test=1&mastered=1`: seed an in-memory 27/27 ★3 + 30/30 full-star + `gateBroken` save for e2e. */
   readonly testMastered: boolean;
+  /** `?test=1&round=<7..999>`: jump into an endless run standing at that round (test mode only, memory). */
+  readonly testEndlessRound: number | null;
+  /** `?test=1&weak=1`: the endless jump fields a bare rocket — a deterministic loss for the scrap path. */
+  readonly testWeak: boolean;
 }
 
 function parseQuery(): Query {
@@ -234,9 +246,20 @@ function parseQuery(): Query {
   const valid = decoded && isLegalBuildForRound(decoded, ROUND_COUNT) ? decoded : null;
   const day = params.get('day');
   const metaLevel = Number(params.get('meta'));
+  const metaSeen = Number.isInteger(metaLevel) && metaLevel > 0;
+  const rawBest = Number(params.get('best'));
+  // `?test=1&meta=<n>` seeds overload+parts; `?test=1&best=<n>` seeds the endless best chip. Both
+  // land in the same memory-only progress so the hub and the rogue entry read the same numbers.
   const testMeta =
-    testMode && Number.isInteger(metaLevel) && metaLevel > 0
-      ? parseMeta({ v: 1, overload: Math.min(OVERLOAD_MAX, metaLevel), parts: ['bumper_pad'], clears: 1, dailyRuns: 0 })
+    testMode && (metaSeen || (Number.isInteger(rawBest) && rawBest > 0))
+      ? parseMeta({
+          v: 1,
+          overload: metaSeen ? Math.min(OVERLOAD_MAX, metaLevel) : 0,
+          parts: metaSeen ? ['bumper_pad'] : [],
+          clears: metaSeen ? 1 : 0,
+          dailyRuns: 0,
+          endlessBest: Number.isInteger(rawBest) && rawBest > 0 ? Math.min(ENDLESS_MAX_ROUND, rawBest) : 0,
+        })
       : null;
   return {
     search,
@@ -256,6 +279,13 @@ function parseQuery(): Query {
     })(),
     testBroken: testMode && params.get('broken') === '1',
     testMastered: testMode && params.get('mastered') === '1',
+    testEndlessRound: (() => {
+      if (!testMode) return null;
+      const rawRound = Number(params.get('round'));
+      if (!Number.isInteger(rawRound) || rawRound < ROUND_COUNT + 1) return null;
+      return Math.min(ENDLESS_MAX_ROUND, rawRound);
+    })(),
+    testWeak: testMode && params.get('weak') === '1',
   };
 }
 
@@ -382,6 +412,8 @@ function mountRogue(
   document.addEventListener('visibilitychange', onVisibilityChange);
 
   let draft: DraftState = draftFor();
+  // `?test=1&round=<n>`: stand on the endless ladder right away (deterministic mid-grade machine).
+  if (q.testEndlessRound) draft = createEndlessDraftForTest(baseSeed(), q.testEndlessRound, draft.integrity, q.testWeak);
   let uiPhase: Phase = 'build';
   /** The assembly page is up: a normal build or the repair bench. */
   const prepPhase = (): boolean => uiPhase === 'build' || uiPhase === 'repair';
@@ -677,6 +709,7 @@ function mountRogue(
       phase: uiPhase,
       round: d.round,
       roundStatus: d.roundStatus,
+      endless: d.endless,
       integrity: d.integrity,
       integrityMax: INTEGRITY_CELLS,
       muted,
@@ -784,9 +817,9 @@ function mountRogue(
   // ---- certificate ---------------------------------------------------------------
   const serialOf = (): string => `RIG0-${(draft.seed >>> 0).toString(16).toUpperCase().padStart(8, '0').slice(-6)}`;
 
-  const showCertificate = async (): Promise<void> => {
+  const showCertificate = async (endlessLeg?: { round: number; topped: boolean }): Promise<void> => {
     const token = ++certToken;
-    const passed = draft.outcome === 'factory';
+    const passed = endlessLeg ? endlessLeg.topped : draft.outcome === 'factory';
     const locale = localeStore.get();
     uiPhase = 'certificate';
     banner = null;
@@ -812,13 +845,14 @@ function mountRogue(
       maxJoules,
       totalJoules,
       roundStatus: draft.roundStatus,
+      endless: endlessLeg,
       integrityLeft: draft.integrity,
       defeatReason: passed ? null : draft.defeatReason,
       scrappedBy: passed ? null : scrappedBy,
       locale: localeStore.get(),
     };
     render();
-    if (passed && mode === 'free') {
+    if (!endlessLeg && passed && mode === 'free') {
       void submitGhost({ vsCode: code, name: handleName(), round: ROUND_COUNT, final: true }, { search: q.search });
     }
   };
@@ -883,11 +917,56 @@ function mountRogue(
       pick: mode === 'daily' ? Math.min(level, meta.overload) : nextRunLevel(meta, played, factory),
       newOverload: settledMeta.newOverload,
       newParts: settledMeta.newParts,
+      // A fresh story clear keeps the machine on the field: the endless ladder is one tap away.
+      endlessReady: factory && mode === 'free',
       daily: mode === 'daily' ? { day: dailyDay, cleared: roundsCleared(outcomes), grid: shareGrid(outcomes), j: Math.round(run.wonJ), status: 'sending' } : undefined,
       share: 'idle',
       board: null,
     };
     void sendEnd(run);
+  };
+
+  /**
+   * The endless leg ended (scrap or the 999 summit): a local settlement only. The story run was
+   * already settled, reported and certified — nothing here re-reports, re-stores or re-lights.
+   */
+  const settleEndlessLeg = (final: DraftState): void => {
+    const topped = final.outcome === 'endless_top';
+    const reached = final.round;
+    const prevBest = meta.endlessBest;
+    meta = settleEndlessBest(meta, reached);
+    metaStore.save(meta);
+    postgame = {
+      mode,
+      overload: clampOverload(final.overload ?? 0),
+      unlocked: meta.overload,
+      pick: nextRunLevel(meta, clampOverload(final.overload ?? 0), true),
+      newOverload: null,
+      newParts: [],
+      endless: { round: reached, best: meta.endlessBest, topped, newBest: reached > prevBest },
+      share: 'idle',
+      board: null,
+    };
+    hud.garage.refresh();
+  };
+
+  /** Post-clear choice: keep this machine and ride the endless ladder. Purely client-side. */
+  const continueEndlessRun = (): void => {
+    const next = continueEndless(draft);
+    if (!next) return;
+    draft = next;
+    postgame = null;
+    certificate = null;
+    archivedCert = null;
+    certToken++;
+    pendingReturn = null;
+    verdict = null;
+    banner = null;
+    maxJoules = 0;
+    totalJoules = 0;
+    uiPhase = 'build';
+    showNotice(formatMessage(MESSAGES[localeStore.get()].postgame.endlessLap, { lap: endlessLap(draft.round) }));
+    refresh();
   };
 
   const sendEnd = async (track: RunTrack): Promise<void> => {
@@ -1000,28 +1079,36 @@ function mountRogue(
     uiPhase = 'roundEnd';
     // the machine the verdict camera shows, named on the result panel
     verdict = { who: won ? (fought.kind === 'ghost' ? fought.name : '') : null, reason: result.reason };
+    // An endless-leg ending: the story run already settled (or this is a `?test=1&round=` jump that
+    // never played the story six). A plain story run — cleared or scrapped before round 7 — never
+    // has `endless` set, so the story settlement keeps its exclusive path.
+    const endlessLeg = settled || resolved.endless;
     if (resolved.phase === 'done') {
       scrappedBy = !won && fought.kind === 'ghost' ? fought.name : null;
-      settleRun(resolved);
+      if (!endlessLeg) settleRun(resolved);
+      else settleEndlessLeg(resolved);
     }
     if (won) {
-      banner = { kind: 'clear', text: bannerText(localeStore.get(), resolved.phase === 'done' ? 'finalClear' : 'clear', before.round) };
+      const textKind = resolved.phase === 'done' ? 'finalClear' : resolved.endless ? 'endlessClear' : 'clear';
+      banner = { kind: 'clear', text: bannerText(localeStore.get(), textKind, before.round, resolved.endless ? endlessLap(before.round) : undefined) };
       if (mode === 'free' && before.round >= 2 && before.round < ROUND_COUNT) {
         void submitGhost({ vsCode: encodeVsCode(before.build), name: handleName(), round: before.round, final: false }, { search: q.search });
       }
     } else {
-      banner = { kind: resolved.phase === 'done' ? 'scrap' : 'repair', text: bannerText(localeStore.get(), resolved.phase === 'done' ? 'scrap' : 'repair', before.round) };
+      const textKind = resolved.phase === 'done' ? (resolved.endless ? 'endlessScrap' : 'scrap') : 'repair';
+      banner = { kind: resolved.phase === 'done' ? 'scrap' : 'repair', text: bannerText(localeStore.get(), textKind, before.round) };
     }
     render();
     const next = resolved;
     if (next.phase === 'done') {
-      // The final verdict opens the certificate by itself after a short beat.
+      // The final verdict opens the certificate by itself after a short beat; an endless leg gets
+      // the endless variant of the card (no ghost submission, nothing re-reported).
       if (clearTimer) clearTimeout(clearTimer);
       clearTimer = setTimeout(() => {
         clearTimer = null;
         if (unmounted || token !== clashToken) return;
         banner = null;
-        void showCertificate();
+        void showCertificate(endlessLeg ? { round: postgame?.endless?.round ?? next.round, topped: next.outcome === 'endless_top' } : undefined);
       }, q.testMode ? 0 : ROUND_CLEAR_MS);
       return;
     }
@@ -1470,6 +1557,8 @@ function mountRogue(
         if (act === 'again') {
           restart({ mode: 'free', level: Number(arg) || 0 });
           announceRun();
+        } else if (act === 'endless') {
+          continueEndlessRun();
         } else if (act === 'daily') {
           restart({ mode: 'daily' });
           announceRun();
@@ -1533,6 +1622,7 @@ function mountRogue(
     round: draft.round,
     integrity: draft.integrity,
     roundStatus: draft.roundStatus,
+    endless: draft.endless,
     build: draft.build,
     unlockedSlots: draft.unlockedSlots,
     conveyor: (draft.conveyors[0] ?? []).map((o) => ({ uid: o.uid, part: o.part })),

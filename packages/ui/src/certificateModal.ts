@@ -4,14 +4,14 @@
  */
 
 import { challengeLink } from '@core/codec';
-import { installedParts, makeBuild } from '@core/parts';
+import { ROUND_COUNT, installedParts, makeBuild } from '@core/parts';
 import type { CertificateParams } from '@core/contracts';
 import { formatMessage, MESSAGES, type Locale } from '@core/i18n';
 import { actionOf, ensureStyles, esc, safeImageSrc, type HostElement } from './uiKit';
 import { renderDefeatSummary, renderPostgame } from './postgamePanel';
 
 /** Buttons of the after-the-run block, forwarded as `onPostgame(act, arg)`. */
-export const POSTGAME_ACTS = ['again', 'olpick', 'daily', 'share', 'board'] as const;
+export const POSTGAME_ACTS = ['again', 'olpick', 'daily', 'share', 'board', 'endless'] as const;
 export type PostgameAct = (typeof POSTGAME_ACTS)[number];
 
 export interface CertificateView {
@@ -46,13 +46,27 @@ export function buildCertificateView(p: CertificateParams): CertificateView {
   const highlights: string[] = [];
   const stars3 = installedParts(p).filter((x) => x.star === 3).map((x) => `${M.parts[x.id].name} ${M.star[2]}`);
   highlights.push(...stars3);
-  const verdict = p.passed
-    ? M.banner.factory
-    : p.defeatReason
-      ? `${M.certificate.defeatReason}: ${M.certificate.reasons[p.defeatReason]}`
-      : M.banner.scrap;
+  // An endless ending re-titles the card and states the round it stopped on; the story verdicts are untouched.
+  const verdict = p.endless
+    ? p.endless.topped
+      ? M.postgame.endlessTopped
+      : p.defeatReason
+        ? `${formatMessage(M.postgame.endlessReached, { n: p.endless.round })} · ${M.certificate.defeatReason}: ${M.certificate.reasons[p.defeatReason]}`
+        : formatMessage(M.postgame.endlessReached, { n: p.endless.round })
+    : p.passed
+      ? M.banner.factory
+      : p.defeatReason
+        ? `${M.certificate.defeatReason}: ${M.certificate.reasons[p.defeatReason]}`
+        : M.banner.scrap;
+  const title = p.endless
+    ? p.endless.topped
+      ? M.certificate.endlessTopTitle
+      : M.certificate.endlessScrapTitle
+    : p.passed
+      ? M.certificate.factoryTitle
+      : M.certificate.scrapTitle;
   return {
-    title: p.passed ? M.certificate.factoryTitle : M.certificate.scrapTitle,
+    title,
     modelName: certificateModelName(p),
     verdict,
     highlights,
@@ -67,7 +81,9 @@ export function renderCertificateHtml(p: CertificateParams, copy: CopyState = 'i
   const M = MESSAGES[p.locale];
   const C = M.certificate;
   const v = buildCertificateView(p);
+  // The six story dots; an endless leg says how far it rode in the verdict line above.
   const roundDots = p.roundStatus
+    .slice(0, ROUND_COUNT)
     .map((s, i) => `<span class="pb-dot pb-dot--${s}" title="${esc(M.rounds[i] ?? '')}: ${esc(M.roundStatus[s])}"></span>`)
     .join('');
   const copyLabel = copy === 'copied' ? C.copied : copy === 'failed' ? C.copyFailed : C.copyLink;

@@ -18,3 +18,6 @@ packages/assets/raw/
 docs/screenshots/
 .seek/
 .tmp-probe/
+
+# agent runtime scratch: planning notes written by other agents' sessions, never deliverables
+.zcode/

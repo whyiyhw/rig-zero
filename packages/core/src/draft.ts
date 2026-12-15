@@ -27,7 +27,7 @@ import {
   type StarLevel,
   type WinReason,
 } from './clashTypes';
-import { CHASSIS_SPECS, PART_SPECS, PICK_BUDGET_BY_ROUND, ROUND_COUNT, makeBuild, pickCost, snapOverclock, suggestSlot } from './parts';
+import { CHASSIS_SPECS, OVERCLOCK_MAX, PART_SPECS, PICK_BUDGET_BY_ROUND, ROUND_COUNT, makeBuild, pickCost, snapOverclock, suggestSlot } from './parts';
 import { intelOf } from './synergy';
 import { CLASH_TICK_HZ, SETTLE_TICKS, createClashRng } from './clash';
 import { isLegalBuildForRound } from './codec';
@@ -53,6 +53,8 @@ export const BOUNTY_OPEN_ROUND = 3;
 export const BOUNTY_LAST_ROUND = 5;
 /** Rounds 1-5 each hand out one regular pick; the final round has none. */
 export const LAST_PICK_ROUND = 5;
+/** An endless run tops out here: the ladder keeps climbing but the counter stops. */
+export const ENDLESS_MAX_ROUND = 999;
 export const CONVEYOR_SIZE = 3;
 /** Seconds a player is assumed to spend reading the defeat tip and re-arranging. */
 export const REPAIR_SECONDS = 18;
@@ -171,6 +173,57 @@ export function targetForRound(round: number, bounty: boolean, vs?: MachineBuild
   return { kind: 'ghost', name: g.name, build: g.build };
 }
 
+/** Endless laps: lap 1 = rounds 7-12, lap 2 = 13-18, and so on. */
+export function endlessLap(round: number): number {
+  return Math.max(1, Math.ceil(Math.trunc(round) / ROUND_COUNT) - 1);
+}
+
+const ENDLESS_STAR_ORDER: readonly SlotId[] = ['front', 'top', 'core', 'back'];
+
+/**
+ * The foe of an endless round. Every lap of six reuses the story cast, one step hotter: the boss
+ * waits on the lap's last round, the overclock climbs toward the red band, stars stack on a fixed
+ * slot order and the hull is fortified one piece per lap (the crawler from lap 3) until nothing is
+ * left to add. Deterministic in `(seed, round)`, so a saved ladder replays exactly.
+ */
+export function endlessTargetFor(state: DraftState, round: number): ClashTarget {
+  const r = Math.trunc(round);
+  const lap = endlessLap(r);
+  const isBoss = r % ROUND_COUNT === 0;
+  const base = isBoss
+    ? BOSS_GHOST
+    : [...REGULAR_GHOSTS, ...BOUNTY_GHOSTS][Math.abs(((state.seed >>> 0) ^ Math.imul(r, 0x9e3779b1)) | 0) % (REGULAR_GHOSTS.length + BOUNTY_GHOSTS.length)];
+  const overclock = snapOverclock(Math.min(OVERCLOCK_MAX, base.build.overclock + 0.1 * lap));
+  const stars: Partial<Record<SlotId, StarLevel>> = { ...base.build.stars };
+  let ups = Math.min(8, lap - 1 + (isBoss ? 1 : 0));
+  for (const s of ENDLESS_STAR_ORDER) {
+    if (ups <= 0) break;
+    if (!base.build.loadout[s]) continue;
+    const cur = stars[s] ?? 1;
+    if (cur < 3) {
+      const add = Math.min(3 - cur, ups);
+      stars[s] = (cur + add) as StarLevel;
+      ups -= add;
+    }
+  }
+  // Fortify the hull with the laps: the wall converges on a maxed crawler, so the summit takes a
+  // real machine and the ladder cannot be out-staminaed.
+  const loadout: Loadout = { ...base.build.loadout };
+  const fill = (slot: SlotId, part: PartId, fromLap: number): void => {
+    if (lap >= fromLap && !loadout[slot]) loadout[slot] = part;
+  };
+  fill('front', 'anvil', 2);
+  fill('top', 'buzzsaw', 3);
+  fill('core', 'magnet', 4);
+  fill('ext_rear', 'twin_turbo', 5);
+  fill('ext_front', 'anvil', 6);
+  fill('back', 'rocket', 8);
+  const chassis = lap >= 3 ? 'crawler' : base.build.chassis;
+  const build: MachineBuild = { chassis, loadout, overclock, stars };
+  const name = lap >= 2 ? `${base.name}·N${lap}` : base.name;
+  return { kind: 'ghost', name, build };
+}
+
 
 // ---------------------------------------------------------------------------
 // Conveyor
@@ -196,7 +249,24 @@ export const RARITY_WEIGHTS_BY_ROUND: readonly (Readonly<Record<Rarity, number>>
   { C: 15, R: 40, E: 35, L: 10 },
   { C: 15, R: 40, E: 35, L: 10 },
 ];
+/**
+ * Endless belts get hotter with every lap of six: the last row repeats forever.
+ * Index 0 is endless cycle 1 (rounds 7-11); story rounds never look here.
+ */
+export const ENDLESS_RARITY_WEIGHTS: readonly (Readonly<Record<Rarity, number>>)[] = [
+  { C: 10, R: 35, E: 38, L: 17 },
+  { C: 8, R: 30, E: 40, L: 22 },
+  { C: 6, R: 26, E: 42, L: 26 },
+  { C: 5, R: 22, E: 43, L: 30 },
+];
 export const BOUNTY_RARITY_WEIGHTS: Readonly<Record<Rarity, number>> = { C: 0, R: 0, E: 55, L: 45 };
+
+/** Belt rarity row for `round`: the story table, then the endless ladder (capped at its last row). */
+function rarityWeightsForRound(round: number): Readonly<Record<Rarity, number>> {
+  if (round <= ROUND_COUNT) return RARITY_WEIGHTS_BY_ROUND[Math.min(round, LAST_PICK_ROUND) - 1];
+  const cycle = Math.max(1, Math.ceil(round / ROUND_COUNT) - 1);
+  return ENDLESS_RARITY_WEIGHTS[Math.min(ENDLESS_RARITY_WEIGHTS.length - 1, cycle - 1)];
+}
 
 const TIER_SALT: Readonly<Record<ConveyorTier, number>> = {
   starter: 0x1a2b3c,
@@ -222,7 +292,7 @@ export function cleanExtraParts(extra: readonly unknown[] | null | undefined): P
 export function rollConveyor(round: number, seed: number, tier: ConveyorTier, extraParts: readonly PartId[] = []): ConveyorOffer[] {
   if (tier === 'starter') return [STARTER_OFFER];
   const rng = createClashRng(((seed >>> 0) ^ Math.imul(round + 1, 0x9e3779b1) ^ TIER_SALT[tier]) | 0);
-  const weights = tier === 'bounty' ? BOUNTY_RARITY_WEIGHTS : RARITY_WEIGHTS_BY_ROUND[Math.min(round, LAST_PICK_ROUND) - 1];
+  const weights = tier === 'bounty' ? BOUNTY_RARITY_WEIGHTS : rarityWeightsForRound(round);
   const pool: PartId[] = [...BASE_PART_IDS, ...cleanExtraParts(extraParts)];
   const out: ConveyorOffer[] = [];
   while (out.length < CONVEYOR_SIZE && pool.length > 0) {
@@ -274,7 +344,7 @@ export interface DraftState {
   readonly build: MachineBuild;
   /** Slots the player may install into right now. */
   readonly unlockedSlots: readonly SlotId[];
-  /** Six entries, one per round. */
+  /** One entry per round played; endless rounds extend past the story six. */
   readonly roundStatus: readonly RoundStatus[];
   /** Belts still to pick from; the first one is on the rollers. */
   readonly conveyors: readonly (readonly ConveyorOffer[])[];
@@ -285,12 +355,15 @@ export interface DraftState {
   readonly repairSwapsLeft: number;
   /** Launches spent on the current round beyond the first. */
   readonly attempts: number;
-  readonly outcome: 'factory' | 'scrap' | null;
+  /** `'endless_top'` = the ladder was ridden to `ENDLESS_MAX_ROUND` and survived. */
+  readonly outcome: 'factory' | 'scrap' | 'endless_top' | null;
   readonly defeatReason: WinReason | null;
   readonly history: readonly RoundRecord[];
   readonly target: ClashTarget;
   /** Machine handed in through `?vs=CODE`; it waits in round 6. */
   readonly vs: MachineBuild | null;
+  /** True once the run has ridden past the story finale into the endless ladder. */
+  readonly endless: boolean;
   /**
    * Every regular pick of this round (a bounty round has two belts), oldest first: the belt each
    * came from, the socket it sits in now and what that socket held before. Kept until the round is
@@ -397,6 +470,7 @@ export function createDraft(seed: number, options: DraftOptions = {}): DraftStat
     history: [],
     target: { kind: 'wall' },
     vs: options.vs ? { ...options.vs, loadout: { ...options.vs.loadout }, stars: { ...options.vs.stars } } : null,
+    endless: false,
     overload: clampOverload(options.overload ?? 0),
     extraParts: cleanExtraParts(options.extraParts),
   };
@@ -405,7 +479,8 @@ export function createDraft(seed: number, options: DraftOptions = {}): DraftStat
 
 /** The opponent of `round` with the run's overload applied. */
 function targetOf(state: DraftState, round: number, bounty: boolean): ClashTarget {
-  return overloadTarget(targetForRound(round, bounty, state.vs), round, state.overload ?? 0);
+  const base = round > ROUND_COUNT ? endlessTargetFor(state, round) : targetForRound(round, bounty, state.vs);
+  return overloadTarget(base, round, state.overload ?? 0);
 }
 
 function enterRound(state: DraftState, round: number, withBountyBonus: boolean): DraftState {
@@ -413,6 +488,7 @@ function enterRound(state: DraftState, round: number, withBountyBonus: boolean):
   const extra = state.extraParts ?? [];
   if (withBountyBonus) conveyors.push(rollConveyor(round, state.seed, 'bounty', extra));
   if (round === 1) conveyors.push(rollConveyor(round, state.seed, 'starter'));
+  else if (round > ROUND_COUNT) conveyors.push(rollConveyor(round, state.seed, 'regular', extra));
   else if (round <= LAST_PICK_ROUND && overloadKeepsPick(round, state.overload ?? 0)) conveyors.push(rollConveyor(round, state.seed, 'regular', extra));
   const roundStatus = state.roundStatus.slice() as RoundStatus[];
   roundStatus[round - 1] = 'active';
@@ -659,7 +735,20 @@ export function resolveClash(input: DraftState, result: ClashResult, clashSecond
     roundStatus[round - 1] = state.attempts > 0 ? 'avenged' : 'won';
     const bountiesWon = state.bountiesWon + (bounty ? 1 : 0);
     const wonState: DraftState = { ...state, roundStatus, history, bountiesWon, roundPicks: [] };
-    if (round >= ROUND_COUNT) return { ...wonState, phase: 'done', outcome: 'factory', conveyors: [] };
+    if (round >= ROUND_COUNT) {
+      // The endless ladder rides on past the story finale; a clean lap repairs the hull.
+      if (state.endless) {
+        const integrity = round % ROUND_COUNT === 0 ? INTEGRITY_CELLS : state.integrity;
+        if (round >= ENDLESS_MAX_ROUND) return { ...wonState, phase: 'done', outcome: 'endless_top', integrity, conveyors: [] };
+        const next = enterRound(wonState, round + 1, false);
+        return {
+          ...next,
+          integrity,
+          unlockedSlots: overloadOpenSlots(unlockedSlotsFor(next.round, next.build.chassis, bountiesWon), next.overload ?? 0),
+        };
+      }
+      return { ...wonState, phase: 'done', outcome: 'factory', conveyors: [] };
+    }
     const next = enterRound(wonState, round + 1, bounty);
     return { ...next, unlockedSlots: overloadOpenSlots(unlockedSlotsFor(next.round, next.build.chassis, bountiesWon), next.overload ?? 0) };
   }
@@ -699,7 +788,42 @@ export function buildCost(state: DraftState): number {
   return pickCost(state.build.loadout, state.build.stars);
 }
 
-/** Largest pick budget a legal build can have spent by the current round. */
+/** Largest pick budget a legal build can have spent by the current round (endless rides at the finale's budget). */
 export function pickBudget(state: DraftState): number {
-  return PICK_BUDGET_BY_ROUND[state.round] ?? 0;
+  return PICK_BUDGET_BY_ROUND[Math.min(state.round, ROUND_COUNT)] ?? 0;
+}
+
+/**
+ * Arm the endless ladder: only a freshly won story run may continue, on the machine it cleared
+ * with, at the integrity it has left. Purely client-side — the endless leg is never reported.
+ */
+export function continueEndless(state: DraftState): DraftState | null {
+  if (state.phase !== 'done' || state.outcome !== 'factory' || state.endless) return null;
+  const next = enterRound({ ...state, endless: true }, ROUND_COUNT + 1, false);
+  return { ...next, unlockedSlots: overloadOpenSlots(unlockedSlotsFor(next.round, next.build.chassis, next.bountiesWon), next.overload ?? 0) };
+}
+
+/**
+ * `?test=1` only: an endless run standing at `round` (7..ENDLESS_MAX_ROUND) with a mid-grade
+ * machine and `integrity` cells, so an e2e can reach deep states without replaying a story run.
+ * `weak` fields a bare rocket — a deterministic loss for the scrap-path checks.
+ */
+export function createEndlessDraftForTest(seed: number, round: number, integrity: number, weak = false): DraftState {
+  // A legal story clear first (rides through rounds 1-5, then the finale win), then arm from its done state.
+  let st: DraftState = createDraft(seed >>> 0, {});
+  const storyWin = { winner: 'player', reason: 'knockout' } as unknown as ClashResult;
+  while (st.round < ROUND_COUNT) st = resolveClash(st, storyWin, 3, 1);
+  const armed = continueEndless(resolveClash(st, storyWin, 3, 1));
+  if (!armed) throw new Error('endless seed failed to arm');
+  let state = armed;
+  for (let r = ROUND_COUNT + 1; r < Math.trunc(round); r++) {
+    const roundStatus = state.roundStatus.slice() as RoundStatus[];
+    roundStatus[r - 1] = 'won';
+    const integrityAfterWin = r % ROUND_COUNT === 0 ? INTEGRITY_CELLS : state.integrity;
+    state = enterRound({ ...state, roundStatus, integrity: integrityAfterWin }, r + 1, false);
+  }
+  const build = weak
+    ? makeBuild({ back: 'rocket' }, {})
+    : makeBuild({ back: 'rocket', front: 'anvil', top: 'buzzsaw', core: 'magnet' }, { chassis: 'crawler', stars: { front: 2, core: 1 }, overclock: 1.35 });
+  return { ...state, build, integrity: Math.max(1, Math.min(INTEGRITY_CELLS, Math.trunc(integrity) || 1)) };
 }

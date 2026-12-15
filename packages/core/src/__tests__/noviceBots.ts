@@ -79,7 +79,7 @@ export interface NoviceRun {
   readonly reached: number; // highest round entered
   readonly firstTryWins: boolean[]; // index = round-1 (undefined = not reached)
   readonly cleared: boolean[]; // round eventually cleared
-  readonly outcome: 'factory' | 'scrap';
+  readonly outcome: 'factory' | 'scrap' | 'endless_top';
 }
 
 function takeOffer(st: DraftState, kind: NoviceKind, rng: ReturnType<typeof createClashRng>): DraftState {

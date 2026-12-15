@@ -196,9 +196,10 @@ describe('meta storage', () => {
     const storage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
     const store = createMetaStore({ storage });
     expect(store.load()).toEqual(EMPTY_META);
-    store.save({ v: 1, overload: 2, parts: ['jet_skates'], clears: 3, dailyRuns: 1 });
-    expect(JSON.parse(m.get(META_STORAGE_KEY)!)).toEqual({ v: 1, overload: 2, parts: ['jet_skates'], clears: 3, dailyRuns: 1 });
+    store.save({ v: 1, overload: 2, parts: ['jet_skates'], clears: 3, dailyRuns: 1, endlessBest: 7 });
+    expect(JSON.parse(m.get(META_STORAGE_KEY)!)).toEqual({ v: 1, overload: 2, parts: ['jet_skates'], clears: 3, dailyRuns: 1, endlessBest: 7 });
     expect(createMetaStore({ storage }).load().overload).toBe(2);
+    expect(createMetaStore({ storage }).load().endlessBest).toBe(7);
     m.set(META_STORAGE_KEY, '{not json');
     expect(store.load()).toEqual(EMPTY_META);
     const throwing = { getItem: () => { throw new Error('private'); }, setItem: () => { throw new Error('private'); } };

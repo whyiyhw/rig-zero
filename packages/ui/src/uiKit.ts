@@ -326,6 +326,8 @@ export const BRAWLER_CSS = `
 .pb-pg { display: flex; flex-direction: column; gap: 8px; }
 .pb-pg__unlock { border: 2.5px solid #141416; border-radius: 8px; background: #ffd000; padding: 8px 10px; font-weight: 900; font-size: 14px; line-height: 1.4; display: flex; flex-direction: column; gap: 2px; }
 .pb-pg__unlock small { font-size: 12px; font-weight: 700; color: #3a3d43; }
+.pb-pg__endless { border: 2.5px solid #141416; border-radius: 8px; background: #efe7ff; padding: 8px 10px; font-weight: 900; font-size: 14px; line-height: 1.4; display: flex; flex-direction: column; gap: 2px; }
+.pb-pg__endless [data-endless="newbest"] { color: #7a3c00; }
 .pb-pg__daily { border: 2.5px solid #141416; border-radius: 8px; background: #fff; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .pb-pg__dtitle { font-weight: 900; font-size: 15px; }
 .pb-pg__grid { font-size: 20px; letter-spacing: 0.04em; line-height: 1.3; overflow-wrap: anywhere; }

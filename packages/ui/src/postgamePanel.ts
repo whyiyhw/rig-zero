@@ -218,6 +218,19 @@ export function renderLevelPicker(pg: PostgameView, locale: Locale): string {
   return `<div class="pb-pg__levels" role="group" aria-label="${esc(P.levelLabel)}"><span>${esc(P.levelLabel)}</span>${chips}</div>${ruleLine}`;
 }
 
+/** The endless leg's own lines (free mode only): how far this ride went and the local best. */
+export function renderEndlessResult(pg: PostgameView, locale: Locale): string {
+  const P = MESSAGES[locale].postgame;
+  const e = pg.endless;
+  if (!e) return '';
+  const lines = [
+    e.topped ? `<span data-endless="top">${esc(P.endlessTopped)}</span>` : `<span data-endless="reached">${esc(formatMessage(P.endlessReached, { n: e.round }))}</span>`,
+    e.newBest ? `<span data-endless="newbest">${esc(P.endlessNewBest)}</span>` : '',
+    `<span data-endless="best">${esc(formatMessage(P.endlessBest, { n: e.best }))}</span>`,
+  ].filter(Boolean);
+  return `<div class="pb-pg__endless" data-role="endless-result">${lines.join('')}</div>`;
+}
+
 /** The action rows: free play = level picker + play again + today's challenge; daily = share + board + again. */
 export function renderPostgameActions(pg: PostgameView, locale: Locale): string {
   const P = MESSAGES[locale].postgame;
@@ -234,6 +247,24 @@ export function renderPostgameActions(pg: PostgameView, locale: Locale): string 
   // Before the first level is open (a first run that fell short), today's challenge stands next to
   // "play again" as a second main button: it is the other thing to do right now.
   const dailyClass = pg.unlocked === 0 ? 'pb-btn pb-btn--primary pb-btn--daily' : 'pb-btn';
+  // The endless leg just ended: back to the plain ladder loop.
+  if (pg.endless) {
+    return (
+      renderEndlessResult(pg, locale) +
+      renderLevelPicker(pg, locale) +
+      `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="again" data-arg="${pg.pick}">${esc(againLabel)}</button>` +
+      `<button class="${dailyClass}" type="button" data-act="daily">${esc(P.daily)}</button></div>`
+    );
+  }
+  // A story clear keeps the machine on the field: the endless ladder is the primary next step.
+  if (pg.endlessReady) {
+    return (
+      renderLevelPicker(pg, locale) +
+      `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="endless" data-role="endless-go">${esc(P.endlessGo)}</button>` +
+      `<button class="pb-btn" type="button" data-act="again" data-arg="${pg.pick}">${esc(againLabel)}</button></div>` +
+      `<div class="pb-row"><button class="${dailyClass}" type="button" data-act="daily">${esc(P.daily)}</button></div>`
+    );
+  }
   return (
     renderLevelPicker(pg, locale) +
     `<div class="pb-row"><button class="pb-btn pb-btn--primary" type="button" data-act="again" data-arg="${pg.pick}">${esc(againLabel)}</button>` +

@@ -372,6 +372,8 @@ export interface CertificateParams {
   readonly maxJoules: number;
   readonly totalJoules: number;
   readonly roundStatus: readonly RoundStatus[];
+  /** The endless leg ended here: the round it stopped on and whether it topped the ladder out. */
+  readonly endless?: { readonly round: number; readonly topped: boolean };
   readonly integrityLeft: number;
   /** Why the last round was lost; null on a full clear. */
   readonly defeatReason: WinReason | null;
@@ -408,6 +410,10 @@ export interface PostgameView {
   readonly newOverload: number | null;
   /** Parts this run unlocked. */
   readonly newParts: readonly PartId[];
+  /** A story clear may keep riding: the endless ladder is one tap away (free mode, just cleared). */
+  readonly endlessReady?: boolean;
+  /** The endless leg this run rode (client-only, never reported): rounds reached, local best, and whether it topped out. */
+  readonly endless?: { readonly round: number; readonly best: number; readonly topped: boolean; readonly newBest: boolean };
   readonly daily?: {
     readonly day: string;
     /** Rounds cleared 0..6 and the share grid (`✅ ❌✅ ⬜ ...`). */
@@ -430,8 +436,10 @@ export interface PostgameView {
 export interface HudState {
   readonly phase: Phase;
   readonly round: number;
-  /** Six entries, one per round; replaces the old `wins` counter. */
+  /** One entry per round played; endless rounds extend past the story six. */
   readonly roundStatus: readonly RoundStatus[];
+  /** The run has ridden past the story finale into the endless ladder (absent = a story run). */
+  readonly endless?: boolean;
   readonly integrity: number;
   readonly integrityMax: number;
   readonly muted: boolean;

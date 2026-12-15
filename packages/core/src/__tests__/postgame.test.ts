@@ -191,7 +191,7 @@ describe('meta progress', () => {
     const first = settleMeta(EMPTY_META, run('free', 0, true));
     expect(first.newOverload).toBe(1);
     expect(first.newParts).toEqual(['bumper_pad']);
-    expect(first.progress).toEqual({ v: 1, overload: 1, parts: ['bumper_pad'], clears: 1, dailyRuns: 0 });
+    expect(first.progress).toEqual({ v: 1, overload: 1, parts: ['bumper_pad'], clears: 1, dailyRuns: 0, endlessBest: 0 });
     // clearing the same level again unlocks nothing new
     const again = settleMeta(first.progress, run('free', 0, true));
     expect(again.newOverload).toBeNull();
@@ -200,7 +200,7 @@ describe('meta progress', () => {
   });
 
   it('a level-2 clear opens level 3 and the jet skates; the ladder stops at the top', () => {
-    const p: MetaProgress = { v: 1, overload: 2, parts: ['bumper_pad'], clears: 3, dailyRuns: 0 };
+    const p: MetaProgress = { v: 1, overload: 2, parts: ['bumper_pad'], clears: 3, dailyRuns: 0, endlessBest: 0 };
     const s = settleMeta(p, run('free', 2, true));
     expect(s.newOverload).toBe(3);
     expect(s.newParts).toEqual(['jet_skates']);
@@ -214,7 +214,7 @@ describe('meta progress', () => {
     const s = settleMeta(EMPTY_META, run('daily', 4, true));
     expect(s.newParts).toEqual(['party_horn']);
     expect(s.newOverload).toBeNull();
-    expect(s.progress).toEqual({ v: 1, overload: 0, parts: ['party_horn'], clears: 0, dailyRuns: 1 });
+    expect(s.progress).toEqual({ v: 1, overload: 0, parts: ['party_horn'], clears: 0, dailyRuns: 1, endlessBest: 0 });
     expect(settleMeta(EMPTY_META, run('daily', 0, false)).newParts).toEqual(['party_horn']);
   });
 
@@ -227,6 +227,7 @@ describe('meta progress', () => {
       parts: ['bumper_pad', 'jet_skates'],
       clears: 0,
       dailyRuns: 2,
+      endlessBest: 0,
     });
   });
 
@@ -240,7 +241,7 @@ describe('meta progress', () => {
 });
 
 describe('the daily challenge ignores overload and unlocks', () => {
-  const rich: MetaProgress = { v: 1, overload: OVERLOAD_MAX, parts: [...UNLOCKABLE_PART_IDS], clears: 9, dailyRuns: 3 };
+  const rich: MetaProgress = { v: 1, overload: OVERLOAD_MAX, parts: [...UNLOCKABLE_PART_IDS], clears: 9, dailyRuns: 3, endlessBest: 0 };
 
   it('daily draft options are empty whatever the progress, free play takes level and parts', () => {
     expect(draftOptionsFor('daily', rich, 5)).toEqual({});

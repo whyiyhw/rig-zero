@@ -180,7 +180,7 @@ describe('hubHud + stageBrief + brawlerHud menu', () => {
       popHtml,
       resultHtml,
       renderHubGate('en', createInitialCampaignSave()),
-      renderHubMap('en', createInitialCampaignSave(), CAMPAIGN_STAGES, nextCampaignStageId(createInitialCampaignSave(), CAMPAIGN_STAGES)),
+      renderHubMap('en', createInitialCampaignSave(), CAMPAIGN_STAGES, nextCampaignStageId(createInitialCampaignSave(), CAMPAIGN_STAGES) ?? ''),
       renderHubGarage('en', createInitialCampaignSave()),
       renderSalvageModal('en', createInitialCampaignSave(), campaignStageById('1-1')!, campaignStageById('1-1')!.salvagePool!),
     ].join('\n');

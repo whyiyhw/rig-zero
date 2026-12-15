@@ -287,6 +287,12 @@ export interface ClashMessages {
     readonly repair: string;
     readonly factory: string;
     readonly finalClear: string;
+    /** Endless lap win, `{n}` = round, `{lap}` = the lap of six. */
+    readonly endlessClear: string;
+    /** The ladder was ridden to its very top. */
+    readonly endlessTop: string;
+    /** Scrapped mid-ladder, `{n}` = round. */
+    readonly endlessScrap: string;
   };
   /** Six entries, index = round - 1. */
   readonly rounds: readonly [string, string, string, string, string, string];
@@ -436,6 +442,9 @@ export interface ClashMessages {
   readonly certificate: {
     readonly factoryTitle: string;
     readonly scrapTitle: string;
+    /** Endless leg endings: scrapped mid-ladder / rode the ladder to its top. */
+    readonly endlessScrapTitle: string;
+    readonly endlessTopTitle: string;
     readonly serial: string;
     readonly chassis: string;
     readonly overclock: string;
@@ -465,10 +474,24 @@ export interface ClashMessages {
     /** The round badge of an overloaded run / a daily: `{round}` is the usual "2/6". */
     readonly roundOverload: string;
     readonly roundDaily: string;
+    /** The round badge of an endless run: `{round}` = "第 7 / 999 轮". */
+    readonly roundEndless: string;
     readonly levelLabel: string;
     readonly levelPlain: string;
     readonly again: string;
     readonly againLevel: string;
+    /** The primary button after a story clear: keep the machine and ride the endless ladder. */
+    readonly endlessGo: string;
+    /** Quiet notice when the endless leg starts, `{lap}` = the lap of six. */
+    readonly endlessLap: string;
+    /** Endless leg is over: `{n}` = the round it ended on. */
+    readonly endlessReached: string;
+    /** Deepest endless round ever reached, `{n}` = round. */
+    readonly endlessBest: string;
+    /** New local best line. */
+    readonly endlessNewBest: string;
+    /** The ladder's very top was reached. */
+    readonly endlessTopped: string;
     readonly ruleLine: string;
     readonly rulesUpTo: string;
     readonly rules: Readonly<Record<OverloadRule, string>>;
@@ -717,13 +740,16 @@ export interface ClashMessages {
     readonly achFullCodex: string;
     readonly achFullMaxStars: string;
     readonly achAllStagesStars: string;
-    readonly protoCarTitle: string;
     readonly protoSlotEmpty: string;
-    readonly protoRogueMod: string;
     readonly protoNames: Readonly<Record<PrototypeSourceId, string>>;
     readonly firstHint: string;
     readonly firstCta: string;
     readonly continueCta: string;
+    /** Banner headline once every stage is cleared, and its sub line. */
+    readonly allClearBanner: string;
+    readonly allClearSub: string;
+    /** The bay's endless best chip, `{n}` = round. */
+    readonly endlessChip: string;
     readonly garageBtn: string;
     readonly garageTitle: string;
     readonly garageClose: string;
@@ -782,7 +808,6 @@ export interface ClashMessages {
     readonly scrapRewardChip: string;
     readonly backToHub: string;
     readonly lockedStage: string;
-    readonly zoneLocked: string;
     readonly trackMods: Readonly<Record<TrackMod, { readonly name: string; readonly desc: string }>>;
     readonly zones: Readonly<Record<1 | 2 | 3 | 4 | 5 | 6, { readonly name: string; readonly sub: string }>>;
     readonly stages: Readonly<Record<string, { readonly name: string; readonly line: string }>>;
@@ -1022,6 +1047,9 @@ const ZH_MESSAGES: ClashMessages = {
       repair: '损失 1 格完整性 · 返修后可重战',
       factory: '全六轮通过 · 出厂',
       finalClear: '终局通过',
+      endlessClear: '第 {n} 轮 通过 · 无尽第 {lap} 圈',
+      endlessTop: '第 {n} 轮 通过 · 无尽毕业',
+      endlessScrap: '第 {n} 轮 报废 · 无尽结束',
     },
     rounds: ['杂物墙', '新手班次', '底盘改装', '高阶班次', '满配班次', '终局'],
     roundStatus: {
@@ -1423,6 +1451,8 @@ const ZH_MESSAGES: ClashMessages = {
     certificate: {
       factoryTitle: '出厂证',
       scrapTitle: '报废证',
+      endlessScrapTitle: '无尽报废证',
+      endlessTopTitle: '无尽毕业证',
       serial: '编号',
       chassis: '底盘',
       overclock: '超频',
@@ -1462,10 +1492,17 @@ const ZH_MESSAGES: ClashMessages = {
     postgame: {
       roundOverload: '{round}·过{n}',
       roundDaily: '{round}·今日',
+      roundEndless: '{round}·无尽',
       levelLabel: '过载等级',
       levelPlain: '普通',
       again: '再来一局',
       againLevel: '再来一局·过载 {n}',
+      endlessGo: '继续 · 无尽试车',
+      endlessLap: '无尽试车 · 第 {lap} 圈（每过一圈 Boss 回满完整性）',
+      endlessReached: '这次坚持到第 {n} 轮',
+      endlessBest: '本地最佳 · 第 {n} 轮',
+      endlessNewBest: '新的本地最佳！',
+      endlessTopped: '冲上 999 轮顶 · 无尽毕业',
       ruleLine: '过载 {n}：{rule}',
       rulesUpTo: '还叠加了下面每一级的规则',
       rules: {
@@ -1524,6 +1561,14 @@ const ZH_MESSAGES: ClashMessages = {
       close: '关闭',
       versionTag: 'v{v}',
       releases: {
+        '0.6.0': {
+          changes: [
+            '通关后可以继续骑：第 6 轮出厂后一键「继续 · 无尽试车」，同一台车一路冲到 999 轮顶，每过一圈 Boss 回满完整性',
+            '无尽越往后越狠：对手逐圈加星、上重件、换履带底盘，超频一路爬到红区；本地记下你骑到的最深一轮',
+            '结算证书换新装：无尽报废证 / 无尽毕业证，工位也常驻「无尽最佳」读数',
+            '零号工位收拾利索：同屏只讲一件事的横幅、全通关表彰、原型件灯点直接标在槽位上、按钮更好按了',
+          ],
+        },
         '0.5.0': {
           changes: [
             '三十关推图 + 六盏红灯的完整战役：先撞飞闸前守门车，再拉满红区一头撞穿 GATE-0 铁门，领《0 号出厂证》',
@@ -1562,14 +1607,6 @@ const ZH_MESSAGES: ClashMessages = {
             '零件触发标注：关键零件生效时在原位弹出名字，一眼看出是谁触发的',
             '车间布景上新：背景墙、地面标尺与分道线，车底有柔和阴影',
             '底盘表情灯随冲刺、受击与胜负变化；新增随战况起伏的配乐',
-          ],
-        },
-        '0.3': {
-          changes: [
-            '通关后继续挑战：过载 1–5 级，每级多一条规则，通关一级解锁下一级',
-            '局外解锁 3 个新零件：碰碰车保险杠、喷气旱冰鞋、派对喇叭',
-            '今日挑战：☰ 菜单与结算页可进，全天所有人打同一局，带每日排行榜',
-            '一键分享战报：一行 ✅/❌，加过关数与得分',
           ],
         },
       },
@@ -1762,9 +1799,7 @@ const ZH_MESSAGES: ClashMessages = {
       achFullCodex: '全图鉴 27/27',
       achFullMaxStars: '全件 ★3 满星',
       achAllStagesStars: '30 关全满星',
-      protoCarTitle: '0 号原型车骨架',
       protoSlotEmpty: '空槽 · 待焊回',
-      protoRogueMod: '备用原型模组',
       protoNames: {
         stage_1_1: '① 0 号主车架',
         zone_1_boss: '② 0 号助推总成',
@@ -1778,6 +1813,9 @@ const ZH_MESSAGES: ClashMessages = {
       firstHint: '0 号原型车被拆散在废品场。先去 1-1 撞下挡路车，拿回第 1 块车架灭掉第 1 盏红灯！',
       firstCta: '立即出发 · 1-1',
       continueCta: '继续推进 · {id}',
+      allClearBanner: '30 关全部通关 · 零号工位完工',
+      allClearSub: '红灯已全灭。去外场把无尽试车骑到 999 轮顶，或挑战全图鉴满星。',
+      endlessChip: '无尽最佳 · 第 {n} 轮',
       garageBtn: '车库与熔焊',
       garageTitle: '车库零件库与熔焊升星',
       garageClose: '收起',
@@ -1841,7 +1879,6 @@ const ZH_MESSAGES: ClashMessages = {
       scrapRewardChip: '+{n} 精密废件',
       backToHub: '返回工位',
       lockedStage: '先打通上一关解锁',
-      zoneLocked: 'Phase 2 施工中（敬请期待）',
       trackMods: {
         oilFloor: { name: '油污轨', desc: '路面打滑：非履带底盘抓地下降，履带底盘稳抓地面' },
         redHeat: { name: '高压快热', desc: '黄/红区震脱风险提高' },
@@ -2125,6 +2162,9 @@ const EN_MESSAGES: ClashMessages = {
       repair: '-1 integrity - repair and rematch',
       factory: 'ALL SIX ROUNDS CLEAR',
       finalClear: 'FINAL CLEAR',
+      endlessClear: 'ROUND {n} CLEAR · LAP {lap}',
+      endlessTop: 'ROUND {n} CLEAR · ENDLESS GRADUATE',
+      endlessScrap: 'SCRAPPED AT ROUND {n} · ENDLESS OVER',
     },
     rounds: ['Junk wall', 'First shift', 'Chassis refit', 'High grade', 'Full house', 'Final'],
     roundStatus: {
@@ -2526,6 +2566,8 @@ const EN_MESSAGES: ClashMessages = {
     certificate: {
       factoryTitle: 'FACTORY CERTIFICATE',
       scrapTitle: 'SCRAP CERTIFICATE',
+      endlessScrapTitle: 'ENDLESS SCRAP CERTIFICATE',
+      endlessTopTitle: 'ENDLESS GRADUATE CERTIFICATE',
       serial: 'Serial',
       chassis: 'Chassis',
       overclock: 'Overclock',
@@ -2565,10 +2607,17 @@ const EN_MESSAGES: ClashMessages = {
     postgame: {
       roundOverload: '{round}·OL{n}',
       roundDaily: '{round}·Daily',
+      roundEndless: '{round}·Endless',
       levelLabel: 'Overload level',
       levelPlain: 'Plain',
       again: 'Play again',
       againLevel: 'Play again · Overload {n}',
+      endlessGo: 'Keep riding · Endless',
+      endlessLap: 'Endless run · lap {lap} (a clean lap repairs the hull)',
+      endlessReached: 'This ride ended at round {n}',
+      endlessBest: 'Local best · round {n}',
+      endlessNewBest: 'New local best!',
+      endlessTopped: 'The 999-round summit · endless graduate',
       ruleLine: 'Overload {n}: {rule}',
       rulesUpTo: 'Every lower level still applies',
       rules: {
@@ -2627,6 +2676,14 @@ const EN_MESSAGES: ClashMessages = {
       close: 'Close',
       versionTag: 'v{v}',
       releases: {
+        '0.6.0': {
+          changes: [
+            'Keep riding after the clear: one tap on the factory slip puts the same machine back on the ladder, all the way to round 999 — a clean lap of six repairs the hull',
+            'The wall climbs with every lap: foes add stars, bolt on heavy parts, swap to the crawler and overclock into the red band; your deepest ride is kept locally',
+            'Endings get their own papers: the Endless Scrap and Endless Graduate certificates, and the bay keeps a standing "endless best" read-out',
+            'The bay tidied up: one banner that says one thing, a finished-run celebration, lamp dots right on the prototype tags, and buttons with room to tap',
+          ],
+        },
         '0.5.0': {
           changes: [
             'The full 30-stage campaign with six lights: shove the gatekeeper off, then ride the red zone straight through the GATE-0 door for the factory certificate',
@@ -2665,14 +2722,6 @@ const EN_MESSAGES: ClashMessages = {
             'Part-trigger labels: a key part shows its name right where it fires, so you see what did what',
             'Workshop set dressing: back wall, floor markings and lane lines, with a soft shadow under each machine',
             'LED faces react to sprints, hits and results; new music that follows the fight',
-          ],
-        },
-        '0.3': {
-          changes: [
-            'Keep going after a clear: Overload levels 1-5, one extra rule each; clear one to unlock the next',
-            '3 new parts to unlock outside a run: Bumper Pad, Jet Skates and Party Horn',
-            'Daily challenge from the menu and the results page: everyone plays the same run, with a daily board',
-            'Share your result: one line of ticks and crosses, rounds cleared and your score',
           ],
         },
       },
@@ -2865,9 +2914,7 @@ const EN_MESSAGES: ClashMessages = {
       achFullCodex: 'Full Codex 27/27',
       achFullMaxStars: 'All Parts ★3',
       achAllStagesStars: 'All 30 Stages Full-★',
-      protoCarTitle: 'PROTOTYPE ZERO FRAME',
       protoSlotEmpty: 'EMPTY SLOT',
-      protoRogueMod: 'Reserve Proto Module',
       protoNames: {
         stage_1_1: '① Zero Main Frame',
         zone_1_boss: '② Zero Thruster Pack',
@@ -2881,6 +2928,9 @@ const EN_MESSAGES: ClashMessages = {
       firstHint: 'Prototype Zero was stripped across the yard. Clear 1-1 to bolt back the first frame and kill Lamp 1!',
       firstCta: 'Launch 1-1',
       continueCta: 'Continue · {id}',
+      allClearBanner: 'All 30 stages clear · Zero Bay complete',
+      allClearSub: 'Every lamp is dark. Ride the endless ladder to round 999, or chase the full-star codex.',
+      endlessChip: 'Endless best · round {n}',
       garageBtn: 'Garage & Weld',
       garageTitle: 'Garage Inventory & Star Weld',
       garageClose: 'Close',
@@ -2944,7 +2994,6 @@ const EN_MESSAGES: ClashMessages = {
       scrapRewardChip: '+{n} Scrap',
       backToHub: 'Back to Bay',
       lockedStage: 'Clear previous stage first',
-      zoneLocked: 'Under construction (Phase 2)',
       trackMods: {
         oilFloor: { name: 'Oil Slick', desc: 'Slick rail: non-crawler chassis lose grip; Crawler holds steady' },
         redHeat: { name: 'High Arc', desc: 'Higher yellow/red shake-off pressure' },
@@ -3054,8 +3103,10 @@ export function resolveInitialLocale(search: string, stored: string | null): Loc
  * place so a missing value is visible instead of silently blank.
  */
 /** Banner copy with the real round number filled in (zh and en templates both carry `{n}`). */
-export function bannerText(locale: Locale, kind: 'clear' | 'scrap' | 'repair' | 'factory' | 'finalClear', round: number): string {
-  return formatMessage(MESSAGES[locale].banner[kind], { n: round });
+export type BannerTextKind = 'clear' | 'scrap' | 'repair' | 'factory' | 'finalClear' | 'endlessClear' | 'endlessTop' | 'endlessScrap';
+
+export function bannerText(locale: Locale, kind: BannerTextKind, round: number, lap?: number): string {
+  return formatMessage(MESSAGES[locale].banner[kind], lap === undefined ? { n: round } : { n: round, lap });
 }
 
 export function formatMessage(template: string, values: Readonly<Record<string, string | number>> = {}): string {
