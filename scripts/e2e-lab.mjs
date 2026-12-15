@@ -547,8 +547,11 @@ const TOUR = [
   ['lab-03', ['mag_thief', 'rocket'], 2],
   ['lab-04', ['rocket', 'wedge'], 0],
   ['lab-05', ['inflatable_hammer', 'anvil', 'spring'], 0],
-  ['lab-06', ['inflatable_hammer', 'gas_canister'], 0],
+  // lab-06's answer is the light lift, not a pile: the pile no longer wins at either detent.
+  ['lab-06', ['spring', 'inflatable_hammer', 'gas_canister'], 0],
   ['lab-07', ['rocket', 'inflatable_hammer', 'anvil'], 0],
+  // lab-08 still clears its showcase answer (buzzsaw + gas_canister + duck_head @1.00x); the
+  // heaviest-first pile it used to reward now misses, which is what G10b checks.
   ['lab-08', ['buzzsaw', 'gas_canister', 'duck_head'], 0],
 ];
 async function tour(page, label, h) {

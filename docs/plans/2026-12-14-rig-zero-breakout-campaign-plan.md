@@ -13,7 +13,7 @@
 | 3 方案评审 | 收敛通过（2026-12-14 `triage-review` 第 1 轮设计工程师 + 红队共 13 条发现已全部合入；修复验证员核验零新增打得穿/坏功能并收敛） |
 | 4 实施 | 已完成（Phase 1 步骤 1–4 落地于 `feat/breakout-campaign-p1`；Phase 2 区 3–6 共 20 关与 3 条环境词条 2026-12-14 续接完成；Phase 3 GATE-0 两段式终极冲闸战同日完成） |
 | 5 代码评审+简化 | 已收敛（Gate 5 只读 Code Reviewer 0 High / 5 Medium / 4 Low 全部修复；`consoleDeck.resize` 缓存、`renderBriefTrack` 复用、`result` 冻帧与 `suggestSlot()` 简化均已合入；Phase 2 复用 `railSpanOf`/`maxTicksOf` 单一真源，求解器不再散落常量） |
-| 6 本机真实路径 | 全绿收口（Phase 2 最终改动后：`typecheck` 0 错；`test` 34 文件 / 675 用例全过；`build-budget` JS gzip `339.0KB <= 500KB`；`balance.balance` + `campaign.balance` 21/22 全过（`campaign.balance` 9/9 含新增区 3–6 四护栏），全量 `run-gate.sh balance` 仅余 `main` 既有 `lab-06`/`lab-08` G10b；`e2e-campaign.mjs` 80/80、`e2e-two-page.mjs` 929/929、`e2e-lab.mjs` 198/198 全过并完成三视口截图人工复核；另用一次性 harness 实测 `shortTrack` 场景轨与阴影同步缩短） |
+| 6 本机真实路径 | 全绿收口（Phase 2 最终改动后：`typecheck` 0 错；`test` 34 文件 / 675 用例全过；`build-budget` JS gzip `339.0KB <= 500KB`；`balance.balance` + `campaign.balance` 21/22 全过（`campaign.balance` 9/9 含新增区 3–6 四护栏），全量 `run-gate.sh balance` 当时仅余 `main` 既有 `lab-06`/`lab-08` G10b（2026-12-15 已收口）；`e2e-campaign.mjs` 80/80、`e2e-two-page.mjs` 929/929、`e2e-lab.mjs` 198/198 全过并完成三视口截图人工复核；另用一次性 harness 实测 `shortTrack` 场景轨与阴影同步缩短） |
 | 7 测试环境 | 已合并并部署（`main` = `ddc468b`，已推 `origin/main`；Cloudflare Pages 生产部署成功，生产站 200、`?lab=1` 200、资产 `main-xYx9mhYz.js` 200；线上 `?test=1` 实测 6 区 / 30 关 / 4 个环境词条徽标 / 6 盏灯 / 单 canvas、零页面错误） |
 | 8 收工反思 | 已完成（Phase 1：`check-agents` 只读合规审查通过并已按用户确认同步 `AGENTS.md` 方案索引与目录所有权；Phase 2：数值经双向求解器三轮重调后方达标，遗留「★2 白件可过 ≤3 关」为刻意取舍） |
 
@@ -181,7 +181,7 @@ export interface CampaignSave {
 **Phase 1（区 1–2）**
 
 - [x] **① 核心规则与音频单测全绿**：`bash scripts/run-gate.sh test` 全绿；新建 `packages/core/src/__tests__/campaign.test.ts` 覆盖初始 4 件车库、残骸 3 选 1 + `seenBlueprints` 确定性蓝图熔焊、★1→★2→★3 确定性升星（含 3 解锁件 ★3 = `1.55×`）、可选降星装车、精确 8 选 6 原型件溢出、肉鸽单日 4 废件上限与日赛 UTC+8 每日 1 次防刷、旧存档迁移与 `memoryOnly` 隔离、`oilFloor` 物理与 `predictImpactEnergy` 一致且 `trackMod === undefined` 逐 bit 等价；`music.test.ts`（12 用例）覆盖 `resetToCueMusic()` 切回主模式主题与总线增益。
-- [x] **② 求解器双向护栏全绿（战役 + 主线）**：`balance.balance.test.ts`（11/11）+ `campaign.balance.test.ts`（5/5）全绿（`package.json` `test:balance` 已登记 `campaign.balance.test.ts`），验证区 1–2 全部 10 关（含 `1-4` / `2-4` 传送带关）上下限双过；注：`bash scripts/run-gate.sh balance` 中的 `lab.balance.test.ts` 保持既有 `main` 遗留 `lab-06`/`lab-08` G10b 状态。
+- [x] **② 求解器双向护栏全绿（战役 + 主线）**：`balance.balance.test.ts`（11/11）+ `campaign.balance.test.ts`（5/5）全绿（`package.json` `test:balance` 已登记 `campaign.balance.test.ts`），验证区 1–2 全部 10 关（含 `1-4` / `2-4` 传送带关）上下限双过；注：`lab.balance.test.ts` 的 `lab-06`/`lab-08` G10b 已于 2026-12-15 按「改题面不放宽阈值」收口（lab-06 敌车补前铲、lab-08 箱子加焊枪），全量 `balance` 不再有既存红线。
 - [x] **③ 下游消费与端到端真实路径全绿**：新建 `scripts/e2e-campaign.mjs` 在三视口（1280×800 / 1366×768 / 390×844）与中英文下跑通 65/65 项：首访工位 → 1-1 真实拖拽过关（灭第 1 灯 + 残骸 3 选 1 拆件）→ 车库升星至 ★2 → 自由搭配/移槽闯 1-2 → 区 2 `oilFloor` 过关与 `crawler` 解锁 → 2-5 通关发证 → 进入肉鸽/日赛并通过 `☰` 返回工位（连续切 3 次无 WebGL 报错/无重复发车/BGM 正常）。
 - [x] **④ 门禁与既有套件全量回归**：`typecheck`、`build-budget`（0 博彩词、0 外链、`packages/core` 零 `three`/DOM/Worker 引用）、`scripts/e2e-two-page.mjs`（`?mode=rogue`，929/929）与 `scripts/e2e-lab.mjs`（`?lab=1`，198/198）全部通过。
 - [x] **⑤ 文档同步与边界收口**：更新 `README.md` 反映统一工位与战役入口，`AGENTS.md` 方案索引与目录所有权经用户确认后同步，验证 `?vs=CODE`、`?mode=rogue`、`?lab=1` 全部正常。

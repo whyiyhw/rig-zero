@@ -12,7 +12,7 @@
 | 1 定档 | 本文件：实验室入口为主；共享场景只加一个默认关闭的可选开关，主模式行为不变 |
 | 2 方案 | 本文件 |
 | 3 方案评审 | 2026-12-13 triage-review：第 1 轮设计工程师 + 红队（高 5 / 中 7 / 低 5）已合入；修复验证员核对合入，无新增高危，中 3 / 低 3 已修（见文末） |
-| 4 实施 | 2026-12-13 进行中：步骤 1 文案、步骤 2 身份与目标、步骤 3 的 `shelf` + G10a/G10c 已完成（typecheck / test / build-budget 过；`e2e-lab` 桌面 + 手机 + `E2E_LAB_TOUR=1` 全过；主模式 `e2e-two-page` 929 项全过——首跑一次浏览器中途崩溃，干净 HEAD 与复跑均全过，判为偶发）。**阻塞**：G10b 在 lab-06、lab-08 不过——只调对手车（超频、减件、换底盘）与「只调对手车 + 换 1 件」都重调不出，按决策点 2 停下汇报，balance 门禁目前红在这两关。步骤 4 盲测复测已做（`docs/audit/2026-12-13-lab-retest.md`）：身份过、目标对照 0/2 不过，纯图形示意轨道单独讲不清「推下去」，按 §3 预案需另开方案。实施中两处偏离方案细节：G10b 改为「同重零件任意先后都不能过」（原写法靠同重零件的先后碰巧通过）；纯图形示意轨道从超频行上方挪到顶栏下方（原位置压住装配页车轮） |
+| 4 实施 | **2026-12-15 G10b 收口**：lab-06 给 1.9× 狂冲敌车补前铲 `wedge`（重车堆正面撞铲被挑起偏转，最重装满在 1.00x / 2.55x 都不过；答案是轻挑 `spring + inflatable_hammer + gas_canister`）；lab-08 箱子里加偏重的 `mini_welder`（把最重位挤出布局，「拿最重五件」不再爆核心）。改的是**题面**，闸门阈值一字未动，`lab.balance.test.ts` 8/8 全绿、全量 `balance` 28/28。2026-12-13 进行中：步骤 1 文案、步骤 2 身份与目标、步骤 3 的 `shelf` + G10a/G10c 已完成（typecheck / test / build-budget 过；`e2e-lab` 桌面 + 手机 + `E2E_LAB_TOUR=1` 全过；主模式 `e2e-two-page` 929 项全过——首跑一次浏览器中途崩溃，干净 HEAD 与复跑均全过，判为偶发）。**阻塞**：G10b 在 lab-06、lab-08 不过——只调对手车（超频、减件、换底盘）与「只调对手车 + 换 1 件」都重调不出，按决策点 2 停下汇报，balance 门禁目前红在这两关。步骤 4 盲测复测已做（`docs/audit/2026-12-13-lab-retest.md`）：身份过、目标对照 0/2 不过，纯图形示意轨道单独讲不清「推下去」，按 §3 预案需另开方案。实施中两处偏离方案细节：G10b 改为「同重零件任意先后都不能过」（原写法靠同重零件的先后碰巧通过）；纯图形示意轨道从超频行上方挪到顶栏下方（原位置压住装配页车轮） |
 | 5 代码评审+简化 | — |
 | 6 本机真实路径 | — |
 | 7 测试环境 | 本次不部署（实验室尚未上线，上线随上位方案第 8 步） |
@@ -117,7 +117,7 @@
 
 1. [x] `rg -n "样车" packages src index.html -g '!**/__tests__/**'` 命中 0；`rg -n "测试台|下台|本局|一把" packages/core/src/i18n.ts` 在 lab 段命中 0。
 2. [x] `clashV2.test.ts` 词典叶子非空且 trim 不变测试通过；英文 lab 页面无中文；新增 11 个键 zh/en 齐全，且 `thisShot` / `total` 未新增同义键。
-3. [ ] `bash scripts/run-gate.sh balance` 通过：G1–G10b 全 8 关通过，G10c 通关率表出现在输出里，balance 测试 ≤ 10 秒；`git status --short` 中无 `zz_` 探针文件。
+3. [x] `bash scripts/run-gate.sh balance` 通过：G1–G10b 全 8 关通过（2026-12-15 收口），G10c 通关率表出现在输出里，balance 测试 ≤ 10 秒；`git status --short` 中无 `zz_` 探针文件。
 4. [x] G9 剧透扫描对新客户台词与新目标文案通过。
 5. [x] `bash scripts/run-gate.sh typecheck`、`test`、`build-budget` 全过（含去博彩扫描、包体 ≤ 500KB gzip）；场景既有单测通过，主模式 `node scripts/e2e-two-page.mjs` 全过（不在 run-gate 内，需手动跑；证明开关默认关闭时主模式不变）。
 6. [x] `node scripts/e2e-lab.mjs` 桌面 + 手机全过，新增断言：
@@ -187,7 +187,7 @@
 - `packages/core/src/labSolver.ts`
   - [x] 新增 `gateMonotone`（G10a/b/c），`gateLab` 与 `gateTeach` 收尾前调用；归一用 `labSelection` + `labKey`
 - `packages/core/src/__tests__/lab.balance.test.ts`
-  - [ ] 断言 G10a/b 全 8 关（G10b 在 lab-06/08 未过），打印 G10c 表；耗时 ≤ 10 秒
+  - [x] 断言 G10a/b 全 8 关（2026-12-15 G10b 收口后 lab-06/08 转绿），打印 G10c 表；耗时 ≤ 10 秒
 - `packages/core/src/__tests__/lab.test.ts`
   - [x] 每关 `shelf` 是 `bin` 的无重复排列
 - `src/lab.ts`

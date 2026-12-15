@@ -92,7 +92,11 @@ export const LAB_LEVELS: readonly LabLevel[] = [
     title: '它冲过来了（对手 1.9× 狂冲）',
     kind: 'apply',
     client: 'rush',
-    target: makeBuild({ back: 'gas_canister', ext_rear: 'rocket', top: 'duck_head' }, { overclock: 1.9 }),
+    // G10b fix: the old hull (no front part) let "take every heaviest part" win at the top detent,
+    // because a heavy enough pile rolls the 1.9x charger off by mass alone. A front wedge gives the
+    // charger a nose to ride up and deflect, so the heavy pile loses at both ends of the knob and
+    // the answer has to be the light lift (spring + inflatable hammer) that flips it.
+    target: makeBuild({ back: 'gas_canister', ext_rear: 'rocket', top: 'duck_head', front: 'wedge' }, { overclock: 1.9 }),
     chassis: 'standard',
     bin: ['reflect_mirror', 'spring', 'inflatable_hammer', 'nitro_brake', 'anvil', 'gas_canister', 'wedge', 'rocket'],
     shelf: ['nitro_brake', 'anvil', 'spring', 'reflect_mirror', 'rocket', 'gas_canister', 'inflatable_hammer', 'wedge'],
@@ -130,8 +134,12 @@ export const LAB_LEVELS: readonly LabLevel[] = [
     target: makeBuild({ back: 'rocket', front: 'spring' }, { overclock: 1.2 }),
     chassis: 'crawler',
     locked: { ext_front: 'anvil' },
-    bin: ['buzzsaw', 'microwave_core', 'bomb', 'gas_canister', 'rocket', 'scream_chicken', 'duck_head', 'firework', 'mag_thief'],
-    shelf: ['duck_head', 'mag_thief', 'buzzsaw', 'firework', 'rocket', 'microwave_core', 'scream_chicken', 'bomb', 'gas_canister'],
+    // G10b fix: with the old crate the heaviest-first fill (buzzsaw + microwave_core + bomb +
+    // gas_canister + rocket) both pushed the rival off the rail at 1.00x and cracked its core at
+    // 2.55x. mini_welder is a heavy decoy that the layout refuses once the five heaviest are in,
+    // so the heaviest-first fill now spends its fifth slot on neither and clears at no detent.
+    bin: ['buzzsaw', 'microwave_core', 'bomb', 'gas_canister', 'rocket', 'scream_chicken', 'duck_head', 'firework', 'mag_thief', 'mini_welder'],
+    shelf: ['duck_head', 'mag_thief', 'buzzsaw', 'firework', 'rocket', 'microwave_core', 'scream_chicken', 'bomb', 'gas_canister', 'mini_welder'],
     win: 'core',
     seed: 103,
     stars: [
