@@ -104,6 +104,68 @@ function reachableInventoriesBefore(stageIndex: number): PartId[][] {
   return branches;
 }
 
+/** Smallest overclock fallback that still counts as fair (5 detents = 0.25 of knob travel). */
+const CONVEYOR_FAIR_BAND = 5;
+
+/** Longest run of consecutive detents (0.05 step) inside an ascending list of clearing overclocks. */
+function longestDetentRun(ocs: readonly number[]): number {
+  let best = 0;
+  let lo = 0;
+  for (let i = 0; i < ocs.length; i++) {
+    if (i > 0 && ocs[i]! - ocs[i - 1]! > 0.0501) lo = i;
+    best = Math.max(best, i - lo + 1);
+  }
+  return best;
+}
+
+/**
+ * Conveyor fairness, two properties: (1) the trial keeps >=2 distinct blue-zone pick paths, and
+ * (2) a round-1 card pick can never dead-end it — each first pick has some second pick whose best
+ * standard-chassis clearing band (any placement, full detent sweep) spans >= CONVEYOR_FAIR_BAND
+ * detents. Property 2 is the human-facing guard the plain "solvable" check misses: a solver can
+ * clear a stage on a single 1-detent miracle while every natural pick loses.
+ */
+function assertConveyorFair(stage: CampaignStage): void {
+  const save = createInitialCampaignSave();
+  const [o1, o2] = stage.conveyorOffers!;
+  let clearPaths = 0;
+  for (const p1 of o1) {
+    for (const p2 of o2) {
+      if (p1 === p2) continue;
+      const slots = campaignChassisSlots('standard');
+      const clean: Loadout = {};
+      clean[slots.includes(PART_SPECS[p1].slot) ? PART_SPECS[p1].slot : slots[0]!] = p1;
+      const secondPref = PART_SPECS[p2].slot;
+      const secondSlot = slots.includes(secondPref) && !clean[secondPref] ? secondPref : slots.find((s) => !clean[s])!;
+      clean[secondSlot] = p2;
+      const cleared = BLUE_OVERCLOCKS.some((oc) => {
+        const build = buildCampaignMachine(save, 'standard', clean, {}, oc, { allowUnownedParts: true })!;
+        return playCampaignStage(stage, build).judgement.cleared;
+      });
+      if (cleared) clearPaths++;
+    }
+  }
+  expect(clearPaths, `Conveyor trial ${stage.id} needs >=2 winning pick combinations`).toBeGreaterThanOrEqual(2);
+  for (const p1 of o1) {
+    let bestBand = 0;
+    for (const p2 of o2) {
+      if (p1 === p2 || bestBand >= CONVEYOR_FAIR_BAND) continue;
+      for (const loadout of enumerateLoadouts('standard', [p1, p2], 2)) {
+        const clears = LAB_OVERCLOCKS.filter((oc) => {
+          const build = buildCampaignMachine(save, 'standard', loadout, {}, oc, { allowUnownedParts: true });
+          return build !== null && playCampaignStage(stage, build).judgement.cleared;
+        });
+        bestBand = Math.max(bestBand, longestDetentRun(clears));
+        if (bestBand >= CONVEYOR_FAIR_BAND) break;
+      }
+    }
+    expect(
+      bestBand,
+      `Conveyor trial ${stage.id}: first pick ${p1} dead-ends the trial (best fallback band ${bestBand} detents, want >=${CONVEYOR_FAIR_BAND})`,
+    ).toBeGreaterThanOrEqual(CONVEYOR_FAIR_BAND);
+  }
+}
+
 describe('campaign Zone 1-2 two-way solver balance gates', () => {
   it('lower bound (anti-softlock): every garage stage clears at pure ★1 along ALL 3-pick-1 salvage branches', () => {
     const baseSave = createInitialCampaignSave();
@@ -132,30 +194,11 @@ describe('campaign Zone 1-2 two-way solver balance gates', () => {
     }
   });
 
-  it('conveyor trials (1-4, 2-4): each has at least 2 distinct clearing pick paths', () => {
-    const save = createInitialCampaignSave();
+  it('conveyor trials (1-4, 2-4): >=2 blue pick paths and every first pick keeps a wide fallback', () => {
     for (const stage of CAMPAIGN_STAGES.filter((s) => s.zone <= 2 && s.mode === 'conveyor')) {
-      const [o1, o2] = stage.conveyorOffers!;
-      let clearPaths = 0;
-      for (const p1 of o1) {
-        for (const p2 of o2) {
-          if (p1 === p2) continue;
-          const slots = campaignChassisSlots('standard');
-          const clean: Loadout = {};
-          clean[slots.includes(PART_SPECS[p1].slot) ? PART_SPECS[p1].slot : slots[0]!] = p1;
-          const secondPref = PART_SPECS[p2].slot;
-          const secondSlot = slots.includes(secondPref) && !clean[secondPref] ? secondPref : slots.find((s) => !clean[s])!;
-          clean[secondSlot] = p2;
-          const cleared = BLUE_OVERCLOCKS.some((oc) => {
-            const build = buildCampaignMachine(save, 'standard', clean, {}, oc, { allowUnownedParts: true })!;
-            return playCampaignStage(stage, build).judgement.cleared;
-          });
-          if (cleared) clearPaths++;
-        }
-      }
-      expect(clearPaths, `Conveyor trial ${stage.id} needs >=2 winning pick combinations`).toBeGreaterThanOrEqual(2);
+      assertConveyorFair(stage);
     }
-  });
+  }, 300_000);
 
   it('upper bound (anti-steamroll): starter 4 parts at ★2 on standard chassis can clear at most 1 Zone 2 garage stage', () => {
     let save = createInitialCampaignSave();
@@ -359,30 +402,11 @@ describe('campaign Zone 3-6 two-way solver balance gates', () => {
     expect(cleared.length, `Starter-4 ★2 steamrolled Zone 3-6: ${cleared.join(', ')}`).toBeLessThanOrEqual(3);
   });
 
-  it('conveyor trials (3-4/4-4/5-4/6-4): every one keeps at least 2 winning pick paths', () => {
-    const save = createInitialCampaignSave();
+  it('conveyor trials (3-4/4-4/5-4/6-4): >=2 blue pick paths and every first pick keeps a wide fallback', () => {
     for (const stage of CAMPAIGN_STAGES.filter((s) => s.zone >= 3 && s.mode === 'conveyor')) {
-      const [o1, o2] = stage.conveyorOffers!;
-      let clearPaths = 0;
-      for (const p1 of o1) {
-        for (const p2 of o2) {
-          if (p1 === p2) continue;
-          const slots = campaignChassisSlots('standard');
-          const clean: Loadout = {};
-          clean[slots.includes(PART_SPECS[p1].slot) ? PART_SPECS[p1].slot : slots[0]!] = p1;
-          const secondPref = PART_SPECS[p2].slot;
-          const secondSlot = slots.includes(secondPref) && !clean[secondPref] ? secondPref : slots.find((s) => !clean[s])!;
-          clean[secondSlot] = p2;
-          const cleared = BLUE_OVERCLOCKS.some((oc) => {
-            const build = buildCampaignMachine(save, 'standard', clean, {}, oc, { allowUnownedParts: true })!;
-            return playCampaignStage(stage, build).judgement.cleared;
-          });
-          if (cleared) clearPaths++;
-        }
-      }
-      expect(clearPaths, `Conveyor trial ${stage.id} needs >=2 winning pick combinations`).toBeGreaterThanOrEqual(2);
+      assertConveyorFair(stage);
     }
-  });
+  }, 300_000);
 
   it('every bonus star on Zones 3-6 is reachable with the parts the zone hands out', () => {
     // Generous kit: anything the player can own by that stage at ★1 (either 3-pick-1 branch).

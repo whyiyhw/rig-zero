@@ -5,7 +5,8 @@
  *   on 3-1 and hand out the unlockable parts across 6-1..6-3.
  * Every zone is 3 garage stages + 1 conveyor trial + 1 zone boss, and every stage is verified by
  * `campaign.balance.test.ts` (two-way solver bounds: the worst ★1 salvage branch still clears, and
- * starter 4 parts at ★2 on standard cannot carry a zone).
+ * starter 4 parts at ★2 on standard cannot carry a zone; each conveyor first pick keeps a
+ * >=5-detent overclock fallback on standard so a round-1 card pick can never dead-end the trial).
  */
 import type { CampaignStage, CampaignZoneSpec } from './campaign';
 import { makeBuild } from './parts';
@@ -178,9 +179,12 @@ export const CAMPAIGN_STAGES: readonly CampaignStage[] = [
     seed: 404,
     trackMod: 'oilFloor',
     stars: [{ kind: 'maxTick', tick: 540 }],
+    // Fairness contract: every first pick keeps a >=5-detent clearing fallback on standard
+    // (wedge->rocket 25, twin_turbo->spring 11, inflatable_hammer->rocket 24). The old row dead-
+    // ended buzzsaw and oil_sprayer outright; buzzsaw now rides as the round-2 showcase precision pick.
     conveyorOffers: [
-      ['buzzsaw', 'oil_sprayer', 'wedge'],
-      ['rocket', 'gas_canister', 'twin_turbo'],
+      ['wedge', 'twin_turbo', 'inflatable_hammer'],
+      ['rocket', 'spring', 'buzzsaw'],
     ],
     showcasePart: 'buzzsaw',
     firstClearScrap: 2,
@@ -281,9 +285,11 @@ export const CAMPAIGN_STAGES: readonly CampaignStage[] = [
     seed: 504,
     trackMod: 'redHeat',
     stars: [{ kind: 'maxTick', tick: 520 }],
+    // Fairness contract: magnet's old row left it one red-zone detent from ever winning; pairing
+    // it with gas_canister opens the full 32-detent band. reflect_mirror stays as the showcase.
     conveyorOffers: [
       ['magnet', 'wedge', 'rocket'],
-      ['reflect_mirror', 'nitro_brake', 'scream_chicken'],
+      ['gas_canister', 'nitro_brake', 'reflect_mirror'],
     ],
     showcasePart: 'reflect_mirror',
     firstClearScrap: 2,
@@ -489,9 +495,12 @@ export const CAMPAIGN_STAGES: readonly CampaignStage[] = [
     seed: 704,
     trackMod: 'fastClock',
     stars: [{ kind: 'maxTick', tick: 440 }],
+    // Fairness contract: the old row dead-ended warp_thruster and wedge on standard. Each first
+    // pick now keeps a wide fallback (warp_thruster->gas_canister 9, rocket->chrono_watch 5,
+    // wedge->gas_canister 9, all inside the blue zone) while crown_beacon stays as the showcase.
     conveyorOffers: [
       ['warp_thruster', 'rocket', 'wedge'],
-      ['chrono_watch', 'crown_beacon', 'bomb'],
+      ['gas_canister', 'chrono_watch', 'crown_beacon'],
     ],
     showcasePart: 'crown_beacon',
     firstClearScrap: 2,

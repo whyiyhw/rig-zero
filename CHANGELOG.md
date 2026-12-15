@@ -5,6 +5,7 @@
 - **零后端改动**：无尽段不上报 `/api/runs`（`run.ended` 已在出厂结算置位）、不投幽灵池（`submitGhost`/`ensureGhost` 既有 `round < ROUND_COUNT` 守卫），本地最佳 `MetaProgress.endlessBest` 随 meta 持久化。
 - **结算与 HUD**：`PostgameView.endlessReady` 让出厂证书主按钮变「继续 · 无尽试车」；无尽终局发《无尽报废证》/《无尽毕业证》（`CertificateParams.endless`，圆点只画故事 6 枚）；无尽徽章「第 N / 999 轮·无尽」（zh/en），「准备第 N 轮」按钮解除 6 轮上限；工位耐力区新增「无尽最佳 · 第 N 轮」chip。
 - **`?test=1` 新种子**：`&round=<7..999>`（`createEndlessDraftForTest` 直达无尽轮，中档履带配装）与 `&weak=1`（裸火箭，确定性打输）；`&best=<n>` 并入 `&meta=` 种子（工位 chip 直达）。
+- **传送带试炼公平性修复**：全摆位 × 32 超频档扫描发现 5-4 / 2-4 / 3-4 三个试炼存在"选了就全死"的第一轮卡位（5-4 的 warp_thruster 与 wedge、2-4 的 buzzsaw 与 oil_sprayer 无任何获胜带，3-4 的 magnet 仅剩红区恰好 2.55 一档）——旧 CI 只验「存在 ≥2 条获胜选路」，挡不住"可解但玩家找不到解"。重排三关 offers：每个首轮卡位在标准底盘上都有 ≥5 档连续获胜带后备（5-4 `warp_thruster+gas_canister` 9 档、`rocket+chrono_watch` 5 档；3-4 `magnet+gas_canister` 32 档；2-4 `wedge+rocket` 25 档），展示件仍留在带上作第二轮的精准档挑战；`campaign.balance.test.ts` 传送带闸门同步升级为「≥2 条蓝区选路 + 每个首选必有时 ≥5 档宽带后备」。
 - **工位打磨 6 项**：banner 收口（同屏单条、锁闸态纯文案去掉永久禁用死按钮、`is-broken`/`is-note` 样式补齐）；30 关全清后 `nextCampaignStageId` 返回 null、工位换全通关表彰横幅（指向无尽过载）；原型件条内嵌红/绿灯点（触屏不再只靠 tooltip）；过载阶 chip 触控目标 28→40px、传送带徽标字号 9→10px；死代码清理（锁区预览网格、`zoneLocked`/`protoCarTitle`/`protoRogueMod` 过期键 zh/en 同删）；hub 字体统一为全局 monospace 栈；garage/salvage 模态加 `aria-modal` 焦点管理与还焦。
 - 工程侧：`overload.finalOc` 收紧为 `round === ROUND_COUNT`（无尽轮不再吃终局 +0.35）；新增 `packages/core/src/__tests__/endless.test.ts`（22 用例）与 `endless.balance.test.ts`（难度递增圈均胜率闸 + 贪心骑手探针，进 `test:balance` 清单）；e2e-two-page 新增无尽套件（m390/ddesk + E2E_LANG=en 变体）；e2e-campaign 补单横幅/全通关/灯点/最佳 chip 断言。版本号 0.5.0 → 0.6.0。
 
