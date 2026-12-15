@@ -1667,16 +1667,7 @@ export function renderCampaignStageResult(locale: Locale, s: Extract<CampaignSta
   return `${head}${rewHtml}${reads}${advice}${rows}${buttons}${more}`;
 }
 
-export function createCampaignStageHud(
-  parent: HostElement,
-  options: {
-    readonly locale?: Locale;
-    readonly actions?: CampaignStageHudActions;
-    readonly persistLocale?: (l: Locale) => void;
-  } = {},
-): CampaignStageHud {
-  ensureStyles(parent);
-  const doc = parent.ownerDocument;
+export function ensureCampaignStageStyles(doc: Document): void {
   if (!doc.getElementById?.(LAB_STYLE_ID)) {
     const s1 = doc.createElement('style');
     s1.id = LAB_STYLE_ID;
@@ -1689,6 +1680,19 @@ export function createCampaignStageHud(
     s2.textContent = CMP_CSS;
     doc.head?.appendChild(s2);
   }
+}
+
+export function createCampaignStageHud(
+  parent: HostElement,
+  options: {
+    readonly locale?: Locale;
+    readonly actions?: CampaignStageHudActions;
+    readonly persistLocale?: (l: Locale) => void;
+  } = {},
+): CampaignStageHud {
+  ensureStyles(parent);
+  const doc = parent.ownerDocument;
+  ensureCampaignStageStyles(doc);
   const actions = options.actions ?? {};
   const persist = options.persistLocale ?? setSharedLocale;
   let locale: Locale = options.locale ?? getLocale();

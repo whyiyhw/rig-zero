@@ -812,6 +812,30 @@ export interface ClashMessages {
     readonly zones: Readonly<Record<1 | 2 | 3 | 4 | 5 | 6, { readonly name: string; readonly sub: string }>>;
     readonly stages: Readonly<Record<string, { readonly name: string; readonly line: string }>>;
   };
+  /** Dual-mode Free Test Bench (Sandbox) strings. */
+  readonly sandbox: {
+    readonly menuItem: string;
+    readonly pill: string;
+    readonly rogueBtn: string;
+    readonly title: string;
+    readonly rivalLabel: string;
+    readonly wallName: string;
+    readonly selfRival: string;
+    readonly setSelfRival: string;
+    readonly randomRig: string;
+    readonly clearRig: string;
+    readonly undoBtn: string;
+    readonly needPart: string;
+    readonly winTag: string;
+    readonly loseTag: string;
+    readonly firstLost: string;
+    readonly rivalFirstLost: string;
+    readonly shakeoffTag: string;
+    readonly deltaFaster: string;
+    readonly deltaSlower: string;
+    readonly hint: string;
+    readonly selfSaved: string;
+  };
 }
 
 const ZH_MESSAGES: ClashMessages = {
@@ -1927,6 +1951,29 @@ const ZH_MESSAGES: ClashMessages = {
         'gate-0': { name: '终局 · GATE-0 终极冲闸', line: '6 盏红灯全灭：先把守门车撞下轨，再拉满红区一头撞穿 18 块铁门！' },
       },
     },
+    sandbox: {
+      menuItem: '🔧 自由试车台',
+      pill: '🔧 试车台',
+      rogueBtn: '🎲 6 轮肉鸽',
+      title: '自由试车台',
+      rivalLabel: '靶子',
+      wallName: '试车靶墙',
+      selfRival: '上一台自己',
+      setSelfRival: '🎯 设为靶子',
+      randomRig: '🎲 随机配车',
+      clearRig: '清空',
+      undoBtn: '↺ 撤销改件',
+      needPart: '先装 1 个零件再发车',
+      winTag: '✓ 胜',
+      loseTag: '✗ 负',
+      firstLost: '先失 {part}',
+      rivalFirstLost: '对手先失 {part}',
+      shakeoffTag: '震脱',
+      deltaFaster: '快了 {s}s',
+      deltaSlower: '慢了 {s}s',
+      hint: '全零件随便搭 · 撞完留原地直接改再撞',
+      selfSaved: '已把当前车设为靶子！现在改车来挑战它',
+    },
 };
 
 const EN_MESSAGES: ClashMessages = {
@@ -3041,6 +3088,29 @@ const EN_MESSAGES: ClashMessages = {
         '6-5': { name: 'Gate Captain', line: 'The last gate picket! Win to earn the Endgame Proving Pass and open the GATE-0 breach.' },
         'gate-0': { name: 'FINALE · GATE-0 BREACH', line: 'All six lamps dark: knock the gatekeeper off the rail, then ride the red zone through 18 iron blocks!' },
       },
+    },
+    sandbox: {
+      menuItem: '🔧 Test Bench',
+      pill: '🔧 Bench',
+      rogueBtn: '🎲 6-Round Run',
+      title: 'Test Bench',
+      rivalLabel: 'Rival',
+      wallName: 'Test Wall',
+      selfRival: 'My Last Rig',
+      setSelfRival: '🎯 Spar Self',
+      randomRig: '🎲 Random',
+      clearRig: 'Clear',
+      undoBtn: '↺ Undo',
+      needPart: 'Fit at least 1 part to launch',
+      winTag: '✓ WIN',
+      loseTag: '✗ LOSS',
+      firstLost: 'Lost {part} first',
+      rivalFirstLost: 'Rival lost {part}',
+      shakeoffTag: 'shook off',
+      deltaFaster: '{s}s faster',
+      deltaSlower: '{s}s slower',
+      hint: 'All parts unlocked · Tweak in place after clash',
+      selfSaved: 'Current rig locked as rival! Modify yours to beat it',
     },
 };
 

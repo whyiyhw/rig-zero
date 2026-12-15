@@ -10,6 +10,7 @@ import type { ClashSceneHandle, ClashScreenPoints, SceneCallbacks } from '@core/
 import type { ChassisId, Loadout, PartId, SlotId, StarLevel, StarMap } from '@core/clashTypes';
 import type { Locale } from '@core/i18n';
 import type { LabFail } from '@core/lab';
+import type { SandboxShotSummary } from '@core/sandbox';
 import type { CampaignStore } from '@ui/campaignStorage';
 import type { LabStars } from '@ui/labStorage';
 import type { LocaleStore } from '@ui/locale';
@@ -124,8 +125,34 @@ export interface CampaignTestBridge {
   getView(): CampaignView;
 }
 
+export type SandboxView = 'build' | 'clash';
+
+export interface SandboxTestStatus {
+  readonly mode: 'sandbox';
+  readonly locale: Locale;
+  readonly view: SandboxView;
+  readonly rivalId: string;
+  readonly chassisId: ChassisId;
+  readonly loadout: Loadout;
+  readonly unlockedSlots: readonly SlotId[];
+  readonly conveyor: readonly { readonly uid: string; readonly part: PartId }[];
+  readonly page: number;
+  readonly pages: number;
+  readonly overclock: number;
+  readonly canUndo: boolean;
+  readonly lastShot: SandboxShotSummary | null;
+}
+
+export interface SandboxTestBridge {
+  getStatus(): SandboxTestStatus;
+  getScreenPoints(): ClashScreenPoints;
+  getConsoleHeight(): number;
+  isModalOpen(): boolean;
+  getView(): SandboxView;
+}
+
 declare global {
   interface Window {
-    __RIG0_TEST__?: Rig0TestBridge | LabTestBridge | CampaignTestBridge;
+    __RIG0_TEST__?: Rig0TestBridge | LabTestBridge | CampaignTestBridge | SandboxTestBridge;
   }
 }

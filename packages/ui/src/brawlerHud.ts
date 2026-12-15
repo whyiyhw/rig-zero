@@ -62,6 +62,8 @@ export interface BrawlerHudActions {
   onToggleDifficulty?(): void;
   /** Menu (when entered from Zero Bay Hub): return to the campaign hub without tearing down the WebGL shell. */
   onReturnToHub?(): void;
+  /** Switch cleanly to the Free Test Bench (Sandbox) without tearing down the WebGL shell. */
+  onOpenSandbox?(): void;
 }
 
 export interface BrawlerHudOptions {
@@ -266,18 +268,19 @@ export function renderUtilRow(
   langOpen = false,
   difficulty: 'normal' | 'targeted' | null = null,
   hasHub = false,
+  hasSandbox = false,
 ): string {
   const M = MESSAGES[locale];
   const menu =
     view === 'battle'
       ? ''
       : `<div class="pb-menu"><button class="pb-btn pb-btn--icon pb-btn--menu" type="button" data-act="menu" aria-expanded="${menuOpen}" aria-label="${esc(M.info.menu)}">☰</button>` +
-        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, difficulty, hasHub)}${renderMenuVersion(locale)}</div></div>`;
+        `<div class="pb-menu__panel" style="display:${menuOpen ? 'flex' : 'none'}">${renderActions(locale, difficulty, hasHub, hasSandbox)}${renderMenuVersion(locale)}</div></div>`;
   return renderLangButton(locale, langOpen) + renderMuteButton(locale, muted) + menu;
 }
 
 /** Menu items; `difficulty` (free play only) adds the opponent toggle, null hides it (daily). */
-export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' | null = null, hasHub = false): string {
+export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' | null = null, hasHub = false, hasSandbox = false): string {
   const M = MESSAGES[locale];
   const D = M.difficulty;
   const on = difficulty === 'targeted';
@@ -295,6 +298,7 @@ export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' 
     diff +
     `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>` +
     `<button class="pb-btn" type="button" data-act="changelog">${esc(M.changelog.menu)}</button>` +
+    (hasSandbox ? `<button class="pb-btn" type="button" data-act="sandbox">${esc(M.sandbox.menuItem)}</button>` : '') +
     (hasHub ? `<button class="pb-btn" type="button" data-act="hub">${esc(M.campaign.returnToHub)}</button>` : '')
   );
 }
@@ -708,6 +712,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
   top.appendChild(topCard);
   const util = makeIn(stack, 'pb-util-row');
   const pred = make('pb-pred');
+  const modePill = doc.createElement('button');
+  modePill.type = 'button';
+  modePill.className = 'pb-mode-pill';
+  modePill.setAttribute('data-act', 'sandbox');
+  root.appendChild(modePill);
   // The battle page's one information row under the HP bars: the cumulative readout on the left, the
   // key events centred in the width that is left. Laid out as one flex row, so a long event line can
   // never run into the readout (on a phone the two met whenever a part shook loose).
@@ -827,7 +836,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     const s = state;
     if (s) muted = s.muted;
     const M0 = MESSAGES[locale];
-    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen, (s as (HudState & HudViewExtras) | null)?.difficulty ?? null, Boolean(actions.onReturnToHub)));
+    put(util, renderUtilRow(locale, s ? viewOfPhase(s.phase) : 'prep', muted, menuOpen, langOpen, (s as (HudState & HudViewExtras) | null)?.difficulty ?? null, Boolean(actions.onReturnToHub), Boolean(actions.onOpenSandbox)));
     put(langEl, langOpen ? renderLangSheet(locale) : '');
     langEl.className = `pb-lang__sheet${langOpen ? ' pb-lang__sheet--open' : ''}`;
     if (!s) return;
@@ -928,6 +937,9 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     if (!prep && onboarding.isOpen()) onboarding.hide();
     // the tour owns the strip between the top bar and the rig while it is up: the chip steps aside
     pred.style.display = prep && !onboarding.isOpen() ? 'flex' : 'none';
+    const showSandboxPill = prep && Boolean(actions.onOpenSandbox) && !onboarding.isOpen();
+    put(modePill, showSandboxPill ? esc(M0.sandbox.pill) : '');
+    modePill.style.display = showSandboxPill ? 'inline-flex' : 'none';
     // one-shot tips: under the top bar, clear of the machine and the start button, and never under
     // the tour (the tour owns that strip until it is read)
     const tipMarkup = prep && seenStore.allowed && !onboarding.isOpen() ? renderTip(tipNow(s), locale) : '';
@@ -1108,6 +1120,11 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
         menuOpen = false;
         paint();
         actions.onReturnToHub?.();
+        break;
+      case 'sandbox':
+        menuOpen = false;
+        paint();
+        actions.onOpenSandbox?.();
         break;
       case 'daily':
         menuOpen = false;

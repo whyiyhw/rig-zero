@@ -219,7 +219,7 @@ async function run(label, viewport, touch, fullWalkthrough, lamps = null) {
   }
 
   // ---- Load Zero Bay Hub ----
-  await page.goto(`${BASE}/?test=1&seed=7&lang=zh${lamps === null ? '' : `&lamps=${lamps}`}`);
+  await page.goto(`${BASE}/?test=1&seed=7&lang=zh&mode=campaign${lamps === null ? '' : `&lamps=${lamps}`}`);
   await waitFor(async () => (await page.evaluate(() => Boolean(window.__RIG0_TEST__))) === true);
   await sleep(750);
   let s = await st();

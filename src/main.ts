@@ -144,6 +144,7 @@ import { fetchLeaderboard, getClientId, newUuid, nextRunIndex, reportRun } from 
 import { dailyStatusOf } from '@ui/postgamePanel';
 import { mountCampaign } from './campaign';
 import { bootLab } from './lab';
+import { mountSandbox } from './sandbox';
 import type { AppShell, ModeHandle } from './testBridge';
 
 /** Link printed on every shared daily result. */
@@ -217,8 +218,12 @@ interface Query {
   readonly testMeta: MetaProgress | null;
   /** `?lab=1`: the crash lab (puzzle work orders) instead of the run. */
   readonly lab: boolean;
-  /** `?mode=rogue`: jump directly into 6-round rogue mode without hub wrapper. */
+  /** `?mode=rogue`: jump directly into 6-round rogue mode. */
   readonly rogue: boolean;
+  /** `?mode=sandbox`: jump directly into the Free Test Bench (Sandbox). */
+  readonly sandbox: boolean;
+  /** `?mode=campaign`: open the legacy 30-stage Breakout Campaign hub. */
+  readonly campaign: boolean;
   /**
    * `?test=1&lamps=<0..6>`: seed the in-memory campaign save with that many Prototype Zero lamps so a
    * test can open the GATE-0 finale without replaying the whole campaign. Never touches real storage.
@@ -271,9 +276,13 @@ function parseQuery(): Query {
     testMeta,
     lab: params.get('lab') === '1',
     rogue: params.get('mode') === 'rogue',
+    sandbox: params.get('mode') === 'sandbox',
+    campaign: params.get('mode') === 'campaign',
     testLamps: (() => {
       if (!testMode) return null;
-      const rawLamps = Number(params.get('lamps'));
+      const rawStr = params.get('lamps');
+      if (rawStr === null || rawStr === '') return null;
+      const rawLamps = Number(rawStr);
       if (!Number.isInteger(rawLamps) || rawLamps < 0) return null;
       return Math.min(PROTOTYPE_SLOTS_TOTAL, rawLamps);
     })(),
@@ -320,7 +329,12 @@ const JEV_REFETCH_MS = 2500;
 function mountRogue(
   shell: AppShell,
   q: Query,
-  opts: { readonly initialMode: PlayMode; readonly initialLevel?: number; readonly onReturnToHub?: () => void },
+  opts: {
+    readonly initialMode: PlayMode;
+    readonly initialLevel?: number;
+    readonly onReturnToHub?: () => void;
+    readonly onOpenSandbox?: () => void;
+  },
 ): ModeHandle {
   const { canvas, hudRoot, scene, loader, synth, localeStore, metaStore, campaignStore } = shell;
   const baseSeed = (): number => (q.testMode ? q.seed : randomSeed());
@@ -1539,6 +1553,7 @@ function mountRogue(
         render();
       },
       ...(opts.onReturnToHub ? { onReturnToHub: opts.onReturnToHub } : {}),
+      ...(opts.onOpenSandbox ? { onOpenSandbox: opts.onOpenSandbox } : {}),
       onRestart: () => restart(),
       onDaily() {
         restart({ mode: 'daily' });
@@ -1844,18 +1859,28 @@ function bootstrap(): void {
       onEnterRogue: (initialMode, initialLevel) => openRogue(initialMode, true, initialLevel),
     });
   };
+  const openSandbox = (): void => {
+    active?.unmount();
+    activeCallbacks = IDLE_CALLBACKS;
+    active = mountSandbox(shell, {
+      onBackToRogue: () => openRogue('free', false),
+    });
+  };
   const openRogue = (initialMode: PlayMode, fromHub: boolean, initialLevel = 0): void => {
     active?.unmount();
     activeCallbacks = IDLE_CALLBACKS;
     active = mountRogue(shell, q, {
       initialMode,
       initialLevel,
+      onOpenSandbox: openSandbox,
       ...(fromHub ? { onReturnToHub: openCampaign } : {}),
     });
   };
 
   if (q.vs || q.rogue) openRogue('free', false);
-  else openCampaign();
+  else if (q.sandbox) openSandbox();
+  else if (q.campaign || q.testLamps !== null || q.testBroken || q.testMastered) openCampaign();
+  else openRogue('free', false);
 }
 
 bootstrap();

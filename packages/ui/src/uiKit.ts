@@ -160,7 +160,7 @@ export const BRAWLER_CSS = `
 .pb-wipe { position: fixed; inset: 0; background: #e4e4df; opacity: 0; pointer-events: none; z-index: 40; will-change: opacity; }
 .pb-wipe--go { animation: pb-wipe 280ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }
 @keyframes pb-wipe { 0% { opacity: 1; } 100% { opacity: 0; } }
-.pb-hud--battle .pb-menu, .pb-hud--battle .pb-strip, .pb-hud--battle .pb-oc, .pb-hud--battle .pb-chips, .pb-hud--battle .pb-pred, .pb-hud--battle .pb-bar { display: none !important; }
+.pb-hud--battle .pb-menu, .pb-hud--battle .pb-strip, .pb-hud--battle .pb-oc, .pb-hud--battle .pb-chips, .pb-hud--battle .pb-pred, .pb-hud--battle .pb-mode-pill, .pb-hud--battle .pb-bar { display: none !important; }
 .pb-hud--battle .pb-banner { top: 28%; }
 /* ---- phone on its side: the battle plays on (result panel docks right); the prep page asks for upright ---- */
 .pb-upright { display: none; position: fixed; inset: 0; z-index: 125; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(30, 31, 34, 0.94); color: #ededeb; font-weight: 900; font-size: 17px; text-align: center; padding: 24px; }
@@ -236,6 +236,7 @@ export const BRAWLER_CSS = `
 
 /* ---- prep page, bottom-up: bar / deck (canvas) / strip / overclock / chips ---- */
 .pb-pred { position: fixed; top: 54px; left: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; z-index: 12; pointer-events: none; }
+.pb-mode-pill { position: fixed; top: 54px; right: 8px; z-index: 15; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; background: #fff6c8; color: #141416; border: 2px solid #141416; border-radius: 999px; box-shadow: 2px 2px 0 #141416; font: 900 12px ui-monospace, Menlo, monospace; cursor: pointer; pointer-events: auto; }
 .pb-pred__chip { display: inline-flex; align-items: center; gap: 6px; background: #1e1f22; color: #8b909a; border: 2px solid #141416; border-radius: 8px; padding: 2px 9px; font: 800 12px ui-monospace, Menlo, monospace; }
 .pb-pred__chip b { color: #22e568; font-size: 15px; }
 .pb-pred__chip--danger b { color: #ff3b3b; }
