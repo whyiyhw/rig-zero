@@ -24,6 +24,7 @@ import { createCodexModal, type CodexModal } from './codexModal';
 import { createGarageModal, type GarageBindings, type GarageModal } from './garageModal';
 import { EMPTY_CODEX, type CodexProgress } from '@core/achievements';
 import { getLocale, setLocale as setSharedLocale } from './locale';
+import { renderIcon } from './icons';
 import { renderOpponentCard, renderPartCard, type PreviewCardData } from './partInfo';
 import { actionOf, ensureStyles, esc, isTextFieldFocused, type HostElement } from './uiKit';
 import type { ManifestV2 } from '@core/contracts';
@@ -298,7 +299,7 @@ export function renderActions(locale: Locale, difficulty: 'normal' | 'targeted' 
     diff +
     `<button class="pb-btn" type="button" data-act="restart">${esc(M.hud.restart)}</button>` +
     `<button class="pb-btn" type="button" data-act="changelog">${esc(M.changelog.menu)}</button>` +
-    (hasSandbox ? `<button class="pb-btn" type="button" data-act="sandbox">${esc(M.sandbox.menuItem)}</button>` : '') +
+    (hasSandbox ? `<button class="pb-btn" type="button" data-act="sandbox" style="gap:6px">${renderIcon('wrench', 16)}<span>${esc(M.sandbox.menuItem)}</span></button>` : '') +
     (hasHub ? `<button class="pb-btn" type="button" data-act="hub">${esc(M.campaign.returnToHub)}</button>` : '')
   );
 }
@@ -938,7 +939,7 @@ export function createBrawlerHud(parent: HostElement, options: BrawlerHudOptions
     // the tour owns the strip between the top bar and the rig while it is up: the chip steps aside
     pred.style.display = prep && !onboarding.isOpen() ? 'flex' : 'none';
     const showSandboxPill = prep && Boolean(actions.onOpenSandbox) && !onboarding.isOpen();
-    put(modePill, showSandboxPill ? esc(M0.sandbox.pill) : '');
+    put(modePill, showSandboxPill ? `${renderIcon('wrench', 16)}<span>${esc(M0.sandbox.pill)}</span>` : '');
     modePill.style.display = showSandboxPill ? 'inline-flex' : 'none';
     // one-shot tips: under the top bar, clear of the machine and the start button, and never under
     // the tour (the tour owns that strip until it is read)

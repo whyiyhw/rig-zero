@@ -1257,3 +1257,51 @@ describe('repair bench: the take-off of this round\'s pick says it leaves the be
     );
   });
 });
+
+describe('sandbox HUD: v0.7.1 mobile geometry & industrial SVG invariants', () => {
+  it('sandbox i18n strings use zero system emojis and render crisp inline SVG icons', async () => {
+    const { MESSAGES, LOCALE_REGISTRY } = await import('@core/i18n');
+    const { renderIcon } = await import('../icons');
+    const emojiRe = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u;
+    for (const { code } of LOCALE_REGISTRY) {
+      const flat = JSON.stringify(MESSAGES[code].sandbox);
+      expect(emojiRe.test(flat), `${code} sandbox strings must avoid system emojis`).toBe(false);
+    }
+    expect(renderIcon('wrench', 16)).toContain('class="rig-ico"');
+    expect(renderIcon('flag', 16)).toContain('class="rig-ico"');
+  });
+
+  it('reserveHeight only reserves controls + overclock above the deck (never double-subtracts consoleHeight)', async () => {
+    const { createSandboxHud } = await import('../sandboxHud');
+    const host = mount().el;
+    const hud = createSandboxHud(host, { locale: 'zh' });
+    hud.render(
+      {
+        view: 'build',
+        rivalId: 'wall',
+        rivalName: '试车靶墙',
+        rivalIndex: 0,
+        rivalCount: 14,
+        isSelfRival: false,
+        hasSelfRival: false,
+        chassisId: 'standard',
+        loadout: { front: 'wedge' },
+        filter: 'all',
+        page: 0,
+        pages: 1,
+        mounted: 1,
+        capacity: 5,
+        overclock: 1,
+        predictedJ: 200,
+        massKg: 28,
+        consoleHeight: 500,
+        canLaunch: true,
+        canUndo: false,
+        lastShot: null,
+      },
+      false,
+    );
+    expect(hud.reserveHeight()).toBeLessThan(300);
+    hud.dispose();
+  });
+});

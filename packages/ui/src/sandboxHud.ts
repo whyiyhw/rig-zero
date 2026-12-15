@@ -9,13 +9,13 @@ import { CHASSIS_IDS, PART_FAMILIES, type ChassisId, type Loadout, type PartFami
 import { formatMessage, LOCALES, MESSAGES, type Locale } from '@core/i18n';
 import {
   LAB_POWER_GAP_PX,
-  LAB_POWER_PX,
   TOPBAR_PX,
   labPowerPx,
 } from '@core/layout';
 import { OVERCLOCK_BLUE_MAX, OVERCLOCK_DETENTS, OVERCLOCK_RED_MIN, overclockFromIndex, overclockIndexOf } from '@core/parts';
 import type { SandboxShotSummary } from '@core/sandbox';
 import { renderLangButton, renderLangSheet, renderMuteButton } from './brawlerHud';
+import { renderIcon } from './icons';
 import { ensureCampaignStageStyles, renderBriefTrack, type LabPoint, type StageBriefView } from './labHud';
 import { getLocale, setLocale as setSharedLocale } from './locale';
 import { actionOf, ensureStyles, esc, type HostElement } from './uiKit';
@@ -93,26 +93,25 @@ const SB_CTRL_GAP_PX = 6;
 const SB_CSS = `
 .sb-boardwrap {
   position: fixed;
-  top: ${TOPBAR_PX + 6}px;
+  top: ${TOPBAR_PX + 4}px;
   left: 8px;
   right: 8px;
   z-index: 4;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
   pointer-events: none;
 }
 .sb-board {
   width: 100%;
-  max-width: 640px;
+  max-width: 660px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 6px 8px;
-  background: rgba(244, 244, 239, 0.94);
-  border: 2px solid #141416;
-  border-radius: 10px;
+  gap: 4px;
+  padding: 5px 8px;
+  background: rgba(255, 254, 250, 0.95);
+  border: 2.5px solid #141416;
+  border-radius: 11px;
   box-shadow: 3px 3px 0 #141416;
   pointer-events: auto;
 }
@@ -120,33 +119,45 @@ const SB_CSS = `
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .sb-rival-label {
+  flex: none;
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 900;
   color: #555a60;
 }
 .sb-rival-name {
-  flex: 1 1 90px;
+  flex: 1 1 auto;
   min-width: 0;
   font-size: 13px;
   font-weight: 900;
   color: #141416;
+  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sb-navbtn {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 14px;
+  box-shadow: 2px 2px 0 #141416;
+}
 .sb-shot {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
   padding: 4px 8px;
   border-radius: 7px;
   border: 1.5px solid #141416;
   font-size: 12px;
   font-weight: 800;
+  line-height: 1.25;
 }
 .sb-shot--win { background: #dffbe9; color: #0a5c28; }
 .sb-shot--lose { background: #ffe4e1; color: #8c1d18; }
@@ -154,29 +165,126 @@ const SB_CSS = `
   font-size: 11px;
   font-weight: 700;
   color: #4f545c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 .sb-stat-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 7px;
   background: #1e1f22;
   color: #22e568;
-  font-size: 11px;
-  font-weight: 800;
+  border: 1.5px solid #141416;
+  font-size: 12px;
+  font-weight: 900;
 }
 .sb-stat-pill.is-mass {
-  background: #fff;
+  background: #ffffff;
   color: #141416;
-  border: 1.5px solid #141416;
 }
 .sb-rogue-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: #fff6c8;
   font-weight: 900;
   font-size: 12px;
   padding: 0 10px;
-  min-height: 36px;
+  min-height: 40px;
+  min-width: 44px;
+  box-shadow: 2px 2px 0 #141416;
+}
+.sb-controls {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 6px;
+  background: rgba(255, 254, 250, 0.96);
+  border: 2.5px solid #141416;
+  border-radius: 11px;
+  box-shadow: 3px 3px 0 #141416;
+  pointer-events: auto;
+  z-index: 15;
+}
+.sb-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.sb-row--actions {
+  justify-content: space-between;
+}
+.sb-seg {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sb-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.sb-ctrlbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 40px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 2px solid #141416;
+  background: #ffffff;
+  font: 800 12px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  color: #141416;
+  box-shadow: 1.5px 1.5px 0 #141416;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sb-ctrlbtn:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: none; }
+.sb-ctrlbtn:disabled { opacity: 0.42; cursor: default; box-shadow: none; }
+.sb-ctrlbtn.is-on { background: #141416; color: #ffd000; }
+.sb-ctrlbtn.is-filter { flex: 1 1 0; min-width: 44px; padding: 0 4px; }
+.sb-ctrlbtn.is-chassis { flex: 1 1 0; min-width: 44px; padding: 0 6px; }
+.sb-ctrlbtn.is-act { padding: 0 10px; background: #fff6c8; }
+.sb-ctrlbtn.is-tool { padding: 0 9px; }
+.sb-chassis-short { display: none; }
+.sb-oc-tip { display: flex; align-items: center; gap: 5px; max-width: 100%; }
+.sb-oc-tip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 560px) {
+  .sb-boardwrap { left: 6px; right: 6px; }
+  .sb-board { padding: 4px 6px; }
+  .sb-controls { left: 6px; right: 6px; padding: 4px 5px; gap: 4px; }
+  .sb-chassis-full { display: none; }
+  .sb-chassis-short { display: inline; }
+  .sb-tool-lbl { display: none; }
+  .sb-ctrlbtn.is-tool { width: 44px; padding: 0; }
+  .sb-ctrlbtn.is-act { padding: 0 8px; font-size: 11px; }
+  .sb-rival-label { display: none; }
+}
+@media (max-width: 460px) {
+  [data-role="sandbox-hud"] .lab-oc.pb-oc { height: auto !important; min-height: 88px; gap: 2px; }
+  [data-role="sandbox-hud"] .lab-oc__rail { height: 34px; }
+  [data-role="sandbox-hud"] .lab-oc .pb-oc__range { height: 34px; }
+  [data-role="sandbox-hud"] .lab-oc__tip { white-space: normal; line-height: 1.2; font-size: 11px; padding: 1px 2px; }
 }
 `;
 
@@ -253,9 +361,8 @@ export function createSandboxHud(
   const top = make('lab-top');
   const boardWrap = make('sb-boardwrap');
   const board = sub(boardWrap, 'div', 'sb-board');
-  const controls = make('cmp-controls');
-  const ocRow = make('pb-oc');
-  ocRow.classList.add('lab-oc');
+  const controls = make('sb-controls');
+  const ocRow = make('pb-oc lab-oc');
   const ocHead = sub(ocRow, 'div', 'lab-oc__head');
   const ocRail = sub(ocRow, 'div', 'lab-oc__rail');
   const ocRange = doc.createElement('input') as HTMLInputElement;
@@ -297,13 +404,13 @@ export function createSandboxHud(
     const rivalRow =
       `<div class="sb-rival-row">` +
       `<span class="sb-rival-label">${esc(S.rivalLabel)}</span>` +
-      `<button class="pb-btn pb-btn--icon" type="button" data-act="prevRival" aria-label="◀">◀</button>` +
+      `<button class="pb-btn pb-btn--icon sb-navbtn" type="button" data-act="prevRival" aria-label="◀">◀</button>` +
       `<span class="sb-rival-name">${esc(b.rivalName)}</span>` +
-      `<button class="pb-btn pb-btn--icon" type="button" data-act="nextRival" aria-label="▶">▶</button>` +
-      `<button class="cmp-pillbtn${b.isSelfRival ? ' is-on' : ''}" type="button" data-act="setSelf"${b.mounted > 0 ? '' : ' disabled'}>${esc(S.setSelfRival)}</button>` +
+      `<button class="pb-btn pb-btn--icon sb-navbtn" type="button" data-act="nextRival" aria-label="▶">▶</button>` +
+      `<button class="sb-ctrlbtn is-act${b.isSelfRival ? ' is-on' : ''}" type="button" data-act="setSelf"${b.mounted > 0 ? '' : ' disabled'}>${renderIcon('crosshair', 16)}<span>${esc(S.setSelfRival)}</span></button>` +
       `</div>`;
     const shotRow = b.lastShot
-      ? `<div class="sb-shot sb-shot--${b.lastShot.winner === 'player' ? 'win' : 'lose'}">${esc(shotLine(locale, b.lastShot))}</div>`
+      ? `<div class="sb-shot sb-shot--${b.lastShot.winner === 'player' ? 'win' : 'lose'}">${renderIcon(b.lastShot.winner === 'player' ? 'win' : 'loss', 16)}<span>${esc(shotLine(locale, b.lastShot))}</span></div>`
       : `<div class="sb-shot__hint">${esc(S.hint)}</div>`;
     return rivalRow + shotRow;
   };
@@ -316,20 +423,23 @@ export function createSandboxHud(
     const filterBtns = families
       .map((f) => {
         const lbl = f === 'all' ? C.filterAll : C.filterLabels[f];
-        return `<button class="cmp-pillbtn${b.filter === f ? ' is-on' : ''}" type="button" data-act="filter" data-arg="${f}">${esc(lbl)}</button>`;
+        return `<button class="sb-ctrlbtn is-filter${b.filter === f ? ' is-on' : ''}" type="button" data-act="filter" data-arg="${f}">${esc(lbl)}</button>`;
       })
       .join('');
+    const chassisBtns = CHASSIS_IDS.map((cid) => {
+      const full = M.chassis[cid].name;
+      const short = S.chassisShort[cid];
+      return (
+        `<button class="sb-ctrlbtn is-chassis${b.chassisId === cid ? ' is-on' : ''}" type="button" data-act="chassis" data-arg="${cid}" title="${esc(full)}" aria-label="${esc(full)}">` +
+        `<span class="sb-chassis-full">${esc(full)}</span><span class="sb-chassis-short">${esc(short)}</span>` +
+        `</button>`
+      );
+    }).join('');
     const tools =
-      `<button class="cmp-pillbtn" type="button" data-act="random">${esc(S.randomRig)}</button>` +
-      (b.canUndo ? `<button class="cmp-pillbtn" type="button" data-act="undo">${esc(S.undoBtn)}</button>` : '') +
-      `<button class="cmp-pillbtn" type="button" data-act="clear"${b.mounted > 0 ? '' : ' disabled'}>${esc(S.clearRig)}</button>`;
-    const chassisBtns = CHASSIS_IDS.map(
-      (cid) => `<button class="cmp-pillbtn${b.chassisId === cid ? ' is-on' : ''}" type="button" data-act="chassis" data-arg="${cid}">${esc(M.chassis[cid].name)}</button>`,
-    ).join('');
-    const stats =
-      `<span class="sb-stat-pill">${esc(M.info.impact)} ${b.predictedJ > 0 ? Math.round(b.predictedJ) : '--'} ${esc(M.units.joules)}</span>` +
-      `<span class="sb-stat-pill is-mass">${Math.round(b.massKg)}${esc(M.units.kg)}</span>`;
-    return `<div class="cmp-row">${filterBtns}${tools}</div><div class="cmp-row">${chassisBtns}${stats}</div>`;
+      `<button class="sb-ctrlbtn is-tool" type="button" data-act="random" title="${esc(S.randomRig)}" aria-label="${esc(S.randomRig)}">${renderIcon('die', 18)}<span class="sb-tool-lbl">${esc(S.randomRig)}</span></button>` +
+      `<button class="sb-ctrlbtn is-tool" type="button" data-act="undo"${b.canUndo ? '' : ' disabled'} title="${esc(S.undoBtn)}" aria-label="${esc(S.undoBtn)}">${renderIcon('undo', 18)}<span class="sb-tool-lbl">${esc(S.undoBtn)}</span></button>` +
+      `<button class="sb-ctrlbtn is-tool" type="button" data-act="clear"${b.mounted > 0 ? '' : ' disabled'} title="${esc(S.clearRig)}" aria-label="${esc(S.clearRig)}">${renderIcon('trash', 18)}<span class="sb-tool-lbl">${esc(S.clearRig)}</span></button>`;
+    return `<div class="sb-row">${filterBtns}</div><div class="sb-row sb-row--actions"><div class="sb-seg">${chassisBtns}</div><div class="sb-tools">${tools}</div></div>`;
   };
 
   const paint = (): void => {
@@ -339,7 +449,7 @@ export function createSandboxHud(
     const S = M.sandbox;
 
     const title =
-      `<button class="pb-btn sb-rogue-btn" type="button" data-act="rogue">${esc(S.rogueBtn)}</button>` +
+      `<button class="pb-btn sb-rogue-btn" type="button" data-act="rogue">${renderIcon('flag', 16)}<span>${esc(S.rogueBtn)}</span></button>` +
       `<span class="cmp-stitle">${esc(S.title)}</span>`;
     put(top, `<div class="lab-top__title">${title}</div><div class="lab-top__util">${renderLangButton(locale, langOpen)}${renderMuteButton(locale, muted)}</div>`);
     put(langEl, langOpen ? renderLangSheet(locale) : '');
@@ -367,16 +477,20 @@ export function createSandboxHud(
       put(
         ocHead,
         `<span class="lab-oc__title">${esc(L.overclock)}<b>×${build.overclock.toFixed(2)}</b><span class="pb-oc__zone pb-oc__zone--${z.zone}">${esc(z.text)}</span></span>` +
-          `<span class="lab-oc__warn">⚠ ${esc(L.ocWarn)}</span>`,
+          `<span class="sb-stats"><span class="sb-stat-pill">${build.predictedJ > 0 ? Math.round(build.predictedJ) : '--'} ${esc(M.units.joules)}</span><span class="sb-stat-pill is-mass">${Math.round(build.massKg)}${esc(M.units.kg)}</span></span>`,
       );
       const ocIdx = String(overclockIndexOf(build.overclock));
       if (!ocDragging && ocRange.value !== ocIdx) ocRange.value = ocIdx;
       ocRange.setAttribute('aria-label', L.overclock);
       ocRange.setAttribute('aria-valuetext', `×${build.overclock.toFixed(2)}`);
-      put(ocTip, esc(build.overclock >= OVERCLOCK_RED_MIN ? L.ocRedTip : L.ocTip));
+      const tipText = build.overclock >= OVERCLOCK_RED_MIN ? L.ocRedTip : L.ocTip;
+      put(ocTip, `<span class="sb-oc-tip">${renderIcon('hazard', 14)}<span>${esc(tipText)}</span></span>`);
 
       put(controls, renderControlsHtml(build));
-      controls.style.bottom = `${deck + LAB_POWER_GAP_PX + ocH + SB_CTRL_GAP_PX}px`;
+      const boxH = (el: HTMLElement): number =>
+        el.style.display === 'none' ? 0 : Math.max(0, Math.round(el.getBoundingClientRect?.()?.height ?? 0));
+      const ocActualH = Math.max(ocH, boxH(ocRow));
+      controls.style.bottom = `${deck + LAB_POWER_GAP_PX + ocActualH + SB_CTRL_GAP_PX}px`;
 
       const pips = Array.from({ length: build.capacity }, (_, i) => `<i class="lab-pip${i < build.mounted ? ' is-full' : ''}"></i>`).join('');
       const hidePager = build.pages <= 1;
@@ -559,14 +673,14 @@ export function createSandboxHud(
       }, 1500);
     },
     isModalOpen: () => langOpen,
-    topHeight: () => Math.max(TOPBAR_PX, top.getBoundingClientRect().bottom),
+    topHeight: () => Math.max(TOPBAR_PX, top.getBoundingClientRect?.()?.bottom ?? 0),
     reserveHeight: () => {
       if (state?.view !== 'build') return 0;
-      const topOfControls = controls.getBoundingClientRect().top;
-      const vh = doc.defaultView?.innerHeight ?? 0;
-      const measured = topOfControls > 0 && vh > 0 ? Math.max(0, vh - topOfControls) : 0;
-      const fallback = state.consoleHeight + LAB_POWER_GAP_PX + LAB_POWER_PX + SB_CTRL_GAP_PX + 80;
-      return Math.max(measured, fallback);
+      const boxH = (el: HTMLElement): number =>
+        el.style.display === 'none' ? 0 : Math.max(0, Math.round(el.getBoundingClientRect?.()?.height ?? 0));
+      const ocH = boxH(ocRow) || labPowerPx(doc.defaultView?.innerHeight ?? 1000);
+      const ctrlH = boxH(controls) || 96;
+      return LAB_POWER_GAP_PX + ocH + SB_CTRL_GAP_PX + ctrlH + 6;
     },
     dispose() {
       if (bubbleTimer) clearTimeout(bubbleTimer);

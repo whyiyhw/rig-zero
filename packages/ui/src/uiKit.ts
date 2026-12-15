@@ -236,7 +236,11 @@ export const BRAWLER_CSS = `
 
 /* ---- prep page, bottom-up: bar / deck (canvas) / strip / overclock / chips ---- */
 .pb-pred { position: fixed; top: 54px; left: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; z-index: 12; pointer-events: none; }
-.pb-mode-pill { position: fixed; top: 54px; right: 8px; z-index: 15; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; background: #fff6c8; color: #141416; border: 2px solid #141416; border-radius: 999px; box-shadow: 2px 2px 0 #141416; font: 900 12px ui-monospace, Menlo, monospace; cursor: pointer; pointer-events: auto; }
+.pb-mode-pill { position: fixed; top: 54px; right: 8px; z-index: 15; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; min-width: 44px; padding: 0 12px; background: #fff6c8; color: #141416; border: 2px solid #141416; border-radius: 10px; box-shadow: 2px 2px 0 #141416; font: 900 13px ui-monospace, Menlo, monospace; cursor: pointer; pointer-events: auto; }
+.pb-mode-pill:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #141416; }
+.rig-ico { display: inline-block; flex: none; vertical-align: middle; }
+.rig-ico__ink { stroke: #141416; stroke-width: 12; stroke-linecap: round; stroke-linejoin: round; }
+.rig-ico__ink-thin { stroke: #141416; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
 .pb-pred__chip { display: inline-flex; align-items: center; gap: 6px; background: #1e1f22; color: #8b909a; border: 2px solid #141416; border-radius: 8px; padding: 2px 9px; font: 800 12px ui-monospace, Menlo, monospace; }
 .pb-pred__chip b { color: #22e568; font-size: 15px; }
 .pb-pred__chip--danger b { color: #ff3b3b; }
